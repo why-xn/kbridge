@@ -52,7 +52,7 @@ ui:
 |-----|----------|-------|
 | `auth.jwt_secret` | yes | Signing key for access tokens; at least 32 characters, and published placeholders are refused |
 | `auth.admin_password` | no | Seeds the admin account on first start only. Not held to the API's 12-character minimum: below 8 characters, or `admin123`, the server only logs a warning. Change it after the first login |
-| `auth.token_pepper` | no | HMAC key for connector tokens at rest; when empty, falls back to `jwt_secret`. Set a dedicated value for key separation. Changing it invalidates existing connector tokens (re-issue them) |
+| `auth.token_pepper` | no | HMAC key for connector tokens and user tokens at rest; when empty, falls back to `jwt_secret`. Set a dedicated value for key separation. Changing it invalidates existing connector tokens and user tokens (re-issue them, and rotate each token user's) |
 | `database.path` | yes | SQLite file path |
 | `bootstrap.*` | no | Seeds one connector token at startup; prefer the admin API |
 | `rbac.policy_file` | no | When empty, all authenticated users are allowed |

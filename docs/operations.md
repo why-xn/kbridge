@@ -209,8 +209,10 @@ Revoke only after the connector is back on the new token: revocation disconnects
 any connector still using the old one at once, and that connector stops
 (CrashLoopBackOff) until it gets a new token.
 
-If the control plane's `auth.token_pepper` (or `jwt_secret`) is rotated, all existing
-connector tokens become invalid and must be re-issued.
+If the control plane's `auth.token_pepper` (or `jwt_secret` with an empty
+`token_pepper`) is rotated, all existing connector tokens and user tokens become
+invalid: re-issue the connector tokens, and `kb admin users token rotate` each
+token user.
 
 ## User-Token Rotation
 
@@ -292,7 +294,7 @@ permissions it renders.
 | **401 from `kb`** (exit code 11) | Access token expired? | `kb` auto-refreshes; if the refresh token is also expired, run `kb login` |
 | | `KBRIDGE_TOKEN` set? | The user token is wrong, expired or revoked: `kb admin users list` shows its state; rotate to issue a new one. A connector token there is refused with `this is a connector token` |
 | | `not signed in to <url>: the stored session is for another control plane`? | `KBRIDGE_URL` names another control plane than `kb login` did; unset it, or run `kb login` against it |
-| | `jwt_secret` rotated on the control plane? | Users are refreshed silently while their refresh token is valid. The connectors are what break: with `auth.token_pepper` empty, connector tokens are keyed by `jwt_secret`, so every connector is rejected with `invalid connector token` and crash-loops. Set a dedicated `token_pepper` before rotating, or re-issue every connector token afterwards |
+| | `jwt_secret` rotated on the control plane? | Password users are refreshed silently while their refresh token is valid. Connectors and token users are what break: with `auth.token_pepper` empty, connector tokens and user tokens are keyed by `jwt_secret`, so every connector is rejected with `invalid connector token` and crash-loops, and every `KBRIDGE_TOKEN` gets exit 11. Set a dedicated `token_pepper` before rotating, or afterwards re-issue every connector token and `kb admin users token rotate` each token user |
 | **TLS errors** | Certificate mismatch? | Verify the SAN on the cert covers the hostname the connector/CLI uses; regenerate with `make certs` for dev. `certificate has expired` while the Secret is fresh: restart the control plane ([Certificate renewal](#certificate-renewal)) |
 | | Self-signed or private-CA cert rejected by CLI? | Add the CA to the system trust store, or on Linux run `kb` with `SSL_CERT_FILE=/path/to/ca.crt`. `insecure_skip_verify: true` in `~/.kbridge/config.yaml` is for a development control plane only |
 | **`kb` says `cluster "<name>": connector is disconnected`** (`503` on the API) | Connector pod down? | `kubectl -n kbridge get pod -l app.kubernetes.io/name=kbridge-connector` |
