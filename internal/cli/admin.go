@@ -10,7 +10,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"syscall"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -229,7 +228,7 @@ func createUserPayload() (map[string]any, error) {
 		}
 	}
 	if strings.TrimSpace(password) == "" {
-		return nil, fmt.Errorf("password must not be empty")
+		return nil, &failure{kindUsage, "no password given: pass --password <password>, or --token for a user that signs in with a token, such as an AI agent"}
 	}
 	payload["password"] = password
 	return payload, nil
@@ -338,12 +337,13 @@ func runAdminTokensRevoke(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// promptPassword reads a password from the terminal without echoing it.
+// promptPassword reads a password from the terminal without echoing it. The
+// prompt goes to stderr, so stdout stays the command's output (-o json).
 func promptPassword(prompt string) (string, error) {
-	fmt.Print(prompt)
-	if term.IsTerminal(int(syscall.Stdin)) {
-		b, err := term.ReadPassword(int(syscall.Stdin))
-		fmt.Println()
+	fmt.Fprint(os.Stderr, prompt)
+	if fd := int(os.Stdin.Fd()); term.IsTerminal(fd) {
+		b, err := term.ReadPassword(fd)
+		fmt.Fprintln(os.Stderr)
 		if err != nil {
 			return "", fmt.Errorf("reading password: %w", err)
 		}

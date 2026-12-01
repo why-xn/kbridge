@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -182,5 +183,25 @@ func TestConnectorTokenCreateNegativeExpiry(t *testing.T) {
 	}
 	if code == 0 || !strings.Contains(stderr, "between 1 and 3650") {
 		t.Errorf("exit %d stderr %q: want the server's refusal", code, stderr)
+	}
+}
+
+// TestUsersCreateNoPasswordNoTerminal: with no --password and nothing on
+// stdin, kb says which flag to pass, and the prompt never reaches stdout.
+func TestUsersCreateNoPasswordNoTerminal(t *testing.T) {
+	devNull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devNull.Close()
+	old := os.Stdin
+	os.Stdin = devNull
+	defer func() { os.Stdin = old }()
+	code, stdout, stderr, _ := kbRun(t, nil, "admin", "users", "create", "--email", "p@corp.com", "--name", "P", "-o", "json")
+	if code != 10 || stdout != "" {
+		t.Errorf("exit %d, stdout %q: want 10 and nothing on stdout", code, stdout)
+	}
+	if !strings.Contains(stderr, "--password") || !strings.Contains(stderr, "--token") {
+		t.Errorf("stderr %q, want it to name --password and --token", stderr)
 	}
 }
