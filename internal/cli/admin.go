@@ -2,8 +2,11 @@ package cli
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -37,13 +40,18 @@ var (
 	createUserEmail    string
 	createUserName     string
 	createUserPassword string
+	createUserToken    bool
+	createUserDays     int
 )
 
 var adminUsersCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a new user",
-	Long:  `Create a new user. If --password is omitted, you will be prompted for it.`,
-	RunE:  runAdminUsersCreate,
+	Long: `Create a new user. If --password is omitted, you will be prompted for it.
+
+With --token the user has no password and signs in with a token, which is
+printed once. Use it for an AI agent or a CI job.`,
+	RunE: runAdminUsersCreate,
 }
 
 var adminTokensCmd = &cobra.Command{
@@ -113,6 +121,11 @@ func init() {
 	adminUsersCreateCmd.Flags().StringVar(&createUserEmail, "email", "", "user email (required)")
 	adminUsersCreateCmd.Flags().StringVar(&createUserName, "name", "", "user display name (required)")
 	adminUsersCreateCmd.Flags().StringVar(&createUserPassword, "password", "", "user password (prompted if omitted)")
+	adminUsersCreateCmd.Flags().BoolVar(&createUserToken, "token", false, "create a user that signs in with a token, not a password (for an AI agent or CI job)")
+	adminUsersCreateCmd.Flags().IntVar(&createUserDays, "expires-in-days", 0, "with --token: days until the token expires (1-365, default 30)")
+	for _, c := range []*cobra.Command{adminUsersListCmd, adminUsersCreateCmd, adminTokensListCmd, adminAuditCmd} {
+		addOutputFlag(c)
+	}
 	adminUsersCreateCmd.MarkFlagRequired("email")
 	adminUsersCreateCmd.MarkFlagRequired("name")
 
@@ -131,9 +144,16 @@ func adminClient() (*ControlPlaneClient, error) {
 }
 
 func runAdminUsersList(cmd *cobra.Command, args []string) error {
+	asJSON, err := wantJSON(cmd)
+	if err != nil {
+		return err
+	}
 	client, err := adminClient()
 	if err != nil {
 		return err
+	}
+	if asJSON {
+		return printAPI(client, "/api/v1/admin/users")
 	}
 	users, err := client.ListUsers()
 	if err != nil {
@@ -145,39 +165,80 @@ func runAdminUsersList(cmd *cobra.Command, args []string) error {
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "EMAIL\tNAME\tACTIVE\tADMIN\tID")
+	fmt.Fprintln(w, "EMAIL\tNAME\tACTIVE\tADMIN\tSIGN-IN\tID")
 	for _, u := range users {
-		fmt.Fprintf(w, "%s\t%s\t%t\t%t\t%s\n", u.Email, u.Name, u.IsActive, u.IsAdmin, u.ID)
+		fmt.Fprintf(w, "%s\t%s\t%t\t%t\t%s\t%s\n", u.Email, u.Name, u.IsActive, u.IsAdmin, signInLabel(u), u.ID)
 	}
 	return w.Flush()
 }
 
 func runAdminUsersCreate(cmd *cobra.Command, args []string) error {
+	asJSON, err := wantJSON(cmd)
+	if err != nil {
+		return err
+	}
+	payload, err := createUserPayload()
+	if err != nil {
+		return err
+	}
 	client, err := adminClient()
 	if err != nil {
 		return err
 	}
-
-	password := createUserPassword
-	if password == "" {
-		password, err = promptPassword("Password: ")
-		if err != nil {
-			return err
-		}
-	}
-	if strings.TrimSpace(password) == "" {
-		return fmt.Errorf("password must not be empty")
-	}
-
-	user, err := client.CreateUser(createUserEmail, createUserName, password)
+	body, err := client.CreateUser(payload)
 	if err != nil {
 		return fmt.Errorf("failed to create user: %w", err)
 	}
+	if asJSON {
+		return printJSON(json.RawMessage(body))
+	}
+	var user struct {
+		UserInfo
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(body, &user); err != nil {
+		return fmt.Errorf("decoding response: %w", err)
+	}
 	fmt.Printf("Created user %q (%s).\n", user.Email, user.ID)
+	if createUserToken {
+		printNewToken(user.Token, user.TokenExpiresAt)
+	}
 	return nil
 }
 
+// createUserPayload is the request body for the flags given: a token user has
+// no password, any other user needs one.
+func createUserPayload() (map[string]any, error) {
+	payload := map[string]any{"email": createUserEmail, "name": createUserName}
+	if createUserToken {
+		if createUserPassword != "" {
+			return nil, &failure{kindUsage, "--token and --password cannot be used together: a token user has no password"}
+		}
+		payload["token"] = true
+		if createUserDays > 0 {
+			payload["expires_in_days"] = createUserDays
+		}
+		return payload, nil
+	}
+	password := createUserPassword
+	if password == "" {
+		var err error
+		if password, err = promptPassword("Password: "); err != nil {
+			return nil, err
+		}
+	}
+	if strings.TrimSpace(password) == "" {
+		return nil, fmt.Errorf("password must not be empty")
+	}
+	payload["password"] = password
+	return payload, nil
+}
+
 func runAdminAudit(cmd *cobra.Command, args []string) error {
+	asJSON, err := wantJSON(cmd)
+	if err != nil {
+		return err
+	}
 	client, err := adminClient()
 	if err != nil {
 		return err
@@ -188,6 +249,9 @@ func runAdminAudit(cmd *cobra.Command, args []string) error {
 		"cluster":  auditCluster,
 		"status":   auditStatus,
 		"per_page": strconv.Itoa(auditLimit),
+	}
+	if asJSON {
+		return printAPI(client, queryPath("/api/v1/admin/audit", filters))
 	}
 	logs, total, err := client.ListAuditLogs(filters)
 	if err != nil {
@@ -229,9 +293,16 @@ func runAdminTokensCreate(cmd *cobra.Command, args []string) error {
 }
 
 func runAdminTokensList(cmd *cobra.Command, args []string) error {
+	asJSON, err := wantJSON(cmd)
+	if err != nil {
+		return err
+	}
 	client, err := adminClient()
 	if err != nil {
 		return err
+	}
+	if asJSON {
+		return printAPI(client, queryPath("/api/v1/admin/agent-tokens", map[string]string{"cluster": tokenCluster}))
 	}
 	tokens, err := client.ListAgentTokens(tokenCluster)
 	if err != nil {
@@ -280,4 +351,59 @@ func promptPassword(prompt string) (string, error) {
 	// Non-interactive (e.g. piped input): read a line.
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	return strings.TrimRight(line, "\r\n"), nil
+}
+
+// addOutputFlag gives a read command -o json. json is the only format: it is
+// the API's own response, which an AI agent or a script can parse.
+func addOutputFlag(cmd *cobra.Command) {
+	cmd.Flags().StringP("output", "o", "", "output format: json")
+}
+
+// wantJSON reports whether -o json was given, and refuses any other format
+// before the command does any work.
+func wantJSON(cmd *cobra.Command) (bool, error) {
+	if cmd == nil || cmd.Flags().Lookup("output") == nil {
+		return false, nil
+	}
+	switch v, _ := cmd.Flags().GetString("output"); v {
+	case "":
+		return false, nil
+	case "json":
+		return true, nil
+	default:
+		return false, &failure{kindUsage, fmt.Sprintf("unsupported output format %q: only json is supported, as in -o json", v)}
+	}
+}
+
+// printJSON writes v as indented JSON to stdout and nothing else.
+func printJSON(v any) error {
+	out, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encoding json: %w", err)
+	}
+	fmt.Println(string(out))
+	return nil
+}
+
+// printAPI prints the control plane's response to a GET as it came.
+func printAPI(client *ControlPlaneClient, path string) error {
+	body, err := client.do(http.MethodGet, path, nil, http.StatusOK)
+	if err != nil {
+		return err
+	}
+	return printJSON(json.RawMessage(body))
+}
+
+// queryPath is path with the non-empty filters as its query string.
+func queryPath(path string, filters map[string]string) string {
+	q := url.Values{}
+	for k, v := range filters {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	if encoded := q.Encode(); encoded != "" {
+		return path + "?" + encoded
+	}
+	return path
 }

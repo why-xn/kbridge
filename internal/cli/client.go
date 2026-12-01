@@ -267,6 +267,11 @@ type UserInfo struct {
 	IsActive  bool   `json:"is_active"`
 	IsAdmin   bool   `json:"is_admin"`
 	CreatedAt string `json:"created_at"`
+
+	SignIn              string `json:"sign_in"`
+	TokenExpiresAt      string `json:"token_expires_at"`
+	TokenRevoked        bool   `json:"token_revoked"`
+	RetiringTokenEndsAt string `json:"retiring_token_ends_at"`
 }
 
 // ListUsers fetches all users via the admin API.
@@ -298,37 +303,21 @@ func (c *ControlPlaneClient) ListUsers() ([]UserInfo, error) {
 	return out.Users, nil
 }
 
-// CreateUser creates a new user via the admin API.
-func (c *ControlPlaneClient) CreateUser(email, name, password string) (*UserInfo, error) {
-	body, _ := json.Marshal(map[string]string{
-		"email": email, "name": name, "password": password,
-	})
-	req, err := newJSONRequest(http.MethodPost, c.baseURL+"/api/v1/admin/users", body)
-	if err != nil {
-		return nil, fmt.Errorf("creating request: %w", err)
-	}
-
-	resp, err := c.doRequest(req)
-	if err != nil {
+// CreateUser creates a user from payload and returns the response body, which
+// carries the first token of a token user.
+func (c *ControlPlaneClient) CreateUser(payload map[string]any) ([]byte, error) {
+	status, body, err := c.doStatus(http.MethodPost, "/api/v1/admin/users", payload)
+	switch {
+	case err != nil:
 		return nil, err
-	}
-	defer resp.Body.Close()
-
-	switch resp.StatusCode {
-	case http.StatusCreated:
-		var u UserInfo
-		if err := json.NewDecoder(resp.Body).Decode(&u); err != nil {
-			return nil, fmt.Errorf("decoding response: %w", err)
-		}
-		return &u, nil
-	case http.StatusConflict:
-		return nil, &failure{kindUsage, fmt.Sprintf("a user with email %q already exists", email)}
-	case http.StatusForbidden:
+	case status == http.StatusCreated:
+		return body, nil
+	case status == http.StatusConflict:
+		return nil, &failure{kindUsage, fmt.Sprintf("a user with email %q already exists", payload["email"])}
+	case status == http.StatusForbidden:
 		return nil, errAdminRequired
-	default:
-		b, _ := io.ReadAll(resp.Body)
-		return nil, serverError(resp.StatusCode, b)
 	}
+	return nil, serverError(status, body)
 }
 
 // AuditLogInfo represents one audit record returned by the admin API.
@@ -345,16 +334,7 @@ type AuditLogInfo struct {
 // ListAuditLogs fetches audit logs, applying the given query filters
 // (user, cluster, status, per_page, ...).
 func (c *ControlPlaneClient) ListAuditLogs(filters map[string]string) ([]AuditLogInfo, int, error) {
-	q := url.Values{}
-	for k, v := range filters {
-		if v != "" {
-			q.Set(k, v)
-		}
-	}
-	reqURL := c.baseURL + "/api/v1/admin/audit"
-	if encoded := q.Encode(); encoded != "" {
-		reqURL += "?" + encoded
-	}
+	reqURL := c.baseURL + queryPath("/api/v1/admin/audit", filters)
 
 	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
 	if err != nil {

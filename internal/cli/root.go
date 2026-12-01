@@ -17,7 +17,7 @@ multiple Kubernetes clusters through a control plane.
 
 kubectl by default: any command that is not a kbridge management command is run
 as kubectl on the selected cluster. Management commands are login, logout,
-status, clusters, and admin.
+status, whoami, clusters, and admin.
 
   kb get pods -A            # runs kubectl on the active cluster
   kb logs -f deploy/api     # streaming works too

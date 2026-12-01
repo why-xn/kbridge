@@ -19,11 +19,19 @@ var statusCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(statusCmd)
+	addOutputFlag(statusCmd)
 }
 
 func runStatus(cmd *cobra.Command, args []string) error {
+	asJSON, err := wantJSON(cmd)
+	if err != nil {
+		return err
+	}
 	controlPlaneURL := currentURL()
 	selected := currentCluster()
+	if asJSON {
+		return printJSON(statusReport(controlPlaneURL, selected))
+	}
 
 	fmt.Println("kbridge Status")
 	fmt.Println("-----------")
@@ -62,4 +70,21 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+// statusReport is the status as data: there is no API response to print, so
+// it is built from the same checks as the text form.
+func statusReport(controlPlaneURL, selected string) map[string]any {
+	out := map[string]any{"control_plane": controlPlaneURL, "cluster": selected}
+	if controlPlaneURL == "" {
+		return out
+	}
+	client := newAuthenticatedClient(controlPlaneURL)
+	out["connected"] = client.CheckHealth() == nil
+	if selected != "" {
+		if cluster, err := client.GetCluster(selected); err == nil {
+			out["cluster_status"] = cluster.Status
+		}
+	}
+	return out
 }

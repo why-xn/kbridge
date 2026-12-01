@@ -41,15 +41,23 @@ func init() {
 	rootCmd.AddCommand(clustersCmd)
 	clustersCmd.AddCommand(clustersListCmd)
 	clustersCmd.AddCommand(clustersUseCmd)
+	addOutputFlag(clustersListCmd)
 }
 
 func runClustersList(cmd *cobra.Command, args []string) error {
+	asJSON, err := wantJSON(cmd)
+	if err != nil {
+		return err
+	}
 	controlPlaneURL := currentURL()
 	if controlPlaneURL == "" {
 		return errNoControlPlaneURL()
 	}
 
 	client := newAuthenticatedClient(controlPlaneURL)
+	if asJSON {
+		return printAPI(client, "/api/v1/clusters")
+	}
 	clusters, err := client.ListClusters()
 	if err != nil {
 		return fmt.Errorf("failed to list clusters: %w", err)

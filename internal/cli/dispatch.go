@@ -13,6 +13,7 @@ var managementCommands = map[string]bool{
 	"login":      true,
 	"logout":     true,
 	"status":     true,
+	"whoami":     true,
 	"kubectl":    true, // explicit escape hatch
 	"k":          true, // explicit escape hatch
 	"help":       true, // cobra built-in
