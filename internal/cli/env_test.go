@@ -287,3 +287,20 @@ func TestTokenNeedsNoHome(t *testing.T) {
 		})
 	}
 }
+
+func TestErrNoClusterNamesOnlyWhatWorks(t *testing.T) {
+	tests := []struct {
+		name    string
+		fromEnv bool
+		wantUse bool
+	}{{"stored session", false, true}, {"token from the environment", true, false}}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defer withSettings(settings{FromEnvToken: tt.fromEnv})()
+			msg := errNoCluster().Error()
+			if !strings.Contains(msg, "--cluster <name>") || strings.Contains(msg, "kb clusters use") != tt.wantUse {
+				t.Errorf("message %q, want 'kb clusters use' named: %v", msg, tt.wantUse)
+			}
+		})
+	}
+}

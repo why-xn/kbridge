@@ -228,6 +228,11 @@ func commandTimeout() time.Duration {
 	return defaultKubectlTimeout
 }
 
+// errNoCluster leaves out 'kb clusters use' with a token from the
+// environment, which refuses it.
 func errNoCluster() error {
+	if active.FromEnvToken {
+		return errors.New("no cluster selected: pass --cluster <name> or set KBRIDGE_CLUSTER")
+	}
 	return errors.New("no cluster selected: pass --cluster <name>, set KBRIDGE_CLUSTER, or run 'kb clusters use <name>'")
 }
