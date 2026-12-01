@@ -90,7 +90,7 @@ func (s *HTTPServer) userTokens() auth.TokenAuthenticator {
 	if s.adminHandlers == nil {
 		return nil
 	}
-	return NewUserTokens(s.adminHandlers.store, s.adminHandlers.pepper)
+	return s.adminHandlers.tokens
 }
 
 // Handler returns the HTTP handler for the server.
@@ -131,6 +131,9 @@ func (s *HTTPServer) setupRoutes() {
 			api.POST("/auth/logout", s.authHandlers.HandleLogout)
 			api.POST("/auth/change-password", s.authHandlers.HandleChangePassword)
 		}
+		if s.adminHandlers != nil {
+			api.GET("/me", s.adminHandlers.HandleMe)
+		}
 
 		// Admin routes require the admin role.
 		if s.adminHandlers != nil {
@@ -148,10 +151,13 @@ func (s *HTTPServer) setupRoutes() {
 				admin.POST("/users", s.adminHandlers.HandleCreateUser)
 				admin.PUT("/users/:id", s.adminHandlers.HandleUpdateUser)
 				admin.DELETE("/users/:id", s.adminHandlers.HandleDeleteUser)
+				admin.POST("/users/:id/token", s.adminHandlers.HandleRotateUserToken)
+				admin.DELETE("/users/:id/token", s.adminHandlers.HandleRevokeUserToken)
 
 				admin.GET("/audit", s.adminHandlers.HandleListAuditLogs)
 
 				admin.GET("/rbac/status", s.handleRBACStatus)
+				admin.GET("/policy", func(c *gin.Context) { c.JSON(http.StatusOK, s.policy.View()) })
 
 				admin.GET("/clusters", s.handleAdminClusters)
 			}

@@ -10,11 +10,11 @@ import (
 
 // ClusterAccess grants a role a Kubernetes ClusterRole on matching clusters.
 type ClusterAccess struct {
-	Clusters    []string `yaml:"clusters"`
-	ClusterRole string   `yaml:"clusterRole"`
+	Clusters    []string `yaml:"clusters" json:"clusters"`
+	ClusterRole string   `yaml:"clusterRole" json:"cluster_role"`
 	// Namespaces are literal names, not globs.
-	Namespaces  []string `yaml:"namespaces"`
-	ClusterWide bool     `yaml:"clusterWide"`
+	Namespaces  []string `yaml:"namespaces" json:"namespaces"`
+	ClusterWide bool     `yaml:"clusterWide" json:"cluster_wide"`
 }
 
 // DesiredBinding is a RoleBinding (or ClusterRoleBinding when Namespace is

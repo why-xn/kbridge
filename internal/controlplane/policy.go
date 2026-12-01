@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"os"
@@ -19,10 +20,10 @@ import (
 // Each field is a list of glob patterns ('*' wildcard); a request must match at
 // least one entry in every field.
 type PolicyRule struct {
-	Clusters   []string `yaml:"clusters"`
-	Namespaces []string `yaml:"namespaces"`
-	Resources  []string `yaml:"resources"`
-	Verbs      []string `yaml:"verbs"`
+	Clusters   []string `yaml:"clusters" json:"clusters"`
+	Namespaces []string `yaml:"namespaces" json:"namespaces"`
+	Resources  []string `yaml:"resources" json:"resources"`
+	Verbs      []string `yaml:"verbs" json:"verbs"`
 }
 
 // PolicyRole is a named collection of rules.
@@ -44,6 +45,10 @@ type Policy struct {
 	Default  string          `yaml:"default"`
 	Roles    []PolicyRole    `yaml:"roles"`
 	Bindings []PolicyBinding `yaml:"bindings"`
+
+	// version and loadedAt are set when the engine loads the file.
+	version  string
+	loadedAt time.Time
 }
 
 // allows reports whether the rule grants the requested access.
@@ -171,7 +176,13 @@ func loadPolicyFile(path string) (*Policy, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading policy file: %w", err)
 	}
-	return ParsePolicy(data)
+	p, err := ParsePolicy(data)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(data)
+	p.version, p.loadedAt = hex.EncodeToString(sum[:4]), time.Now().UTC()
+	return p, nil
 }
 
 // Allows reports whether subject may perform req under the current policy.
@@ -404,4 +415,62 @@ func sortedAccess(ns accessSet) []AccessSummary {
 		return a.Cluster < b.Cluster
 	})
 	return out
+}
+
+// PolicyView is the loaded policy as the admin API shows it.
+type PolicyView struct {
+	Version  string     `json:"version"`
+	LoadedAt *time.Time `json:"loaded_at,omitempty"`
+	Default  string     `json:"default"`
+	Roles    []RoleView `json:"roles"`
+}
+
+// RoleView is one role with the binding subjects that hold it.
+type RoleView struct {
+	Name          string          `json:"name"`
+	Rules         []PolicyRule    `json:"rules"`
+	ClusterAccess []ClusterAccess `json:"cluster_access"`
+	Subjects      []string        `json:"subjects"`
+}
+
+// View describes the loaded policy. A nil engine (RBAC off) is version
+// "none" with no roles.
+func (e *PolicyEngine) View() PolicyView {
+	if e == nil {
+		return PolicyView{Version: noPolicyVersion, Roles: []RoleView{}}
+	}
+	p := e.current.Load()
+	v := PolicyView{Version: p.version, Default: p.Default, Roles: []RoleView{}}
+	if !p.loadedAt.IsZero() {
+		v.LoadedAt = &p.loadedAt
+	}
+	for _, r := range p.Roles {
+		v.Roles = append(v.Roles, p.roleView(r))
+	}
+	return v
+}
+
+func (p *Policy) roleView(r PolicyRole) RoleView {
+	v := RoleView{Name: r.Name, Rules: []PolicyRule{}, ClusterAccess: []ClusterAccess{}, Subjects: []string{}}
+	for _, rule := range r.Rules {
+		v.Rules = append(v.Rules, PolicyRule{orEmpty(rule.Clusters), orEmpty(rule.Namespaces), orEmpty(rule.Resources), orEmpty(rule.Verbs)})
+	}
+	for _, ca := range r.ClusterAccess {
+		ca.Clusters, ca.Namespaces = orEmpty(ca.Clusters), orEmpty(ca.Namespaces)
+		v.ClusterAccess = append(v.ClusterAccess, ca)
+	}
+	for _, b := range p.Bindings {
+		if anyEqual(b.Roles, r.Name) {
+			v.Subjects = append(v.Subjects, b.Subject)
+		}
+	}
+	return v
+}
+
+// orEmpty keeps a missing list as [] rather than null in JSON.
+func orEmpty(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

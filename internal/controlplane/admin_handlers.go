@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -29,6 +30,7 @@ type AdminHandlers struct {
 	pepper string
 	agents *AgentStore
 	policy *PolicyEngine
+	tokens *UserTokens
 }
 
 // SetPolicy gives the users list the RBAC policy; nil leaves roles out.
@@ -38,7 +40,7 @@ func (h *AdminHandlers) SetPolicy(p *PolicyEngine) { h.policy = p }
 // server-side secret used to HMAC agent tokens at rest; agents is the live
 // agent registry a token revocation drops agents from.
 func NewAdminHandlers(store Store, pepper string, agents *AgentStore) *AdminHandlers {
-	return &AdminHandlers{store: store, pepper: pepper, agents: agents}
+	return &AdminHandlers{store: store, pepper: pepper, agents: agents, tokens: NewUserTokens(store, pepper)}
 }
 
 type createAgentTokenRequest struct {
@@ -72,6 +74,10 @@ func (h *AdminHandlers) HandleCreateAgentToken(c *gin.Context) {
 	var req createAgentTokenRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+	if req.ExpiresInDays < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "expires_in_days must be a positive number of days, or 0 or left out for a token that never expires"})
 		return
 	}
 
@@ -153,10 +159,35 @@ func (h *AdminHandlers) HandleListAgentTokens(c *gin.Context) {
 }
 
 type createUserRequest struct {
-	Email    string `json:"email" binding:"required,email"`
-	Name     string `json:"name" binding:"required"`
-	Password string `json:"password" binding:"required"`
-	IsActive *bool  `json:"is_active"`
+	Email         string `json:"email" binding:"required,email"`
+	Name          string `json:"name" binding:"required"`
+	Password      string `json:"password"`
+	IsActive      *bool  `json:"is_active"`
+	Token         bool   `json:"token"`
+	ExpiresInDays int    `json:"expires_in_days"`
+}
+
+// MinPasswordLength is the shortest first password an admin may set.
+const MinPasswordLength = 12
+
+// unusablePasswordHash fills a token user's password column: it is not a
+// bcrypt hash, so no password ever matches it.
+const unusablePasswordHash = "!token-only"
+
+// check refuses a body that mixes the two ways of signing in.
+func (r createUserRequest) check() error {
+	switch {
+	case r.Token && r.Password != "":
+		return errors.New("a token user has no password: leave password out")
+	case r.Token:
+		_, err := tokenDays(r.ExpiresInDays)
+		return err
+	case r.ExpiresInDays != 0:
+		return errors.New("expires_in_days applies only to a token user: add \"token\": true")
+	case len(r.Password) < MinPasswordLength:
+		return fmt.Errorf("password must be at least %d characters", MinPasswordLength)
+	}
+	return nil
 }
 
 type updateUserRequest struct {
@@ -174,6 +205,40 @@ type userView struct {
 	LastCluster   string           `json:"last_cluster,omitempty"`
 	LastCommandAt *time.Time       `json:"last_command_at,omitempty"`
 	Denied7d      int              `json:"denied_7d"`
+	*tokenView
+}
+
+// tokenView is a token user's token state; it never carries the token.
+type tokenView struct {
+	TokenPrefix         string     `json:"token_prefix"`
+	TokenExpiresAt      time.Time  `json:"token_expires_at"`
+	TokenLastUsedAt     *time.Time `json:"token_last_used_at,omitempty"`
+	TokenRevoked        bool       `json:"token_revoked"`
+	RetiringTokenPrefix string     `json:"retiring_token_prefix,omitempty"`
+	RetiringTokenEndsAt *time.Time `json:"retiring_token_ends_at,omitempty"`
+}
+
+// tokenViewFor describes the user's newest token and the retiring one, or
+// nil for a password user or a token user with no token yet.
+func (h *AdminHandlers) tokenViewFor(ctx context.Context, u *User) (*tokenView, error) {
+	if u.SignIn != SignInToken {
+		return nil, nil
+	}
+	all, err := h.store.ListUserTokens(ctx, u.ID)
+	if err != nil || len(all) == 0 {
+		return nil, err
+	}
+	_, retiring, err := h.tokens.Current(ctx, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	newest := all[0]
+	v := &tokenView{TokenPrefix: newest.TokenPrefix, TokenExpiresAt: newest.ExpiresAt,
+		TokenLastUsedAt: newest.LastUsedAt, TokenRevoked: newest.RevokedAt != nil}
+	if retiring != nil {
+		v.RetiringTokenPrefix, v.RetiringTokenEndsAt = retiring.TokenPrefix, &retiring.ExpiresAt
+	}
+	return v, nil
 }
 
 // HandleListUsers lists all users with their policy roles and recent activity.
@@ -194,11 +259,26 @@ func (h *AdminHandlers) HandleListUsers(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
-	out := make([]userView, 0, len(users))
-	for _, u := range users {
-		out = append(out, h.userView(u, activity[u.Email], names))
+	out, err := h.userViews(ctx, users, activity, names)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"users": out})
+}
+
+func (h *AdminHandlers) userViews(ctx context.Context, users []*User, activity map[string]UserActivity, names []string) ([]userView, error) {
+	out := make([]userView, 0, len(users))
+	for _, u := range users {
+		v := h.userView(u, activity[u.Email], names)
+		tv, err := h.tokenViewFor(ctx, u)
+		if err != nil {
+			return nil, fmt.Errorf("reading tokens of %s: %w", u.Email, err)
+		}
+		v.tokenView = tv
+		out = append(out, v)
+	}
+	return out, nil
 }
 
 func (h *AdminHandlers) clusterNames(ctx context.Context) ([]string, error) {
@@ -227,37 +307,158 @@ func (h *AdminHandlers) userView(u *User, a UserActivity, clusters []string) use
 	return v
 }
 
-// HandleCreateUser creates a new user with a hashed password.
+// HandleCreateUser creates a password user, or a token user whose first
+// token is returned once.
 func (h *AdminHandlers) HandleCreateUser(c *gin.Context) {
 	var req createUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 		return
 	}
-
+	if err := req.check(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": refusalText(err)})
+		return
+	}
 	ctx := c.Request.Context()
 	if existing, _ := h.store.GetUserByEmail(ctx, req.Email); existing != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": "email already in use"})
 		return
 	}
-
-	hash, err := auth.HashPassword(req.Password)
+	user, err := h.newUser(req)
+	if err == nil {
+		err = h.store.CreateUser(ctx, user)
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
-
-	user := &User{
-		Email:        req.Email,
-		Name:         req.Name,
-		PasswordHash: hash,
-		IsActive:     req.IsActive == nil || *req.IsActive,
+	if !req.Token {
+		c.JSON(http.StatusCreated, user)
+		return
 	}
-	if err := h.store.CreateUser(ctx, user); err != nil {
+	h.issueFirstToken(c, user, req.ExpiresInDays)
+}
+
+func (h *AdminHandlers) newUser(req createUserRequest) (*User, error) {
+	user := &User{Email: req.Email, Name: req.Name, IsActive: req.IsActive == nil || *req.IsActive,
+		SignIn: SignInPassword, PasswordHash: unusablePasswordHash}
+	if req.Token {
+		user.SignIn = SignInToken
+		return user, nil
+	}
+	hash, err := auth.HashPassword(req.Password)
+	user.PasswordHash = hash
+	return user, err
+}
+
+// createdTokenUser is the create response for a token user: the only time
+// its first token is shown.
+type createdTokenUser struct {
+	*User
+	Token          string    `json:"token"`
+	TokenPrefix    string    `json:"token_prefix"`
+	TokenExpiresAt time.Time `json:"token_expires_at"`
+}
+
+// issueFirstToken issues the new token user's token; on failure it removes
+// the user, so a create either fully succeeds or leaves nothing.
+func (h *AdminHandlers) issueFirstToken(c *gin.Context, user *User, days int) {
+	ctx := c.Request.Context()
+	plaintext, tok, err := h.tokens.Issue(ctx, user.ID, days)
+	if err != nil {
+		log.Printf("issuing first token for %s: %v", user.Email, err)
+		_ = h.store.DeleteUser(ctx, user.ID)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
-	c.JSON(http.StatusCreated, user)
+	c.JSON(http.StatusCreated, createdTokenUser{User: user, Token: plaintext, TokenPrefix: tok.TokenPrefix, TokenExpiresAt: tok.ExpiresAt})
+}
+
+type rotateUserTokenRequest struct {
+	ExpiresInDays int  `json:"expires_in_days"`
+	GraceHours    *int `json:"grace_hours"`
+}
+
+// grace converts grace_hours, checking the range before multiplying so a
+// huge value cannot overflow into an allowed one.
+func (r rotateUserTokenRequest) grace() (time.Duration, error) {
+	if r.GraceHours == nil {
+		return DefaultRotationGrace, nil
+	}
+	maxHours := int(MaxRotationGrace / time.Hour)
+	if h := *r.GraceHours; h < 0 || h > maxHours {
+		return 0, fmt.Errorf("grace_hours must be between 0 and %d, got %d", maxHours, h)
+	}
+	return time.Duration(*r.GraceHours) * time.Hour, nil
+}
+
+type rotatedUserToken struct {
+	Token               string     `json:"token"`
+	TokenPrefix         string     `json:"token_prefix"`
+	ExpiresAt           time.Time  `json:"expires_at"`
+	RetiringTokenPrefix string     `json:"retiring_token_prefix,omitempty"`
+	RetiringTokenEndsAt *time.Time `json:"retiring_token_ends_at,omitempty"`
+}
+
+// HandleRotateUserToken issues a token user a new token; the current one
+// keeps working for grace_hours. The new token is returned once.
+func (h *AdminHandlers) HandleRotateUserToken(c *gin.Context) {
+	var req rotateUserTokenRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+	grace, err := req.grace()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	ctx := c.Request.Context()
+	plaintext, tok, err := h.tokens.Rotate(ctx, c.Param("id"), req.ExpiresInDays, grace)
+	var retiring *UserToken
+	if err == nil {
+		_, retiring, err = h.tokens.Current(ctx, c.Param("id"))
+	}
+	if err != nil {
+		tokenRefusal(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, rotatedResponse(plaintext, tok, retiring))
+}
+
+func rotatedResponse(plaintext string, tok, retiring *UserToken) rotatedUserToken {
+	out := rotatedUserToken{Token: plaintext, TokenPrefix: tok.TokenPrefix, ExpiresAt: tok.ExpiresAt}
+	if retiring != nil {
+		out.RetiringTokenPrefix, out.RetiringTokenEndsAt = retiring.TokenPrefix, &retiring.ExpiresAt
+	}
+	return out
+}
+
+// HandleRevokeUserToken ends every token of a token user at once.
+func (h *AdminHandlers) HandleRevokeUserToken(c *gin.Context) {
+	if err := h.tokens.Revoke(c.Request.Context(), c.Param("id")); err != nil {
+		tokenRefusal(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// refusalText is a refusal's message without the sentinel's own words.
+func refusalText(err error) string {
+	return strings.TrimPrefix(err.Error(), ErrUserTokenRequest.Error()+": ")
+}
+
+// tokenRefusal maps a UserTokens error to its status.
+func tokenRefusal(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, ErrTokenUserNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+	case errors.Is(err, ErrUserTokenRequest):
+		c.JSON(http.StatusBadRequest, gin.H{"error": refusalText(err)})
+	default:
+		log.Printf("user token for user %s: %v", c.Param("id"), err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+	}
 }
 
 // HandleUpdateUser updates a user's name, active state, and/or password.

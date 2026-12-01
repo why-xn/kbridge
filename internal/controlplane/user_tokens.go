@@ -29,6 +29,11 @@ var (
 	// caller learns nothing about why; the reason is logged instead.
 	ErrUserTokenInvalid     = errors.New("invalid user token")
 	ErrConnectorTokenAsUser = errors.New("this is a connector token: it connects a cluster and cannot be used to sign in")
+
+	// ErrUserTokenRequest marks an issue, rotate or revoke the caller can fix;
+	// ErrTokenUserNotFound one for a user that does not exist.
+	ErrUserTokenRequest  = errors.New("invalid user token request")
+	ErrTokenUserNotFound = errors.New("user not found")
 )
 
 // UserTokens issues, rotates, revokes and verifies the tokens that sign in
@@ -74,7 +79,7 @@ func (t *UserTokens) Issue(ctx context.Context, userID string, days int) (string
 // token is retiring.
 func (t *UserTokens) Rotate(ctx context.Context, userID string, days int, grace time.Duration) (string, *UserToken, error) {
 	if grace < 0 || grace > MaxRotationGrace {
-		return "", nil, fmt.Errorf("grace must be between 0 and %s, got %s", MaxRotationGrace, grace)
+		return "", nil, fmt.Errorf("%w: rotation grace must be between 0 and %d hours, got %s", ErrUserTokenRequest, int(MaxRotationGrace/time.Hour), grace)
 	}
 	live, err := t.liveTokens(ctx, userID)
 	if err != nil {
@@ -110,6 +115,9 @@ func (t *UserTokens) retire(ctx context.Context, live []*UserToken, grace time.D
 
 // Revoke ends every token of the user at once.
 func (t *UserTokens) Revoke(ctx context.Context, userID string) error {
+	if err := t.checkTokenUser(ctx, userID); err != nil {
+		return err
+	}
 	if err := t.store.RevokeUserTokens(ctx, userID, t.now().UTC()); err != nil {
 		return fmt.Errorf("revoking user tokens: %w", err)
 	}
@@ -218,11 +226,11 @@ func (t *UserTokens) checkTokenUser(ctx context.Context, userID string) error {
 	case err != nil:
 		return fmt.Errorf("loading user: %w", err)
 	case user == nil:
-		return fmt.Errorf("user %s not found", userID)
+		return fmt.Errorf("%w: %s", ErrTokenUserNotFound, userID)
 	case user.IsAdmin:
-		return errors.New("the admin account signs in with a password, not a token")
+		return fmt.Errorf("%w: the admin account signs in with a password, not a token", ErrUserTokenRequest)
 	case user.SignIn != SignInToken:
-		return fmt.Errorf("user %s signs in with a password: create a token user for tokens", user.Email)
+		return fmt.Errorf("%w: user %s signs in with a password: create a token user for tokens", ErrUserTokenRequest, user.Email)
 	}
 	return nil
 }
@@ -252,7 +260,7 @@ func tokenDays(days int) (int, error) {
 		return DefaultUserTokenDays, nil
 	}
 	if days < 1 || days > MaxUserTokenDays {
-		return 0, fmt.Errorf("days must be between 1 and %d, got %d", MaxUserTokenDays, days)
+		return 0, fmt.Errorf("%w: token expiry must be between 1 and %d days, got %d", ErrUserTokenRequest, MaxUserTokenDays, days)
 	}
 	return days, nil
 }

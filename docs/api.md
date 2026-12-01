@@ -6,6 +6,10 @@ require a `Authorization: Bearer <access_token>` header; `/api/v1/admin/*` also
 requires the kbridge admin account (`is_admin`, the account seeded from
 `auth.admin_*`); the policy's `admin` role does not open it, and anyone else
 gets `403` `{"error":"admin role required"}`. Tokens come from `POST /auth/login`.
+A token user (an AI agent or a CI job) sends its user token (`kbu_…`) in the
+same header instead; it gets `403` from `/api/v1/admin/*` and from
+`/api/v1/auth/logout` and `/api/v1/auth/change-password`, which are for
+password sign-in.
 
 ## Health
 
@@ -31,6 +35,29 @@ Body: `{"refresh_token"}`. Invalidates the refresh token.
 
 ### `POST /api/v1/auth/change-password`
 Body: `{"current_password","new_password"}`. Changes the caller's password.
+
+## Account
+
+### `GET /api/v1/me`
+Any signed-in user, by password or by user token. Returns the caller's own
+account, taken from the credential, never from the request:
+
+```json
+{
+  "email": "ci@corp.com",
+  "name": "CI",
+  "sign_in": "token",
+  "roles": ["developer"],
+  "default_role": false,
+  "access": [ {"cluster": "staging", "namespaces": ["*"], "level": "read-write"} ],
+  "token_expires_at": "<RFC3339; token users only>"
+}
+```
+
+`sign_in` is `password` or `token`. `roles`, `default_role` and `access` mean
+what they do in [`GET /api/v1/admin/users`](#get-apiv1adminusers); `roles` and
+`access` are omitted when RBAC is off. `token_expires_at` is the expiry of the
+user's current token, omitted for a password user or when no token is live.
 
 ## Clusters
 
@@ -169,8 +196,8 @@ Every session is recorded in the audit log.
 Body: `{"cluster_name","description?","expires_in_days?"}`. Creates (and, if
 needed, registers) the cluster and returns the token **once**:
 `{id, token, cluster_name, token_prefix, expires_at, created_at}`.
-`expires_in_days` of `0`, omitted, or negative means the token never expires
-(`expires_at` is left out).
+`expires_in_days` of `0` or omitted means the token never expires
+(`expires_at` is left out); a negative value is a `400`.
 
 ### `GET /api/v1/admin/agent-tokens[?cluster=<name>]`
 Lists token metadata (never the secret).
@@ -193,9 +220,49 @@ Lists users (password hashes are never serialized). Each user also carries:
 - `default_role`: true when `roles` came from the policy `default`, not a binding.
 - `last_command`, `last_cluster`, `last_command_at`: the latest audit entry; omitted when the user has none.
 - `denied_7d`: denied commands in the last 7 days.
+- `sign_in`: `password` or `token` (a token user, typically an AI agent or a CI job).
+- For a token user that has been issued a token: `token_prefix`, `token_expires_at`,
+  `token_last_used_at` (omitted until first use) and `token_revoked`, all about the newest
+  token; during a rotation's grace also `retiring_token_prefix` and `retiring_token_ends_at`.
+  The token itself is never listed.
 
 ### `POST /api/v1/admin/users`
-Body: `{"email","name","password","is_active?"}`. `409` on duplicate email.
+Body: `{"email","name","password","is_active?"}` for a password user. The
+password must be at least 12 characters, else `400`.
+
+Body: `{"email","name","token":true,"expires_in_days?","is_active?"}` for a
+token user, which signs in with a user token (`kbu_…`) and has no password.
+`expires_in_days` is 1 to 365, `30` when `0` or omitted. Returns the user with
+its first token **once**: `{…user, sign_in: "token", token, token_prefix,
+token_expires_at}`. A `password` with `token`, or `expires_in_days` without
+it, is a `400`.
+
+`409` on duplicate email.
+
+### `POST /api/v1/admin/users/{id}/token`
+Body: `{"expires_in_days?","grace_hours?"}`. Issues a token user a new token
+and returns it **once**:
+
+```json
+{
+  "token": "kbu_…",
+  "token_prefix": "kbu_AbCd",
+  "expires_at": "<RFC3339>",
+  "retiring_token_prefix": "<omitted when no token is retiring>",
+  "retiring_token_ends_at": "<RFC3339; omitted with it>"
+}
+```
+
+`expires_in_days` is 1 to 365, `30` when `0` or omitted. The current token
+keeps working for `grace_hours` (0 to 168, `24` when omitted; `0` ends it at
+once), never past its own expiry; a token already retiring ends at once.
+`400` for a value out of range, a password user, or the admin account; `404`
+for an unknown user.
+
+### `DELETE /api/v1/admin/users/{id}/token`
+Ends every token of a token user at once, including one in its rotation grace.
+`204` on success, `400` for a password user or the admin account, `404` for an
+unknown user. Issue a new one with `POST` on the same path.
 
 ### `PUT /api/v1/admin/users/{id}`
 Body: any of `{"name","is_active","password"}`. `404` if not found. `is_admin`
@@ -241,6 +308,32 @@ Binding sync state of each connected cluster, sorted by cluster name. Returns:
 
 `state` is `in sync` (agent reports in sync at `desired_version`), `drift`, or
 `unreported` (no report yet). Same data as `kb admin rbac status`.
+
+## Admin — policy
+
+### `GET /api/v1/admin/policy`
+The RBAC policy the control plane has loaded, roles in file order:
+
+```json
+{
+  "version": "3f2a9c1e",
+  "loaded_at": "<RFC3339>",
+  "default": "viewer",
+  "roles": [ {
+    "name": "developer",
+    "rules": [ {"clusters": ["dev-*"], "namespaces": ["*"], "resources": ["pods"], "verbs": ["get", "logs"]} ],
+    "cluster_access": [ {"clusters": ["dev-*"], "cluster_role": "view", "namespaces": [], "cluster_wide": true} ],
+    "subjects": ["*@dev.corp.com"]
+  } ]
+}
+```
+
+`version` is a short hash of the policy the control plane has loaded; it
+changes when the policy changes. `loaded_at` is when it was loaded. A reload
+that fails keeps the previous policy, so both stay as they were. `default` is
+`""` when the policy has none. `subjects` are the binding subjects, patterns
+included, that list the role, in file order. With RBAC off: `{"version":
+"none", "default": "", "roles": []}`.
 
 ## Admin — audit
 

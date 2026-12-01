@@ -1,0 +1,64 @@
+package controlplane
+
+import (
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/why-xn/kbridge/internal/auth"
+)
+
+// meView is what the caller may know about their own account.
+type meView struct {
+	Email          string           `json:"email"`
+	Name           string           `json:"name"`
+	SignIn         string           `json:"sign_in"`
+	Roles          *[]string        `json:"roles,omitempty"` // omitted when RBAC is off
+	DefaultRole    bool             `json:"default_role"`
+	Access         *[]AccessSummary `json:"access,omitempty"` // omitted when RBAC is off
+	TokenExpiresAt *time.Time       `json:"token_expires_at,omitempty"`
+}
+
+// HandleMe returns the caller's own account, roles and access. The account
+// comes from the verified claims only, never from the request.
+func (h *AdminHandlers) HandleMe(c *gin.Context) {
+	claims := auth.GetUserFromContext(c)
+	if claims == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	ctx := c.Request.Context()
+	user, err := h.store.GetUserByID(ctx, claims.UserID)
+	if err == nil && user == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		return
+	}
+	v, err := h.meView(c, user, err)
+	if err != nil {
+		log.Printf("me for user %s: %v", claims.UserID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+	c.JSON(http.StatusOK, v)
+}
+
+func (h *AdminHandlers) meView(c *gin.Context, u *User, err error) (meView, error) {
+	if err != nil {
+		return meView{}, err
+	}
+	names, err := h.clusterNames(c.Request.Context())
+	if err != nil {
+		return meView{}, err
+	}
+	uv := h.userView(u, UserActivity{}, names)
+	v := meView{Email: u.Email, Name: u.Name, SignIn: u.SignIn, Roles: uv.Roles, DefaultRole: uv.DefaultRole, Access: uv.Access}
+	if u.SignIn != SignInToken {
+		return v, nil
+	}
+	current, _, err := h.tokens.Current(c.Request.Context(), u.ID)
+	if current != nil {
+		v.TokenExpiresAt = &current.ExpiresAt
+	}
+	return v, err
+}

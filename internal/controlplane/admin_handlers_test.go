@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,7 +191,7 @@ func TestAdminHandler_CreateUser(t *testing.T) {
 	t.Run("valid request creates active user with hashed password", func(t *testing.T) {
 		ah, store := newTestAdminHandlers(t)
 		body, _ := json.Marshal(map[string]any{
-			"email": "new@example.com", "name": "New User", "password": "s3cret-pass",
+			"email": "new@example.com", "name": "New User", "password": "s3cret-pass-long",
 		})
 		w := doRequest(t, "POST", "/api/v1/admin/users", ah.HandleCreateUser,
 			"POST", "/api/v1/admin/users", body)
@@ -207,14 +209,14 @@ func TestAdminHandler_CreateUser(t *testing.T) {
 		}
 
 		stored, _ := store.GetUserByEmail(context.Background(), "new@example.com")
-		if stored == nil || !auth.CheckPassword("s3cret-pass", stored.PasswordHash) {
+		if stored == nil || !auth.CheckPassword("s3cret-pass-long", stored.PasswordHash) {
 			t.Error("user not persisted with a valid bcrypt hash")
 		}
 	})
 
 	t.Run("duplicate email is rejected", func(t *testing.T) {
 		ah, _ := newTestAdminHandlers(t)
-		body, _ := json.Marshal(map[string]any{"email": "dup@example.com", "name": "A", "password": "pw12345678"})
+		body, _ := json.Marshal(map[string]any{"email": "dup@example.com", "name": "A", "password": "pw1234567890"})
 		if w := doRequest(t, "POST", "/api/v1/admin/users", ah.HandleCreateUser, "POST", "/api/v1/admin/users", body); w.Code != http.StatusCreated {
 			t.Fatalf("seed: want 201, got %d", w.Code)
 		}
@@ -653,5 +655,221 @@ func TestAdminHandler_ListUsers_NoPolicy(t *testing.T) {
 		if _, ok := resp.Users[0][k]; ok {
 			t.Errorf("%s must be omitted without a policy", k)
 		}
+	}
+}
+
+// postJSON runs one request with a JSON body against handler on route.
+func postJSON(t *testing.T, ah gin.HandlerFunc, method, route, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	data, _ := json.Marshal(body)
+	return doRequest(t, method, route, ah, method, path, data)
+}
+
+func decode(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
+		t.Fatalf("decode %q: %v", w.Body.String(), err)
+	}
+	return m
+}
+
+func TestCreateTokenUser(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     map[string]any
+		wantCode int
+	}{
+		{"token user, default expiry", map[string]any{"email": "bot@x.io", "name": "bot", "token": true}, http.StatusCreated},
+		{"token user, 7 days", map[string]any{"email": "bot@x.io", "name": "bot", "token": true, "expires_in_days": 7}, http.StatusCreated},
+		{"token user with a password", map[string]any{"email": "bot@x.io", "name": "bot", "token": true, "password": "long-enough-pass"}, http.StatusBadRequest},
+		{"token user, 366 days", map[string]any{"email": "bot@x.io", "name": "bot", "token": true, "expires_in_days": 366}, http.StatusBadRequest},
+		{"token user, negative days", map[string]any{"email": "bot@x.io", "name": "bot", "token": true, "expires_in_days": -1}, http.StatusBadRequest},
+		{"expiry for a password user", map[string]any{"email": "bot@x.io", "name": "bot", "password": "long-enough-pass", "expires_in_days": 7}, http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ah, store := newTestAdminHandlers(t)
+			w := postJSON(t, ah.HandleCreateUser, "POST", "/u", "/u", tt.body)
+			if w.Code != tt.wantCode {
+				t.Fatalf("want %d, got %d: %s", tt.wantCode, w.Code, w.Body.String())
+			}
+			u, _ := store.GetUserByEmail(context.Background(), "bot@x.io")
+			if tt.wantCode != http.StatusCreated {
+				if u != nil {
+					t.Fatal("a refused create must not leave a user behind")
+				}
+				return
+			}
+			assertTokenUserCreated(t, ah, u, decode(t, w), tt.body["expires_in_days"])
+		})
+	}
+}
+
+func assertTokenUserCreated(t *testing.T, ah *AdminHandlers, u *User, resp map[string]any, days any) {
+	t.Helper()
+	if u.SignIn != SignInToken || auth.CheckPassword("", u.PasswordHash) || u.PasswordHash == "" {
+		t.Fatalf("stored user %+v: want token sign-in and an unusable password hash", u)
+	}
+	tok, _ := resp["token"].(string)
+	got, err := ah.tokens.Authenticate(context.Background(), tok)
+	if err != nil || got.ID != u.ID {
+		t.Fatalf("token %q does not sign in the user: %v", tok, err)
+	}
+	want := DefaultUserTokenDays
+	if d, ok := days.(int); ok {
+		want = d
+	}
+	exp, _ := time.Parse(time.RFC3339, resp["token_expires_at"].(string))
+	if diff := time.Until(exp) - time.Duration(want)*24*time.Hour; diff > time.Minute || diff < -time.Minute {
+		t.Errorf("token_expires_at %v, want about %d days", exp, want)
+	}
+}
+
+func TestFirstPasswordMinimum(t *testing.T) {
+	tests := []struct {
+		password string
+		wantCode int
+	}{
+		{"", http.StatusBadRequest},
+		{"12345678901", http.StatusBadRequest},
+		{"123456789012", http.StatusCreated},
+	}
+	for _, tt := range tests {
+		t.Run(tt.password, func(t *testing.T) {
+			ah, _ := newTestAdminHandlers(t)
+			w := postJSON(t, ah.HandleCreateUser, "POST", "/u", "/u",
+				map[string]any{"email": "p@x.io", "name": "p", "password": tt.password})
+			if w.Code != tt.wantCode {
+				t.Fatalf("want %d, got %d: %s", tt.wantCode, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func createTokenUser(t *testing.T, ah *AdminHandlers) (id, token string) {
+	t.Helper()
+	w := postJSON(t, ah.HandleCreateUser, "POST", "/u", "/u", map[string]any{"email": "bot@x.io", "name": "bot", "token": true})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create token user: %d %s", w.Code, w.Body.String())
+	}
+	m := decode(t, w)
+	return m["id"].(string), m["token"].(string)
+}
+
+func TestRotateAndRevokeUserToken(t *testing.T) {
+	ah, store := newTestAdminHandlers(t)
+	id, first := createTokenUser(t, ah)
+	signsIn := func(tok string) bool { _, err := ah.tokens.Authenticate(context.Background(), tok); return err == nil }
+
+	w := postJSON(t, ah.HandleRotateUserToken, "POST", "/u/:id/token", "/u/"+id+"/token", map[string]any{"grace_hours": 2})
+	if w.Code != http.StatusOK {
+		t.Fatalf("rotate: %d %s", w.Code, w.Body.String())
+	}
+	m := decode(t, w)
+	second, _ := m["token"].(string)
+	if m["token_prefix"] != second[:8] || m["retiring_token_prefix"] != first[:8] || m["expires_at"] == nil {
+		t.Errorf("rotate response %v", m)
+	}
+	ends, _ := time.Parse(time.RFC3339, m["retiring_token_ends_at"].(string))
+	if d := time.Until(ends) - 2*time.Hour; d > time.Minute || d < -time.Minute {
+		t.Errorf("retiring_token_ends_at %v, want about 2h", ends)
+	}
+	if !signsIn(first) || !signsIn(second) {
+		t.Fatal("both tokens must sign in during the grace")
+	}
+
+	w = doRequest(t, "DELETE", "/u/:id/token", ah.HandleRevokeUserToken, "DELETE", "/u/"+id+"/token", nil)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("revoke: %d %s", w.Code, w.Body.String())
+	}
+	if signsIn(first) || signsIn(second) {
+		t.Fatal("no token may sign in after revoke")
+	}
+
+	pw := &User{Email: "p@x.io", Name: "p", PasswordHash: "h", IsActive: true, SignIn: SignInPassword}
+	store.CreateUser(context.Background(), pw)
+	refusals := []struct {
+		name, method, id string
+		body             map[string]any
+		wantCode         int
+	}{
+		{"rotate, grace 169h", "POST", id, map[string]any{"grace_hours": 169}, http.StatusBadRequest},
+		{"rotate, negative grace", "POST", id, map[string]any{"grace_hours": -1}, http.StatusBadRequest},
+		{"rotate, huge grace", "POST", id, map[string]any{"grace_hours": 1 << 62}, http.StatusBadRequest},
+		{"rotate, 366 days", "POST", id, map[string]any{"expires_in_days": 366}, http.StatusBadRequest},
+		{"rotate, password user", "POST", pw.ID, map[string]any{}, http.StatusBadRequest},
+		{"rotate, unknown user", "POST", "nope", map[string]any{}, http.StatusNotFound},
+		{"revoke, unknown user", "DELETE", "nope", nil, http.StatusNotFound},
+		{"revoke, password user", "DELETE", pw.ID, nil, http.StatusBadRequest},
+		{"rotate, grace 0", "POST", id, map[string]any{"grace_hours": 0}, http.StatusOK},
+	}
+	for _, tt := range refusals {
+		t.Run(tt.name, func(t *testing.T) {
+			h := ah.HandleRotateUserToken
+			if tt.method == "DELETE" {
+				h = ah.HandleRevokeUserToken
+			}
+			w := postJSON(t, h, tt.method, "/u/:id/token", "/u/"+tt.id+"/token", tt.body)
+			if w.Code != tt.wantCode {
+				t.Fatalf("want %d, got %d: %s", tt.wantCode, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestListUsersSignIn(t *testing.T) {
+	ah, store := newTestAdminHandlers(t)
+	id, first := createTokenUser(t, ah)
+	store.CreateUser(context.Background(), &User{Email: "p@x.io", Name: "p", PasswordHash: "h", IsActive: true, SignIn: SignInPassword})
+	ah.tokens.Authenticate(context.Background(), first)
+	rot := decode(t, postJSON(t, ah.HandleRotateUserToken, "POST", "/u/:id/token", "/u/"+id+"/token", map[string]any{}))
+
+	w := doRequest(t, "GET", "/u", ah.HandleListUsers, "GET", "/u", nil)
+	if strings.Contains(w.Body.String(), first) || strings.Contains(w.Body.String(), rot["token"].(string)) {
+		t.Fatal("the list must never carry a token")
+	}
+	by := map[string]map[string]any{}
+	for _, u := range decode(t, w)["users"].([]any) {
+		by[u.(map[string]any)["email"].(string)] = u.(map[string]any)
+	}
+	bot, pw := by["bot@x.io"], by["p@x.io"]
+	if bot["sign_in"] != "token" || bot["token_prefix"] != rot["token_prefix"] || bot["token_revoked"] != false ||
+		bot["token_expires_at"] == nil || bot["retiring_token_prefix"] != first[:8] || bot["retiring_token_ends_at"] == nil {
+		t.Errorf("token user row %v", bot)
+	}
+	if bot["token_last_used_at"] != nil {
+		t.Errorf("the new token was never used: %v", bot["token_last_used_at"])
+	}
+	if pw["sign_in"] != "password" || pw["token_prefix"] != nil || pw["token_revoked"] != nil {
+		t.Errorf("password user row %v", pw)
+	}
+
+	doRequest(t, "DELETE", "/u/:id/token", ah.HandleRevokeUserToken, "DELETE", "/u/"+id+"/token", nil)
+	w = doRequest(t, "GET", "/u", ah.HandleListUsers, "GET", "/u", nil)
+	for _, u := range decode(t, w)["users"].([]any) {
+		if row := u.(map[string]any); row["email"] == "bot@x.io" && (row["token_revoked"] != true || row["retiring_token_prefix"] != nil) {
+			t.Errorf("revoked row %v", row)
+		}
+	}
+}
+
+func TestNegativeAgentTokenExpiry(t *testing.T) {
+	tests := []struct {
+		days     int
+		wantCode int
+	}{
+		{-1, http.StatusBadRequest},
+		{0, http.StatusCreated},
+		{30, http.StatusCreated},
+	}
+	for _, tt := range tests {
+		t.Run(strconv.Itoa(tt.days), func(t *testing.T) {
+			ah, _ := newTestAdminHandlers(t)
+			w := postJSON(t, ah.HandleCreateAgentToken, "POST", "/t", "/t", map[string]any{"cluster_name": "c1", "expires_in_days": tt.days})
+			if w.Code != tt.wantCode {
+				t.Fatalf("want %d, got %d: %s", tt.wantCode, w.Code, w.Body.String())
+			}
+		})
 	}
 }
