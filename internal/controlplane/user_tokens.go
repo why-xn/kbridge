@@ -1,0 +1,251 @@
+package controlplane
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log"
+	"time"
+)
+
+// User token limits.
+const (
+	UserTokenPrefix      = "kbu_"
+	DefaultUserTokenDays = 30
+	MaxUserTokenDays     = 365
+	DefaultRotationGrace = 24 * time.Hour
+	MaxRotationGrace     = 168 * time.Hour
+)
+
+// userTokenPrefixLen is how much of a token is stored and logged to identify it.
+const userTokenPrefixLen = 8
+
+var (
+	// ErrUserTokenInvalid is the one error for every rejected user token, so a
+	// caller learns nothing about why; the reason is logged instead.
+	ErrUserTokenInvalid     = errors.New("invalid user token")
+	ErrConnectorTokenAsUser = errors.New("this is a connector token: it connects a cluster and cannot be used to sign in")
+)
+
+// UserTokens issues, rotates, revokes and verifies the tokens that sign in
+// user accounts whose SignIn is SignInToken.
+type UserTokens struct {
+	store  Store
+	pepper string
+	now    func() time.Time
+}
+
+// NewUserTokens creates UserTokens; pepper must match the one tokens were hashed with.
+func NewUserTokens(store Store, pepper string) *UserTokens {
+	return &UserTokens{store: store, pepper: pepper, now: time.Now}
+}
+
+// Issue creates a token for the user that expires in days (0 means the default).
+func (t *UserTokens) Issue(ctx context.Context, userID string, days int) (string, *UserToken, error) {
+	days, err := tokenDays(days)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := t.checkTokenUser(ctx, userID); err != nil {
+		return "", nil, err
+	}
+	plaintext, err := generateUserToken()
+	if err != nil {
+		return "", nil, err
+	}
+	tok := &UserToken{
+		UserID:      userID,
+		TokenHash:   hashAgentToken(t.pepper, plaintext),
+		TokenPrefix: plaintext[:userTokenPrefixLen],
+		ExpiresAt:   t.now().UTC().AddDate(0, 0, days),
+	}
+	if err := t.store.CreateUserToken(ctx, tok); err != nil {
+		return "", nil, fmt.Errorf("issuing user token: %w", err)
+	}
+	return plaintext, tok, nil
+}
+
+// Rotate issues a new token and keeps the current one valid for grace, never
+// past its own expiry. Any older retiring token ends at once, so at most one
+// token is retiring.
+func (t *UserTokens) Rotate(ctx context.Context, userID string, days int, grace time.Duration) (string, *UserToken, error) {
+	if grace < 0 || grace > MaxRotationGrace {
+		return "", nil, fmt.Errorf("grace must be between 0 and %s, got %s", MaxRotationGrace, grace)
+	}
+	live, err := t.liveTokens(ctx, userID)
+	if err != nil {
+		return "", nil, err
+	}
+	plaintext, tok, err := t.Issue(ctx, userID, days)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := t.retire(ctx, live, grace); err != nil {
+		return "", nil, err
+	}
+	return plaintext, tok, nil
+}
+
+// retire shortens the newest live token to the grace and ends the rest now.
+func (t *UserTokens) retire(ctx context.Context, live []*UserToken, grace time.Duration) error {
+	now := t.now().UTC()
+	for i, old := range live {
+		end := now
+		if i == 0 {
+			if !now.Add(grace).Before(old.ExpiresAt) {
+				continue // its own expiry comes first: rotation never extends a token
+			}
+			end = now.Add(grace)
+		}
+		if err := t.store.SetUserTokenExpiry(ctx, old.ID, end); err != nil {
+			return fmt.Errorf("retiring user token: %w", err)
+		}
+	}
+	return nil
+}
+
+// Revoke ends every token of the user at once.
+func (t *UserTokens) Revoke(ctx context.Context, userID string) error {
+	if err := t.store.RevokeUserTokens(ctx, userID, t.now().UTC()); err != nil {
+		return fmt.Errorf("revoking user tokens: %w", err)
+	}
+	return nil
+}
+
+// Current returns the newest live token and, during a rotation's grace, the
+// one being retired. Either is nil when there is none.
+func (t *UserTokens) Current(ctx context.Context, userID string) (current, retiring *UserToken, err error) {
+	live, err := t.liveTokens(ctx, userID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(live) > 0 {
+		current = live[0]
+	}
+	if len(live) > 1 {
+		retiring = live[1]
+	}
+	return current, retiring, nil
+}
+
+// Authenticate returns the user a token signs in. Every rejection is
+// ErrUserTokenInvalid, except a connector token, which gets its own message
+// so the person who pasted the wrong token learns which one they hold.
+func (t *UserTokens) Authenticate(ctx context.Context, plaintext string) (*User, error) {
+	hash := hashAgentToken(t.pepper, plaintext)
+	tok, err := t.store.GetUserTokenByHash(ctx, hash)
+	if errors.Is(err, ErrUserTokenNotFound) {
+		return nil, t.notAUserToken(ctx, hash, plaintext)
+	}
+	if err != nil {
+		return nil, t.reject(plaintext, err.Error())
+	}
+	user, reason := t.tokenUser(ctx, tok)
+	if reason != "" {
+		return nil, t.reject(plaintext, reason)
+	}
+	// Best-effort: a failed touch must not deny an otherwise valid token.
+	_ = t.store.TouchUserToken(ctx, tok.ID, t.now().UTC())
+	return user, nil
+}
+
+// tokenUser checks the token and its user, returning the reason it is refused.
+func (t *UserTokens) tokenUser(ctx context.Context, tok *UserToken) (*User, string) {
+	if !t.isLive(tok) {
+		return nil, "token expired or revoked"
+	}
+	user, err := t.store.GetUserByID(ctx, tok.UserID)
+	switch {
+	case err != nil:
+		return nil, "loading user: " + err.Error()
+	case user == nil:
+		return nil, "user deleted"
+	case user.IsAdmin:
+		return nil, "user is the admin account"
+	case !user.IsActive:
+		return nil, "user inactive"
+	case user.SignIn != SignInToken:
+		return nil, "user signs in with a password"
+	}
+	return user, ""
+}
+
+func (t *UserTokens) notAUserToken(ctx context.Context, hash, plaintext string) error {
+	agent, err := t.store.GetAgentTokenByHash(ctx, hash)
+	if err == nil && agent != nil {
+		log.Printf("user token rejected: connector token used to sign in, prefix=%s", logPrefix(plaintext))
+		return ErrConnectorTokenAsUser
+	}
+	return t.reject(plaintext, "unknown token")
+}
+
+func (t *UserTokens) reject(plaintext, reason string) error {
+	log.Printf("user token rejected: %s, prefix=%s", reason, logPrefix(plaintext))
+	return ErrUserTokenInvalid
+}
+
+// logPrefix is the part of a presented value that is safe to log. A value no
+// longer than the prefix is not logged at all, since that would be all of it.
+func logPrefix(plaintext string) string {
+	if len(plaintext) <= userTokenPrefixLen {
+		return ""
+	}
+	return plaintext[:userTokenPrefixLen]
+}
+
+// checkTokenUser refuses to issue for anyone but an existing token user.
+func (t *UserTokens) checkTokenUser(ctx context.Context, userID string) error {
+	user, err := t.store.GetUserByID(ctx, userID)
+	switch {
+	case err != nil:
+		return fmt.Errorf("loading user: %w", err)
+	case user == nil:
+		return fmt.Errorf("user %s not found", userID)
+	case user.IsAdmin:
+		return errors.New("the admin account signs in with a password, not a token")
+	case user.SignIn != SignInToken:
+		return fmt.Errorf("user %s signs in with a password: create a token user for tokens", user.Email)
+	}
+	return nil
+}
+
+// liveTokens lists the user's unexpired, unrevoked tokens, newest first.
+func (t *UserTokens) liveTokens(ctx context.Context, userID string) ([]*UserToken, error) {
+	all, err := t.store.ListUserTokens(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("listing user tokens: %w", err)
+	}
+	var live []*UserToken
+	for _, tok := range all {
+		if t.isLive(tok) {
+			live = append(live, tok)
+		}
+	}
+	return live, nil
+}
+
+// isLive is true until the expiry instant: a token is dead at ExpiresAt.
+func (t *UserTokens) isLive(tok *UserToken) bool {
+	return tok.RevokedAt == nil && t.now().Before(tok.ExpiresAt)
+}
+
+func tokenDays(days int) (int, error) {
+	if days == 0 {
+		return DefaultUserTokenDays, nil
+	}
+	if days < 1 || days > MaxUserTokenDays {
+		return 0, fmt.Errorf("days must be between 1 and %d, got %d", MaxUserTokenDays, days)
+	}
+	return days, nil
+}
+
+// generateUserToken returns kbu_ and 32 random bytes in unpadded base64url.
+func generateUserToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generating user token: %w", err)
+	}
+	return UserTokenPrefix + base64.RawURLEncoding.EncodeToString(b), nil
+}
