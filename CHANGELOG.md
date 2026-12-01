@@ -87,7 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refusal says which kind of token it saw. A token user cannot sign in with a
   password, refresh a session, change a password, use the console or
   `/api/v1/admin/*`, or create tokens. Every bad user token gets the same
-  `401`, and only its prefix is logged. See
+  `401`, and only its prefix is logged, and only for a value shaped like a
+  kbridge token: a free-text bootstrap token or a pasted password is logged
+  with no part of it. See
   [docs/security.md](docs/security.md#user-tokens-for-ai-agents-and-ci).
 - **A password needs at least 12 characters**, enforced by the API wherever
   it sets one: creating a user, `PUT /api/v1/admin/users/{id}` and

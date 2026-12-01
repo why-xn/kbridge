@@ -1,7 +1,10 @@
 package controlplane
 
 import (
+	"bytes"
 	"context"
+	"log"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -376,5 +379,51 @@ func TestRotate_ConcurrentLeavesAtMostTwoLive(t *testing.T) {
 	}
 	if n := f.liveCount(t); n > 2 {
 		t.Fatalf("%d live tokens after two rotations, want at most 2", n)
+	}
+}
+
+func TestRejectLogsOnlyASafePrefix(t *testing.T) {
+	tests := []struct {
+		name, want, never string
+		setup             func(t *testing.T, f *tokenFixture) string
+	}{
+		{"free-text connector token", "", "dev-tok", func(t *testing.T, f *tokenFixture) string {
+			seedClusterToken(t, f.store, "prod", "dev-token", nil)
+			return "dev-token"
+		}},
+		{"pasted password", "", "hunter2h", func(t *testing.T, f *tokenFixture) string { return "hunter2hunter2" }},
+		{"unknown kbu_ value", "prefix=kbu_unkn", "", func(t *testing.T, f *tokenFixture) string { return "kbu_unknown-value" }},
+		{"kbat_ connector token", "prefix=kbat_012", "", func(t *testing.T, f *tokenFixture) string {
+			seedClusterToken(t, f.store, "prod", "kbat_0123456789abcdef", nil)
+			return "kbat_0123456789abcdef"
+		}},
+		{"found but expired: the stored prefix", "prefix=kbu_STOR", "", func(t *testing.T, f *tokenFixture) string {
+			pt := f.issue(t)
+			if _, err := f.store.db.Exec(`UPDATE user_tokens SET token_prefix = 'kbu_STOR'`); err != nil {
+				t.Fatal(err)
+			}
+			f.clock = f.clock.AddDate(0, 0, 31)
+			return pt
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newTokenFixture(t)
+			pt := tt.setup(t, f)
+			var buf bytes.Buffer
+			log.SetOutput(&buf)
+			defer log.SetOutput(os.Stderr)
+			_, _ = f.ut.Authenticate(context.Background(), pt)
+			got := buf.String()
+			if tt.want != "" && !strings.Contains(got, tt.want) {
+				t.Errorf("log %q, want %q", got, tt.want)
+			}
+			if tt.want == "" && strings.Contains(got, "prefix=") {
+				t.Errorf("log %q, want no prefix", got)
+			}
+			if tt.never != "" && strings.Contains(got, tt.never) {
+				t.Errorf("log %q contains part of the presented value %q", got, tt.never)
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/why-xn/kbridge/internal/auth"
@@ -154,11 +155,11 @@ func (t *UserTokens) Authenticate(ctx context.Context, plaintext string) (*User,
 		return nil, t.notAUserToken(ctx, hash, plaintext)
 	}
 	if err != nil {
-		return nil, t.reject(plaintext, err.Error())
+		return nil, t.reject(logPrefix(plaintext), err.Error())
 	}
 	user, reason := t.tokenUser(ctx, tok)
 	if reason != "" {
-		return nil, t.reject(plaintext, reason)
+		return nil, t.reject(tok.TokenPrefix, reason)
 	}
 	// Best-effort: a failed touch must not deny an otherwise valid token.
 	_ = t.store.TouchUserToken(ctx, tok.ID, t.now().UTC())
@@ -203,24 +204,39 @@ func (t *UserTokens) tokenUser(ctx context.Context, tok *UserToken) (*User, stri
 func (t *UserTokens) notAUserToken(ctx context.Context, hash, plaintext string) error {
 	agent, err := t.store.GetAgentTokenByHash(ctx, hash)
 	if err == nil && agent != nil {
-		log.Printf("user token rejected: connector token used to sign in, prefix=%s", logPrefix(plaintext))
+		logRejected("connector token used to sign in", logPrefix(plaintext))
 		return ErrConnectorTokenAsUser
 	}
-	return t.reject(plaintext, "unknown token")
+	return t.reject(logPrefix(plaintext), "unknown token")
 }
 
-func (t *UserTokens) reject(plaintext, reason string) error {
-	log.Printf("user token rejected: %s, prefix=%s", reason, logPrefix(plaintext))
+func (t *UserTokens) reject(prefix, reason string) error {
+	logRejected(reason, prefix)
 	return ErrUserTokenInvalid
 }
 
-// logPrefix is the part of a presented value that is safe to log. A value no
-// longer than the prefix is not logged at all, since that would be all of it.
+func logRejected(reason, prefix string) {
+	if prefix == "" {
+		log.Printf("user token rejected: %s", reason)
+		return
+	}
+	log.Printf("user token rejected: %s, prefix=%s", reason, prefix)
+}
+
+// logPrefix is the part of a presented value that is safe to log: the first
+// characters of a kbridge token, whose rest is random. Anything else may be a
+// free-text bootstrap token or a pasted password, so none of it is logged, nor
+// a value no longer than the prefix, since that would be all of it.
 func logPrefix(plaintext string) string {
 	if len(plaintext) <= userTokenPrefixLen {
 		return ""
 	}
-	return plaintext[:userTokenPrefixLen]
+	for _, p := range []string{UserTokenPrefix, "kbat_", "kbc_"} {
+		if strings.HasPrefix(plaintext, p) {
+			return plaintext[:userTokenPrefixLen]
+		}
+	}
+	return ""
 }
 
 // checkTokenUser refuses to issue for anyone but an existing token user.

@@ -483,7 +483,11 @@ An AI agent or a CI job signs in as a token user; see
   of the account at once.
 - **Every refusal looks the same.** An unknown, expired or revoked token, or
   one whose user was deleted, gets the same `401`; the reason goes to the
-  server log with the token's prefix, never the token.
+  server log with the token's prefix, never the token. The prefix is the
+  stored one when the token was found, else the first 8 characters only of a
+  value that starts with `kbu_`, `kbat_` or `kbc_`; anything else, such as a
+  free-text bootstrap token or a pasted password, is logged with no part of
+  it.
 - **Passwords** need at least 12 characters wherever the API sets one: creating
   a user, `PUT /api/v1/admin/users/{id}` and change-password. The bootstrap
   `admin_password` only gets a startup warning below 8 characters.
