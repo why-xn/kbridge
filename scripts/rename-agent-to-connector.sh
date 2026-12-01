@@ -4,6 +4,8 @@
 #
 # Run from a clean tree, then `make proto`:
 #   ./scripts/rename-agent-to-connector.sh && make proto
+# It refuses a tree with uncommitted changes, so the rename's diff is its own;
+# --force runs it anyway.
 #
 # Idempotent: a second run changes nothing. Each file keeps its line endings.
 # Never touched: "AI agent(s)", "user agent"/User-Agent, links to agents.md and
@@ -14,6 +16,11 @@
 # deleted.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+
+if [ "${1:-}" != --force ] && ! { git diff --quiet && git diff --cached --quiet; }; then
+  echo "uncommitted changes: commit or stash them first, so the rename's diff is its own (or pass --force)" >&2
+  exit 1
+fi
 
 self=scripts/rename-agent-to-connector.sh
 # Paths named "agent" that mean an AI agent.
