@@ -31,6 +31,11 @@ The stored session is sent only to the control plane it was created for. With
 `not signed in to <url>: the stored session is for another control plane; run 'kb login' or set KBRIDGE_TOKEN`
 and exits 11.
 
+`KBRIDGE_URL=<other> kb login` signs in to that other control plane and saves
+its URL with the new session, replacing the stored URL and session. The URL is
+written only when the sign-in succeeds, so a session is never stored with the
+wrong control plane.
+
 ### `kb whoami`
 Shows the account `kb` is signed in as, how it signs in, its roles, and the
 clusters and namespaces they allow. `-o json` prints the
@@ -64,7 +69,9 @@ curl -X POST https://<control-plane>/api/v1/auth/change-password \
 A `401` means the access token expired: run `kb login` and try again.
 
 ### `kb logout`
-Invalidates the refresh token on the server and clears the local token.
+Invalidates the refresh token on the control plane that issued it, the URL in
+the config file, also when `KBRIDGE_URL` names another one, and clears the
+local token.
 
 ## Clusters
 
@@ -388,6 +395,11 @@ command ran. When kbridge stopped it, the code says why:
 | 14 | `cluster_unavailable` | unknown cluster, or its agent is not connected |
 | 15 | `timeout` | the command ran out of time |
 | 16 | `unavailable` | the control plane cannot be reached or failed |
+
+An error on your own machine that `kb` cannot classify, such as an editor that
+fails or a manifest file that does not parse, also exits 10: `kb` could not run
+the command locally. Read the message and fix the command; do not retry it
+unchanged.
 
 `KBRIDGE_ERROR_FORMAT=json` prints such a failure as one JSON object on stderr,
 `{"error":{"kind":"denied","message":"...","retryable":false}}`. A remote

@@ -278,3 +278,23 @@ func TestEnvTokenRefusedShowsAPIMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestLogoutRevokesAtIssuingServer(t *testing.T) {
+	var issuer, other []string
+	a := unauthorized(&issuer)
+	defer a.Close()
+	b := unauthorized(&other)
+	defer b.Close()
+	getenv := sessionEnv(t, a.URL, map[string]string{"KBRIDGE_URL": b.URL})
+	var code int
+	captureStdout(t, func() { code = run([]string{"logout"}, getenv, &bytes.Buffer{}) })
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if len(other) != 0 {
+		t.Errorf("KBRIDGE_URL got %q, want nothing", other)
+	}
+	if len(issuer) != 1 || !strings.Contains(issuer[0], "Bearer stored-access") || !strings.Contains(issuer[0], "stored-refresh") {
+		t.Errorf("issuing server got %q, want one logout with the stored session", issuer)
+	}
+}

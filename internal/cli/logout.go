@@ -26,9 +26,10 @@ func runLogout(cmd *cobra.Command, args []string) error {
 		fmt.Fprintln(cmd.OutOrStdout(), "kb signs in with the token from the environment: unset KBRIDGE_TOKEN or KBRIDGE_TOKEN_FILE to sign out")
 		return nil
 	}
-	controlPlaneURL := currentURL()
-	token := currentToken()
-	refreshToken := storedRefreshToken()
+	// Revoke where the session was issued, even when KBRIDGE_URL names another server.
+	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
+	token := viper.GetString(ConfigKeyToken)
+	refreshToken := viper.GetString(ConfigKeyRefreshToken)
 
 	// Try to invalidate the refresh token on the server
 	if controlPlaneURL != "" && token != "" && refreshToken != "" {

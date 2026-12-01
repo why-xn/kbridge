@@ -163,7 +163,7 @@ remote command's under `kb exec`.
 
 | Exit | `kind` | What happened | What the AI agent should do |
 |---|---|---|---|
-| 10 | `usage` | `kb` itself was called wrong, or a setting is missing or invalid | fix the command or the setting |
+| 10 | `usage` | `kb` itself was called wrong, a setting is missing or invalid, or a step on its own machine failed (an editor that fails, a manifest file that does not parse) | fix the command or the setting; do not retry it unchanged |
 | 11 | `unauthenticated` | no token, or the token is wrong, expired or revoked | stop; a person must give it a new token |
 | 12 | `denied` | the kbridge policy does not allow it | do not retry; report the message to a person |
 | 13 | `refused` | a rule kbridge applies to everyone (protected namespace, blocked flag or verb) | do not retry; no role change unblocks it |
