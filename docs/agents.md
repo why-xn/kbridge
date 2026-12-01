@@ -92,6 +92,10 @@ Install `kb` where the AI agent runs as for anyone else; see
   the sign-in and exit 0 without asking anything.
 - Never put a token on a command line: it would show in process lists and
   shell history.
+- Use an `https://` URL. With an `http://` `KBRIDGE_URL` whose host is not
+  loopback (`localhost`, `127.0.0.0/8`, `::1`), the token crosses the network
+  unencrypted, and `kb` prints one `warning:` line on stderr before it sends
+  it. The command still runs.
 
 ## Pick a cluster on every command
 

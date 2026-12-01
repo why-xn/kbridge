@@ -224,3 +224,30 @@ func TestMissingURLWithToken(t *testing.T) {
 		t.Errorf("stderr = %q, want it to name KBRIDGE_URL", stderr.String())
 	}
 }
+
+func TestWarnsBeforeSendingCredentialOverPlainHTTP(t *testing.T) {
+	tests := []struct {
+		url, token string
+		warn       bool
+	}{
+		{"http://cp.example.com", "kbu_test", true},
+		{"http://10.0.0.5:8080", "kbu_test", true},
+		{"https://cp.example.com", "kbu_test", false},
+		{"http://localhost:8080", "kbu_test", false},
+		{"http://127.0.0.2:8080", "kbu_test", false},
+		{"http://[::1]:8080", "kbu_test", false},
+		{"http://cp.example.com", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.url+" "+tt.token, func(t *testing.T) {
+			var stderr bytes.Buffer
+			captureStdout(t, func() {
+				run([]string{"logout"}, tokenEnv(t, tt.url, map[string]string{"KBRIDGE_TOKEN": tt.token}), &stderr)
+			})
+			got := strings.Count(stderr.String(), "warning: ")
+			if (got == 1) != tt.warn || got > 1 {
+				t.Errorf("stderr %q: want warning %v, exactly one line", stderr.String(), tt.warn)
+			}
+		})
+	}
+}

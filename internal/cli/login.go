@@ -65,6 +65,9 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("reading password: %w", err)
 	}
 
+	if currentToken() == "" { // with a session the start-up check has warned already
+		warnPlainHTTP(controlPlaneURL)
+	}
 	client := NewControlPlaneClient(controlPlaneURL)
 	resp, err := client.Login(email, password)
 	if err != nil {

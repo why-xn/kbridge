@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -193,6 +195,28 @@ func storedRefreshToken() string {
 func sessionWithheld() bool {
 	stored := strings.TrimSuffix(viper.GetString(ConfigKeyControlPlaneURL), "/")
 	return !active.FromEnvToken && active.URL != "" && strings.TrimSuffix(active.URL, "/") != stored
+}
+
+// warnCleartextCredential prints one line on stderr when this invocation
+// holds a token or session for an http:// URL off this machine. A warning,
+// not an error: a lab control plane on plain http is a choice.
+func warnCleartextCredential() {
+	if currentToken() != "" {
+		warnPlainHTTP(currentURL())
+	}
+}
+
+func warnPlainHTTP(rawURL string) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "http" || isLoopback(u.Hostname()) {
+		return
+	}
+	fmt.Fprintf(rootCmd.ErrOrStderr(), "warning: %s is plain http: the token or session crosses the network unencrypted; use https\n", rawURL)
+}
+
+func isLoopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 // commandTimeout bounds a one-shot command: KBRIDGE_TIMEOUT, else the control plane's maximum.

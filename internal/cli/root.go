@@ -53,11 +53,12 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 // execute runs the root command with args and returns the process exit code.
 func execute(args []string, stderr io.Writer) int {
 	rootCmd.SetArgs(args)
+	rootCmd.SetErr(stderr)
 	return report(rootCmd.Execute(), stderr)
 }
 
 func init() {
-	cobra.OnInitialize(initConfig)
+	cobra.OnInitialize(initConfig, warnCleartextCredential)
 
 	// Declared so cobra adds no -v shorthand: kubectl owns -v for verbosity.
 	rootCmd.Flags().Bool("version", false, "version for kb")
