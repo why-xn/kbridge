@@ -11,7 +11,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 	"golang.org/x/term"
 )
 
@@ -124,7 +123,7 @@ func init() {
 }
 
 func adminClient() (*ControlPlaneClient, error) {
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
+	controlPlaneURL := currentURL()
 	if controlPlaneURL == "" {
 		return nil, errNoControlPlaneURL()
 	}

@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 )
 
 // statusCmd represents the status command
@@ -23,8 +22,8 @@ func init() {
 }
 
 func runStatus(cmd *cobra.Command, args []string) error {
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
-	currentCluster := viper.GetString(ConfigKeyCurrentCluster)
+	controlPlaneURL := currentURL()
+	selected := currentCluster()
 
 	fmt.Println("kbridge Status")
 	fmt.Println("-----------")
@@ -45,15 +44,15 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	// Current cluster
-	if currentCluster == "" {
+	if selected == "" {
 		fmt.Println("Cluster:  (none selected)")
 	} else {
-		fmt.Printf("Cluster:  %s\n", currentCluster)
+		fmt.Printf("Cluster:  %s\n", selected)
 
 		// If we have control plane URL, fetch cluster status
 		if controlPlaneURL != "" {
 			client := newAuthenticatedClient(controlPlaneURL)
-			cluster, err := client.GetCluster(currentCluster)
+			cluster, err := client.GetCluster(selected)
 			if err != nil {
 				fmt.Printf("          (cluster not found: %v)\n", err)
 			} else {

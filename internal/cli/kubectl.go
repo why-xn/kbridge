@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 )
 
 // Default timeout for kubectl commands (5 minutes)
@@ -76,22 +75,22 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 	}
 
 	// Check control plane URL
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
+	controlPlaneURL := currentURL()
 	if controlPlaneURL == "" {
 		return errNoControlPlaneURL()
 	}
 
 	// Check current cluster
-	currentCluster := viper.GetString(ConfigKeyCurrentCluster)
-	if currentCluster == "" {
-		return fmt.Errorf("no cluster selected. Run 'kb clusters use <name>' first")
+	selected := currentCluster()
+	if selected == "" {
+		return errNoCluster()
 	}
 
 	namespace := flagNamespace(args)
 
 	// Stream long-lived follow/watch commands via chunked HTTP.
 	if isStreamingCommand(args) {
-		return runStreamingKubectl(controlPlaneURL, currentCluster, args, namespace)
+		return runStreamingKubectl(controlPlaneURL, selected, args, namespace)
 	}
 
 	// Local manifests (-f file/dir/-) are read here and sent as stdin.
@@ -101,15 +100,15 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create client with longer timeout for command execution
-	client := newAuthenticatedClientWithTimeout(controlPlaneURL, defaultKubectlTimeout+10*time.Second)
+	client := newAuthenticatedClientWithTimeout(controlPlaneURL, commandTimeout()+10*time.Second)
 
 	// Execute the command
-	timeout := int(defaultKubectlTimeout.Seconds())
+	timeout := int(commandTimeout().Seconds())
 	var resp *ExecResponse
 	if hasManifests {
-		resp, err = client.ExecCommandWithStdin(currentCluster, args, namespace, timeout, string(manifests))
+		resp, err = client.ExecCommandWithStdin(selected, args, namespace, timeout, string(manifests))
 	} else {
-		resp, err = client.ExecCommand(currentCluster, args, namespace, timeout)
+		resp, err = client.ExecCommand(selected, args, namespace, timeout)
 	}
 	if err != nil {
 		return err

@@ -159,7 +159,7 @@ func runExecInteractive(controlPlaneURL, cluster, token string, tgt execTarget, 
 
 	if resp.StatusCode == http.StatusUnauthorized {
 		resp.Body.Close()
-		refreshToken := viper.GetString(ConfigKeyRefreshToken)
+		refreshToken := storedRefreshToken()
 		if refreshToken != "" {
 			newAccess, newRefresh, rerr := refreshTokenViaHTTP(controlPlaneURL, refreshToken, insecure)
 			if rerr == nil {
@@ -306,15 +306,15 @@ func http2Client(controlPlaneURL string, insecure bool) (*http.Client, error) {
 
 // execInteractiveFromConfig reads viper config and delegates to runExecInteractive.
 func execInteractiveFromConfig(tgt execTarget) error {
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
+	controlPlaneURL := currentURL()
 	if controlPlaneURL == "" {
 		return errNoControlPlaneURL()
 	}
-	currentCluster := viper.GetString(ConfigKeyCurrentCluster)
-	if currentCluster == "" {
-		return fmt.Errorf("no cluster selected. Run 'kb clusters use <name>' first")
+	selected := currentCluster()
+	if selected == "" {
+		return errNoCluster()
 	}
-	token := viper.GetString(ConfigKeyToken)
+	token := currentToken()
 	insecure := viper.GetBool(ConfigKeyInsecure)
-	return runExecInteractive(controlPlaneURL, currentCluster, token, tgt, insecure)
+	return runExecInteractive(controlPlaneURL, selected, token, tgt, insecure)
 }

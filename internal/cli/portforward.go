@@ -114,7 +114,7 @@ func runPortForward(controlPlaneURL, cluster, token string, tgt pfTarget, insecu
 
 	if resp.StatusCode == http.StatusUnauthorized {
 		resp.Body.Close()
-		refreshToken := viper.GetString(ConfigKeyRefreshToken)
+		refreshToken := storedRefreshToken()
 		if refreshToken != "" {
 			newAccess, newRefresh, rerr := refreshTokenViaHTTP(controlPlaneURL, refreshToken, insecure)
 			if rerr == nil {
@@ -308,13 +308,13 @@ func (r *pfConnRegistry) shutdown() {
 
 // portForwardFromConfig reads viper config and delegates to runPortForward.
 func portForwardFromConfig(tgt pfTarget) error {
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
+	controlPlaneURL := currentURL()
 	if controlPlaneURL == "" {
 		return errNoControlPlaneURL()
 	}
-	cluster := viper.GetString(ConfigKeyCurrentCluster)
+	cluster := currentCluster()
 	if cluster == "" {
-		return fmt.Errorf("no cluster selected, run 'kb clusters use <name>' first")
+		return errNoCluster()
 	}
-	return runPortForward(controlPlaneURL, cluster, viper.GetString(ConfigKeyToken), tgt, viper.GetBool(ConfigKeyInsecure))
+	return runPortForward(controlPlaneURL, cluster, currentToken(), tgt, viper.GetBool(ConfigKeyInsecure))
 }

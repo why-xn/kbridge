@@ -44,7 +44,7 @@ func init() {
 }
 
 func runClustersList(cmd *cobra.Command, args []string) error {
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
+	controlPlaneURL := currentURL()
 	if controlPlaneURL == "" {
 		return errNoControlPlaneURL()
 	}
@@ -60,7 +60,7 @@ func runClustersList(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	currentCluster := viper.GetString(ConfigKeyCurrentCluster)
+	selected := currentCluster()
 
 	// Print clusters in table format
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -68,7 +68,7 @@ func runClustersList(cmd *cobra.Command, args []string) error {
 
 	for _, c := range clusters {
 		current := ""
-		if c.Name == currentCluster {
+		if c.Name == selected {
 			current = "*"
 		}
 
@@ -82,7 +82,7 @@ func runClustersList(cmd *cobra.Command, args []string) error {
 func runClustersUse(cmd *cobra.Command, args []string) error {
 	clusterName := args[0]
 
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
+	controlPlaneURL := currentURL()
 	if controlPlaneURL == "" {
 		return errNoControlPlaneURL()
 	}

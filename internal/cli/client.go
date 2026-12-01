@@ -574,26 +574,20 @@ func defaultPersist() func(access, refresh string) error {
 	}
 }
 
-// newAuthenticatedClient creates a client with the stored auth token.
+// newAuthenticatedClient creates a client with the session's auth token.
 func newAuthenticatedClient(baseURL string) *ControlPlaneClient {
-	c := NewControlPlaneClient(baseURL)
-	if token := viper.GetString(ConfigKeyToken); token != "" {
-		c.SetToken(token)
-	}
-	c.setRefreshToken(viper.GetString(ConfigKeyRefreshToken))
-	c.persist = defaultPersist()
-	c.SetInsecureSkipVerify(viper.GetBool(ConfigKeyInsecure))
-	return c
+	return newAuthenticatedClientWithTimeout(baseURL, 10*time.Second)
 }
 
 // newAuthenticatedClientWithTimeout creates a client with auth token and custom timeout.
+// A token from the environment is never refreshed, so it gets no refresh or persist hook.
 func newAuthenticatedClientWithTimeout(baseURL string, timeout time.Duration) *ControlPlaneClient {
 	c := NewControlPlaneClientWithTimeout(baseURL, timeout)
-	if token := viper.GetString(ConfigKeyToken); token != "" {
-		c.SetToken(token)
+	c.SetToken(currentToken())
+	if !active.FromEnvToken {
+		c.setRefreshToken(storedRefreshToken())
+		c.persist = defaultPersist()
 	}
-	c.setRefreshToken(viper.GetString(ConfigKeyRefreshToken))
-	c.persist = defaultPersist()
 	c.SetInsecureSkipVerify(viper.GetBool(ConfigKeyInsecure))
 	return c
 }

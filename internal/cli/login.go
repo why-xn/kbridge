@@ -29,8 +29,12 @@ func init() {
 }
 
 func runLogin(cmd *cobra.Command, args []string) error {
+	if active.FromEnvToken {
+		fmt.Fprintln(cmd.OutOrStdout(), "kb signs in with the token from the environment (KBRIDGE_TOKEN or KBRIDGE_TOKEN_FILE): no login needed")
+		return nil
+	}
 	reader := bufio.NewReader(os.Stdin)
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
+	controlPlaneURL := currentURL()
 	if controlPlaneURL == "" {
 		var err error
 		if controlPlaneURL, err = promptControlPlaneURL(reader, os.Stdout); errors.Is(err, io.EOF) {

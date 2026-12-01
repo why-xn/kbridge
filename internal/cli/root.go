@@ -37,7 +37,18 @@ Use 'kb kubectl ...' (or 'kb k ...') to force kubectl explicitly.`,
 func Execute() {
 	// kubectl-by-default: rewrite the arguments so non-management commands are
 	// dispatched to kubectl. See rewriteArgs.
-	os.Exit(execute(rewriteArgs(os.Args[1:]), os.Stderr))
+	os.Exit(run(os.Args[1:], os.Getenv, os.Stderr))
+}
+
+// run resolves the invocation's settings, then dispatches and executes it.
+func run(args []string, getenv func(string) string, stderr io.Writer) int {
+	s, rest, err := loadSettings(args, getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
+	}
+	active = s
+	return execute(rewriteArgs(rest), stderr)
 }
 
 // execute runs the root command with args and returns the process exit code.

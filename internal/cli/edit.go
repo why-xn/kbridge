@@ -8,8 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-
-	"github.com/spf13/viper"
 )
 
 // EditHandler handles the kubectl edit command locally.
@@ -28,20 +26,20 @@ type EditHandler struct {
 
 // NewEditHandler creates a new edit handler from kubectl edit arguments.
 func NewEditHandler(args []string) (*EditHandler, error) {
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
+	controlPlaneURL := currentURL()
 	if controlPlaneURL == "" {
 		return nil, errNoControlPlaneURL()
 	}
 
-	clusterName := viper.GetString(ConfigKeyCurrentCluster)
+	clusterName := currentCluster()
 	if clusterName == "" {
-		return nil, fmt.Errorf("no cluster selected. Run 'kb clusters use <name>' first")
+		return nil, errNoCluster()
 	}
 
 	h := &EditHandler{
-		client:       newAuthenticatedClientWithTimeout(controlPlaneURL, defaultKubectlTimeout+10*time.Second),
+		client:       newAuthenticatedClientWithTimeout(controlPlaneURL, commandTimeout()+10*time.Second),
 		clusterName:  clusterName,
-		timeout:      defaultKubectlTimeout,
+		timeout:      commandTimeout(),
 		originalArgs: args,
 	}
 

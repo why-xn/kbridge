@@ -22,9 +22,13 @@ func init() {
 }
 
 func runLogout(cmd *cobra.Command, args []string) error {
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
-	token := viper.GetString(ConfigKeyToken)
-	refreshToken := viper.GetString(ConfigKeyRefreshToken)
+	if active.FromEnvToken {
+		fmt.Fprintln(cmd.OutOrStdout(), "kb signs in with the token from the environment: unset KBRIDGE_TOKEN or KBRIDGE_TOKEN_FILE to sign out")
+		return nil
+	}
+	controlPlaneURL := currentURL()
+	token := currentToken()
+	refreshToken := storedRefreshToken()
 
 	// Try to invalidate the refresh token on the server
 	if controlPlaneURL != "" && token != "" && refreshToken != "" {
