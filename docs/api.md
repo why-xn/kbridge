@@ -248,7 +248,7 @@ Lists users (password hashes are never serialized). Each user also carries:
 - `denied_7d`: denied commands in the last 7 days.
 - `sign_in`: `password` or `token` (a token user, typically an AI agent or a CI job).
 - For a token user that has been issued a token: `token_prefix`, `token_expires_at`,
-  `token_last_used_at` (omitted until first use) and `token_revoked`, all about the newest
+  `token_last_used_at` (omitted until first use; updated at most once a minute) and `token_revoked`, all about the newest
   token; during a rotation's grace also `retiring_token_prefix` and `retiring_token_ends_at`.
   The token itself is never listed.
 

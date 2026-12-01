@@ -488,6 +488,10 @@ An AI agent or a CI job signs in as a token user; see
   value that starts with `kbu_`, `kbat_` or `kbc_`; anything else, such as a
   free-text bootstrap token or a pasted password, is logged with no part of
   it.
+- **A token costs a database lookup.** A bearer that is not a JWT is looked
+  up in the database, so a flood of bad tokens slows other requests (it does
+  not stop them); a valid token writes its `last_used_at` at most once a
+  minute. Put a rate limit in front of the control plane if that matters.
 - **Passwords** need at least 12 characters wherever the API sets one: creating
   a user, `PUT /api/v1/admin/users/{id}` and change-password. The bootstrap
   `admin_password` only gets a startup warning below 8 characters.

@@ -161,8 +161,11 @@ func (t *UserTokens) Authenticate(ctx context.Context, plaintext string) (*User,
 	if reason != "" {
 		return nil, t.reject(tok.TokenPrefix, reason)
 	}
-	// Best-effort: a failed touch must not deny an otherwise valid token.
-	_ = t.store.TouchUserToken(ctx, tok.ID, t.now().UTC())
+	// Best-effort: a failed touch must not deny an otherwise valid token. At
+	// most once a minute, so a busy token does not write on every request.
+	if now := t.now().UTC(); tok.LastUsedAt == nil || now.Sub(*tok.LastUsedAt) >= time.Minute {
+		_ = t.store.TouchUserToken(ctx, tok.ID, now)
+	}
 	return user, nil
 }
 

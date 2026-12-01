@@ -427,3 +427,29 @@ func TestRejectLogsOnlyASafePrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthenticateTouchesAtMostOncePerMinute(t *testing.T) {
+	ctx := context.Background()
+	f := newTokenFixture(t)
+	pt := f.issue(t)
+	start := f.clock
+	steps := []struct {
+		after time.Duration
+		want  time.Time
+	}{
+		{0, start},
+		{30 * time.Second, start},
+		{59 * time.Second, start},
+		{61 * time.Second, start.Add(61 * time.Second)},
+	}
+	for _, s := range steps {
+		f.clock = start.Add(s.after)
+		if !f.valid(pt) {
+			t.Fatal("token refused")
+		}
+		tok, _ := f.store.GetUserTokenByHash(ctx, hashAgentToken(testPepper, pt))
+		if tok.LastUsedAt == nil || !tok.LastUsedAt.Equal(s.want) {
+			t.Errorf("after %s: last used %v, want %v", s.after, tok.LastUsedAt, s.want)
+		}
+	}
+}
