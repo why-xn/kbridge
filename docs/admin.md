@@ -117,8 +117,8 @@ curl -X POST https://<control-plane>/api/v1/admin/users \
   -d '{"email":"dev@corp.com","name":"Dev User","password":"..."}'
 ```
 
-Passwords are bcrypt-hashed and never returned. A first password needs at
-least 12 characters. Update name/active/password with
+Passwords are bcrypt-hashed and never returned. A password needs at
+least 12 characters, on create, on update and on change-password. Update name/active/password with
 `PUT /api/v1/admin/users/{id}`; remove with `DELETE`.
 
 ### Token users

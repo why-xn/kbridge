@@ -31,8 +31,10 @@ The `admin_password` in the Helm values or Secret only seeds the first start:
 after this change it no longer matches, and restarting does not reset it. See the
 [API reference](api.md#post-apiv1authchange-password) for the full request/response.
 
-> The server logs a warning at startup when `admin_password` is `admin123` or
-> shorter than 8 characters, but this is advisory — change it regardless.
+> The bootstrap `admin_password` is not held to the 12-character minimum: the
+> server only logs a warning at startup when it is `admin123` or shorter than
+> 8 characters, and seeds it anyway. This is advisory — change it regardless;
+> the new password must have at least 12 characters.
 
 ### 2. Set a dedicated `token_pepper`
 
@@ -482,7 +484,9 @@ An AI agent or a CI job signs in as a token user; see
 - **Every refusal looks the same.** An unknown, expired or revoked token, or
   one whose user was deleted, gets the same `401`; the reason goes to the
   server log with the token's prefix, never the token.
-- **First passwords** need at least 12 characters.
+- **Passwords** need at least 12 characters wherever the API sets one: creating
+  a user, `PUT /api/v1/admin/users/{id}` and change-password. The bootstrap
+  `admin_password` only gets a startup warning below 8 characters.
 
 **The two kinds of token never cross.** A user token signs in a user; an agent
 token connects a cluster. Each is refused in the other's place, and the

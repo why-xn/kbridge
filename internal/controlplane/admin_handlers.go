@@ -167,8 +167,16 @@ type createUserRequest struct {
 	ExpiresInDays int    `json:"expires_in_days"`
 }
 
-// MinPasswordLength is the shortest first password an admin may set.
+// MinPasswordLength is the shortest password the API sets, on create, update
+// and change-password.
 const MinPasswordLength = 12
+
+func checkPasswordLength(password string) error {
+	if len(password) < MinPasswordLength {
+		return fmt.Errorf("password must be at least %d characters", MinPasswordLength)
+	}
+	return nil
+}
 
 // unusablePasswordHash fills a token user's password column: it is not a
 // bcrypt hash, so no password ever matches it.
@@ -184,10 +192,8 @@ func (r createUserRequest) check() error {
 		return err
 	case r.ExpiresInDays != 0:
 		return errors.New("expires_in_days applies only to a token user: add \"token\": true")
-	case len(r.Password) < MinPasswordLength:
-		return fmt.Errorf("password must be at least %d characters", MinPasswordLength)
 	}
-	return nil
+	return checkPasswordLength(r.Password)
 }
 
 type updateUserRequest struct {
@@ -491,6 +497,10 @@ func (h *AdminHandlers) HandleUpdateUser(c *gin.Context) {
 		return
 	}
 	if req.Password != nil {
+		if err := checkPasswordLength(*req.Password); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		hash, err := auth.HashPassword(*req.Password)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})

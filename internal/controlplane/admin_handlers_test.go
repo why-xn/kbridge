@@ -282,6 +282,19 @@ func TestAdminHandler_UpdateUser(t *testing.T) {
 		}
 	})
 
+	for _, pw := range []string{"", "12345678901"} {
+		t.Run("password "+strconv.Quote(pw)+" refused", func(t *testing.T) {
+			body, _ := json.Marshal(updateUserRequest{Password: ptr(pw)})
+			w := doRequest(t, "PUT", "/api/v1/admin/users/:id", ah.HandleUpdateUser, "PUT", "/api/v1/admin/users/"+u.ID, body)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("want 400, got %d: %s", w.Code, w.Body.String())
+			}
+			if got, _ := store.GetUserByID(context.Background(), u.ID); auth.CheckPassword(pw, got.PasswordHash) {
+				t.Error("short password stored")
+			}
+		})
+	}
+
 	t.Run("not found", func(t *testing.T) {
 		body, _ := json.Marshal(updateUserRequest{Name: ptr("x")})
 		w := doRequest(t, "PUT", "/api/v1/admin/users/:id", ah.HandleUpdateUser, "PUT", "/api/v1/admin/users/nope", body)

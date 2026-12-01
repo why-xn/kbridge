@@ -191,12 +191,22 @@ func TestAuthHandler_ChangePassword(t *testing.T) {
 	}{
 		{
 			name:     "valid change",
-			body:     map[string]string{"current_password": "password123", "new_password": "newpass456"},
+			body:     map[string]string{"current_password": "password123", "new_password": "new-password-456"},
 			wantCode: http.StatusOK,
 		},
 		{
+			name:     "new password shorter than 12 characters",
+			body:     map[string]string{"current_password": "password123", "new_password": "12345678901"},
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "empty new password",
+			body:     map[string]string{"current_password": "password123", "new_password": ""},
+			wantCode: http.StatusBadRequest,
+		},
+		{
 			name:     "wrong current password",
-			body:     map[string]string{"current_password": "wrongpass", "new_password": "newpass456"},
+			body:     map[string]string{"current_password": "wrongpass", "new_password": "new-password-456"},
 			wantCode: http.StatusUnauthorized,
 		},
 	}
@@ -231,7 +241,7 @@ func TestAuthHandler_ChangePassword(t *testing.T) {
 			// Verify the new password works after successful change
 			if tt.wantCode == http.StatusOK {
 				updated, _ := store.GetUserByID(context.Background(), user.ID)
-				if !auth.CheckPassword("newpass456", updated.PasswordHash) {
+				if !auth.CheckPassword("new-password-456", updated.PasswordHash) {
 					t.Error("new password should work after change")
 				}
 			}

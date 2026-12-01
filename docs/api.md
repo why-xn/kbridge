@@ -48,6 +48,7 @@ Body: `{"refresh_token"}`. Invalidates the refresh token.
 
 ### `POST /api/v1/auth/change-password`
 Body: `{"current_password","new_password"}`. Changes the caller's password.
+`new_password` must be at least 12 characters, else `400`.
 
 ## Account
 
@@ -289,7 +290,8 @@ Ends every token of a token user at once, including one in its rotation grace.
 unknown user. Issue a new one with `POST` on the same path.
 
 ### `PUT /api/v1/admin/users/{id}`
-Body: any of `{"name","is_active","password"}`. `404` if not found. `is_admin`
+Body: any of `{"name","is_active","password"}`. A `password` must be at least
+12 characters, else `400`. `404` if not found. `is_admin`
 is not settable; only the seeded admin account has it.
 
 ### `DELETE /api/v1/admin/users/{id}`

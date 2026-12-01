@@ -81,8 +81,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/api/v1/admin/*`, or create tokens. Every bad user token gets the same
   `401`, and only its prefix is logged. See
   [docs/security.md](docs/security.md#user-tokens-for-ai-agents-and-ci).
-- **A first password needs at least 12 characters**, enforced by the API for
-  the CLI and the console.
+- **A password needs at least 12 characters**, enforced by the API wherever
+  it sets one: creating a user, `PUT /api/v1/admin/users/{id}` and
+  change-password. An empty or shorter one is a `400`. The bootstrap
+  `admin_password` still only gets a startup warning below 8 characters.
 - **`POST /api/v1/admin/agent-tokens` refuses a negative `expires_in_days`**,
   which used to mean a token that never expires.
 
@@ -93,8 +95,8 @@ To be completed before the release. So far:
 - **Scripts that test for exit code 1** when kbridge refuses a command, times
   it out or cannot reach a cluster now get 10 to 16; see
   [docs/cli.md](docs/cli.md#exit-codes).
-- **A first password must have at least 12 characters.** Existing passwords
-  keep working.
+- **A new password must have at least 12 characters**, also when an admin
+  resets one or a user changes their own. Existing passwords keep working.
 - **`kb edit` needs a terminal.** Scripts that drove it through a pipe should
   use `kb apply -f -`.
 
