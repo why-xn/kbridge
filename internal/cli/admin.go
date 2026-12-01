@@ -202,6 +202,7 @@ func runAdminUsersCreate(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Created user %q (%s).\n", user.Email, user.ID)
 	if createUserToken {
 		printNewToken(user.Token, user.TokenExpiresAt)
+		fmt.Println("Cluster access starts within a minute of creating the user.")
 	}
 	return nil
 }

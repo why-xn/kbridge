@@ -33,6 +33,7 @@ kb admin users create --email deploy-bot@example.com --name "Deploy bot" --token
 #   KBRIDGE_TOKEN=kbu_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 #
 # The token expires at 2026-12-31 21:18 UTC.
+# Cluster access starts within a minute of creating the user.
 ```
 
 The token is shown once. It expires after 30 days; set 1 to 365 with

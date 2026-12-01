@@ -53,7 +53,7 @@ func TestUsersCreateToken(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit %d", code)
 		}
-		for _, w := range []string{"kbu_secret", "Store it now", "KBRIDGE_URL=http", "KBRIDGE_TOKEN=kbu_secret", "expires at 2026-12-31 10:00 UTC"} {
+		for _, w := range []string{"kbu_secret", "Store it now", "KBRIDGE_URL=http", "KBRIDGE_TOKEN=kbu_secret", "expires at 2026-12-31 10:00 UTC", "Cluster access starts within a minute of creating the user."} {
 			if !strings.Contains(out, w) {
 				t.Errorf("output missing %q:\n%s", w, out)
 			}
