@@ -186,9 +186,9 @@ func sessionEnv(t *testing.T, fileURL string, extra map[string]string) func(stri
 	if err := os.WriteFile(cfg, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("KBRIDGE_CONFIG", cfg)
+	t.Setenv("KBRIDGE_CLI_CONFIG", cfg)
 	t.Cleanup(withSettings(settings{}))
-	env := map[string]string{"KBRIDGE_CONFIG": cfg}
+	env := map[string]string{"KBRIDGE_CLI_CONFIG": cfg}
 	for k, v := range extra {
 		env[k] = v
 	}

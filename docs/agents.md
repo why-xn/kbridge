@@ -330,7 +330,7 @@ Every setting `kb` reads from the environment, highest precedence first: the
 | `KBRIDGE_TOKEN` | user token; with it `kb` reads and writes no config file |
 | `KBRIDGE_TOKEN_FILE` | file holding the user token, instead of `KBRIDGE_TOKEN` |
 | `KBRIDGE_CLUSTER` | cluster for every command; `--cluster` wins |
-| `KBRIDGE_CONFIG` | config file path, instead of `~/.kbridge/config.yaml` |
+| `KBRIDGE_CLI_CONFIG` | config file path, instead of `~/.kbridge/config.yaml` |
 | `KBRIDGE_TIMEOUT` | one-shot command timeout, `1s` to `5m` |
 | `KBRIDGE_ERROR_FORMAT` | `json` for the JSON error; unset for text |
 

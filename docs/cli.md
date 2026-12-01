@@ -415,7 +415,7 @@ stream exits 1 like the command's own failure; see
 | `KBRIDGE_URL` | control plane URL, instead of the config file's. With a token or session, an `http://` URL whose host is not loopback gets one `warning:` line on stderr |
 | `KBRIDGE_TOKEN` / `KBRIDGE_TOKEN_FILE` | user token, or a regular file of at most 4 KiB holding it; with either, `kb` reads and writes no config file |
 | `KBRIDGE_CLUSTER` | cluster for every command; `--cluster` wins |
-| `KBRIDGE_CONFIG` | config file path, instead of `~/.kbridge/config.yaml` |
+| `KBRIDGE_CLI_CONFIG` | config file path, instead of `~/.kbridge/config.yaml`. Not `KBRIDGE_CONFIG`, which names the control plane's or connector's own file |
 | `KBRIDGE_TIMEOUT` | one-shot command timeout, `1s` to `5m` (default `5m`) |
 | `KBRIDGE_ERROR_FORMAT` | `json` for JSON errors; unset for text |
 | `KUBE_EDITOR`, `EDITOR`, `VISUAL` | editor for `kb edit` |

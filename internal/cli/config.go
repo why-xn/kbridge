@@ -29,9 +29,11 @@ func configDir() string {
 	return filepath.Join(home, ".kbridge")
 }
 
-// configFile returns the full path to the config file; KBRIDGE_CONFIG overrides it.
+// configFile returns the full path to the config file; KBRIDGE_CLI_CONFIG
+// overrides it. Not KBRIDGE_CONFIG: that names the control plane's or the
+// connector's own YAML, which kb login must never write a session into.
 func configFile() string {
-	if path := os.Getenv("KBRIDGE_CONFIG"); path != "" {
+	if path := os.Getenv("KBRIDGE_CLI_CONFIG"); path != "" {
 		return path
 	}
 	return filepath.Join(configDir(), "config.yaml")

@@ -37,7 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`--cluster` and `KBRIDGE_CLUSTER`** pick the cluster per command or per
   shell, so parallel runs need no `kb clusters use`.
 - **`KBRIDGE_TIMEOUT`** (`1s` to `5m`) bounds one-shot commands, and
-  **`KBRIDGE_CONFIG`** points `kb` at another config file.
+  **`KBRIDGE_CLI_CONFIG`** points `kb` at another config file. It is not
+  `KBRIDGE_CONFIG`, which the control plane and connector read for their own
+  file, so `kb login` never writes a session into a server's config.
 - **`kb whoami`** shows the account, how it signs in, its roles and what they
   allow, from the new `GET /api/v1/me`.
 - **`-o json`** on `kb clusters list`, `kb status`, `kb whoami`,

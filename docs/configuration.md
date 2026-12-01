@@ -150,7 +150,7 @@ file.
 | `KBRIDGE_TOKEN` | the stored session | — |
 | `KBRIDGE_TOKEN_FILE` | the stored session, read from a file (surrounding whitespace trimmed); set this or `KBRIDGE_TOKEN`, not both | — |
 | `KBRIDGE_CLUSTER` | `current_cluster` (`--cluster` wins) | — |
-| `KBRIDGE_CONFIG` | config file path | `~/.kbridge/config.yaml` |
+| `KBRIDGE_CLI_CONFIG` | config file path (the control plane and connector read `KBRIDGE_CONFIG`; `kb` does not) | `~/.kbridge/config.yaml` |
 | `KBRIDGE_TIMEOUT` | one-shot command timeout, a duration from `1s` to `5m`; streams have none | `5m` |
 | `KBRIDGE_ERROR_FORMAT` | `json`: a failure kbridge produced is one JSON object on stderr | text |
 | `KUBE_EDITOR`, `EDITOR`, `VISUAL` | editor for `kb edit` | `vi` |
