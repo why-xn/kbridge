@@ -51,7 +51,7 @@ default). The console then asks you to sign in again.
   although the cluster's `view` role refuses every write.
   - The **Sign-in** column says `Password` or `Token`. For a token user it
     shows the token's prefix, when it expires and was last used, and a badge
-    when it is revoked, expired, expiring within 14 days, or rotating (with
+    when it is revoked, expired, expiring within 7 days, or rotating (with
     the old token's prefix and when it ends).
   - **New User** creates a person, who signs in with a first password of at
     least 12 characters, or an AI agent, which gets a user token (`kbu_…`)
@@ -75,9 +75,11 @@ default). The console then asks you to sign in again.
   says no policy is loaded.
 
 A new token is shown once, in a dialog, with the two environment variables
-(`KBRIDGE_URL`, `KBRIDGE_TOKEN`) or the Secret command that use it. Closing
-the dialog removes it from the page; it is never stored in the browser and
-cannot be shown again. Copy is offered when the browser allows clipboard
+(`KBRIDGE_URL`, `KBRIDGE_TOKEN`) or the Secret command that use it. It opens as
+soon as the token is created, even if the list then fails to reload, and only
+you close it: moving to another screen, or a session that ends behind it,
+leaves it open. Closing the dialog removes it from the page; it is never
+stored in the browser and cannot be shown again. Copy is offered when the browser allows clipboard
 access, which needs HTTPS or `localhost`.
 
 The sidebar has a switch between the dark theme (the default) and the light

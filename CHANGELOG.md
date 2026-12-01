@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The console manages users and tokens.** The Users screen creates a person
   or an AI agent, rotates and revokes user tokens and deletes users; the Agent
   Tokens screen creates and revokes agent tokens. A new token is shown once.
+  The token dialog opens as soon as the token is created and stays until the
+  admin closes it, also when the list fails to reload or the session ends. A
+  user token expiring within 7 days is flagged.
   A new **Roles** screen shows each role in the loaded policy, from the new
   `GET /api/v1/admin/policy`. See [docs/console.md](docs/console.md).
 

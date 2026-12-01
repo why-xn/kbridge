@@ -245,7 +245,8 @@ const SCREENS = { clusters: clustersScreen, audit: auditScreen, tokens: tokensSc
 let current = { name: '', update: null };
 
 function route() {
-  for (const d of document.querySelectorAll('dialog')) d.dispatchEvent(new Event('cancel'));
+  // A token dialog stays: its token is shown once, so only the admin closes it.
+  for (const d of document.querySelectorAll('dialog:not([data-keep])')) d.dispatchEvent(new Event('cancel'));
   const { name, params } = parseHash();
   if (name === 'login') return showLogin(params);
   if (!session.access) return go('login');
@@ -345,7 +346,7 @@ function copyButton(text, label) {
 // synchronous, so a dialog opened right after never races the old one.
 function openDialog(opts, ...kids) {
   const opener = document.activeElement;
-  const dlg = h('dialog', { class: 'dlg' + (opts.size ? ' ' + opts.size : ''), role: opts.alert ? 'alertdialog' : null,
+  const dlg = h('dialog', { class: 'dlg' + (opts.size ? ' ' + opts.size : ''), role: opts.alert ? 'alertdialog' : null, 'data-keep': !!opts.keep,
     'aria-labelledby': 'dlg-title', 'aria-describedby': opts.alert ? 'dlg-desc' : null },
     h('h2', { id: 'dlg-title', text: opts.title }), kids);
   const close = () => {
@@ -412,17 +413,18 @@ function dselect(options, selected) {
 }
 
 // tokenDialog shows a new token once. The value lives only in `secret` and
-// the nodes built from it; closing the dialog clears both.
+// the nodes built from it; closing the dialog clears both. Navigation and a
+// session that ends leave it open. note is one line or a list of lines.
 function tokenDialog(title, token, usageLabel, usage, note) {
   let secret = token;
   const copy = navigator.clipboard ? h('button', { type: 'button', class: 'dbtn', text: 'Copy', 'aria-label': 'Copy the token' }) : null;
   if (copy) copy.addEventListener('click', () => copyText(copy, secret));
   const done = h('button', { type: 'button', class: 'dbtn primary', text: 'I Have Copied It' });
-  const close = openDialog({ title, size: 'wide', onClose: () => { secret = ''; } },
+  const close = openDialog({ title, size: 'wide', keep: true, onClose: () => { secret = ''; } },
     h('div', { class: 'once', text: 'Copy it now. It is shown only this once and cannot be retrieved later.' }),
     h('div', { class: 'tok-row' }, h('code', { class: 'tok', text: secret }), copy),
     h('div', { class: 'usage' }, h('div', { class: 'usage-label', text: usageLabel }), h('pre', { class: 'cmd', text: usage(secret) })),
-    h('p', { class: 'dnote', text: note }),
+    [].concat(note).map((line) => h('p', { class: 'dnote', text: line })),
     h('div', { class: 'dactions' }, done));
   done.addEventListener('click', close);
 }
@@ -1041,9 +1043,9 @@ function createAgentTokenDialog(reload) {
   async (close) => {
     const body = { cluster_name: cluster.value.trim(), description: desc.value.trim(), expires_in_days: Number(days.value) };
     const res = await api('/api/v1/admin/agent-tokens', { method: 'POST', body });
-    await reload();
     close();
     agentTokenDialog(res.cluster_name, res.token, res.expires_at);
+    reload().catch(() => {}); // the token is on screen; a failed reload must not hide it
   });
 }
 
@@ -1194,6 +1196,9 @@ function signInCell(u) {
       ' ends in ' + inWords(u.retiring_token_ends_at)) : null);
 }
 
+// USER_TOKEN_WARN_DAYS flags a user token that expires this soon.
+const USER_TOKEN_WARN_DAYS = 7;
+
 // userTokenState describes the newest token: a badge when it needs a look,
 // and one line on its expiry and use.
 function userTokenState(u, now = Date.now()) {
@@ -1205,7 +1210,7 @@ function userTokenState(u, now = Date.now()) {
   const used = u.token_last_used_at ? 'used ' + usedWhen(u.token_last_used_at) : 'not used yet';
   const expires = 'expires in ' + inWords(u.token_expires_at, now);
   if (u.retiring_token_prefix) return { badge: ['info', 'Rotating'], line: 'New token ' + used + ' · ' + expires };
-  if (exp - now <= 14 * DAY) return { badge: ['warn', cap(expires)], line: cap(used) };
+  if (exp - now <= USER_TOKEN_WARN_DAYS * DAY) return { badge: ['warn', cap(expires)], line: cap(used) };
   return { line: cap(expires + ' · ' + used) };
 }
 
@@ -1257,9 +1262,10 @@ async function createUser(st, ui, close) {
   if (ui.mode === 'token') Object.assign(body, { token: true, expires_in_days: Number(ui.days.value) });
   else body.password = ui.pw.value;
   const res = await api('/api/v1/admin/users', { method: 'POST', body });
-  await st.reload();
   close();
-  if (res.token) userTokenDialog(res.email, res.token, 'It expires in ' + inWords(res.token_expires_at) + '. Rotate it before then.');
+  if (res.token) userTokenDialog(res.email, res.token, ['It expires in ' + inWords(res.token_expires_at) + '. Rotate it before then.',
+    'Cluster access starts within a minute of creating the user.']);
+  st.reload().catch(() => {}); // the token is on screen; a failed reload must not hide it
 }
 
 function userTokenDialog(email, token, note) {
@@ -1275,9 +1281,9 @@ function rotateDialog(st, u) {
     dfield('Keep the old token working for', grace), dfield('New token expires in', days)],
   async (close) => {
     const res = await api(userURL(u) + '/token', { method: 'POST', body: { grace_hours: Number(grace.value), expires_in_days: Number(days.value) } });
-    await st.reload();
     close();
     userTokenDialog(u.email, res.token, 'It expires in ' + inWords(res.expires_at) + '.' + oldTokenNote(u, res));
+    st.reload().catch(() => {}); // the token is on screen; a failed reload must not hide it
   });
 }
 
