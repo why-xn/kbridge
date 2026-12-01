@@ -33,7 +33,8 @@ var errClusterValue = errors.New("--cluster needs a cluster name, as in --cluste
 func loadSettings(args []string, getenv func(string) string) (settings, []string, error) {
 	s := settings{URL: getenv("KBRIDGE_URL"), Cluster: getenv("KBRIDGE_CLUSTER")}
 	var err error
-	if s.Token, err = envToken(getenv("KBRIDGE_TOKEN"), getenv("KBRIDGE_TOKEN_FILE")); err != nil {
+	// Trimmed as the token file is: a stray newline would fail as a bad header.
+	if s.Token, err = envToken(strings.TrimSpace(getenv("KBRIDGE_TOKEN")), getenv("KBRIDGE_TOKEN_FILE")); err != nil {
 		return settings{}, nil, err
 	}
 	s.FromEnvToken = s.Token != ""
