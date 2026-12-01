@@ -1,9 +1,9 @@
 package cli
 
 import (
-	"errors"
 	"bufio"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"

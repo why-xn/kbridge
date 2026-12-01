@@ -240,9 +240,9 @@ func (s *GRPCServer) SubmitCommandResult(ctx context.Context, req *agentpb.Submi
 	log.Printf("Received command result: request_id=%s, exit_code=%d", requestID, req.GetExitCode())
 
 	result := &CommandResult{
-		RequestID:    requestID,
-		Stdout:       req.GetStdout(),
-		Stderr:       req.GetStderr(),
+		RequestID:     requestID,
+		Stdout:        req.GetStdout(),
+		Stderr:        req.GetStderr(),
 		ExitCode:      req.GetExitCode(),
 		ErrorMessage:  req.GetErrorMessage(),
 		TimedOut:      req.GetTimedOut(),
