@@ -99,7 +99,7 @@ func TestExecuteClassifies(t *testing.T) {
 		{name: "unauthenticated", status: 401, body: `{"error":"invalid or expired token","kind":"unauthenticated"}`, wantKind: "unauthenticated", wantCode: 11},
 		{name: "denied", status: 403, body: `{"error":"you may not delete pods","kind":"denied"}`, wantKind: "denied", wantCode: 12},
 		{name: "refused", status: 403, body: `{"error":"--kubeconfig is not allowed","kind":"refused"}`, wantKind: "refused", wantCode: 13},
-		{name: "cluster unavailable", status: 503, body: `{"error":"agent disconnected","kind":"cluster_unavailable"}`, wantKind: "cluster_unavailable", wantCode: 14},
+		{name: "cluster unavailable", status: 503, body: `{"error":"connector disconnected","kind":"cluster_unavailable"}`, wantKind: "cluster_unavailable", wantCode: 14},
 		{name: "timeout", status: 504, body: `{"error":"command timed out after 30s","kind":"timeout"}`, wantKind: "timeout", wantCode: 15},
 		{name: "unavailable", status: 500, body: `{"error":"internal error","kind":"unavailable"}`, wantKind: "unavailable", wantCode: 16},
 		{name: "no kind falls back to status", status: 403, body: `{"error":"admin role required"}`, wantKind: "denied", wantCode: 12},
@@ -149,7 +149,7 @@ func TestExecuteClassifiesStreamTrailer(t *testing.T) {
 		_, _ = io.WriteString(w, "line 1\nline 2\n")
 		w.(http.Flusher).Flush()
 		w.Header().Set(exitCodeTrailer, "-1")
-		w.Header().Set(errorTrailer, "agent disconnected")
+		w.Header().Set(errorTrailer, "connector disconnected")
 		w.Header().Set(errorKindTrailer, "cluster_unavailable")
 	}))
 	defer srv.Close()

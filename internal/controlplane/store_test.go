@@ -7,20 +7,20 @@ import (
 	"time"
 )
 
-func TestNewAgentStore(t *testing.T) {
-	store := NewAgentStore()
+func TestNewConnectorStore(t *testing.T) {
+	store := NewConnectorStore()
 	if store == nil {
-		t.Fatal("NewAgentStore returned nil")
+		t.Fatal("NewConnectorStore returned nil")
 	}
 
-	agents := store.List()
-	if len(agents) != 0 {
-		t.Errorf("expected empty store, got %d agents", len(agents))
+	connectors := store.List()
+	if len(connectors) != 0 {
+		t.Errorf("expected empty store, got %d connectors", len(connectors))
 	}
 }
 
-func TestAgentStore_AddValidToken(t *testing.T) {
-	store := NewAgentStore()
+func TestConnectorStore_AddValidToken(t *testing.T) {
+	store := NewConnectorStore()
 
 	// Token should not be valid initially
 	if store.ValidateToken("test-token") {
@@ -41,63 +41,63 @@ func TestAgentStore_AddValidToken(t *testing.T) {
 	}
 }
 
-func TestAgentStore_Register(t *testing.T) {
-	store := NewAgentStore()
+func TestConnectorStore_Register(t *testing.T) {
+	store := NewConnectorStore()
 
-	info := &AgentInfo{
-		ID:          "agent-1",
+	info := &ConnectorInfo{
+		ID:          "connector-1",
 		ClusterName: "test-cluster",
 	}
 
 	store.Register(info)
 
-	// Verify agent is registered
-	agents := store.List()
-	if len(agents) != 1 {
-		t.Fatalf("expected 1 agent, got %d", len(agents))
+	// Verify connector is registered
+	connectors := store.List()
+	if len(connectors) != 1 {
+		t.Fatalf("expected 1 connector, got %d", len(connectors))
 	}
 
-	if agents[0].ID != "agent-1" {
-		t.Errorf("expected agent ID 'agent-1', got %q", agents[0].ID)
+	if connectors[0].ID != "connector-1" {
+		t.Errorf("expected connector ID 'connector-1', got %q", connectors[0].ID)
 	}
 
-	if agents[0].Status != AgentStatusConnected {
-		t.Errorf("expected status %q, got %q", AgentStatusConnected, agents[0].Status)
+	if connectors[0].Status != ConnectorStatusConnected {
+		t.Errorf("expected status %q, got %q", ConnectorStatusConnected, connectors[0].Status)
 	}
 
-	if agents[0].RegisteredAt.IsZero() {
+	if connectors[0].RegisteredAt.IsZero() {
 		t.Error("RegisteredAt should be set")
 	}
 
-	if agents[0].LastSeen.IsZero() {
+	if connectors[0].LastSeen.IsZero() {
 		t.Error("LastSeen should be set")
 	}
 }
 
-func TestAgentStore_Get(t *testing.T) {
-	store := NewAgentStore()
+func TestConnectorStore_Get(t *testing.T) {
+	store := NewConnectorStore()
 
-	// Get non-existent agent
+	// Get non-existent connector
 	_, exists := store.Get("non-existent")
 	if exists {
-		t.Error("expected false for non-existent agent")
+		t.Error("expected false for non-existent connector")
 	}
 
-	// Register and get agent
-	store.Register(&AgentInfo{ID: "agent-1", ClusterName: "test"})
+	// Register and get connector
+	store.Register(&ConnectorInfo{ID: "connector-1", ClusterName: "test"})
 
-	agent, exists := store.Get("agent-1")
+	connector, exists := store.Get("connector-1")
 	if !exists {
-		t.Fatal("expected agent to exist")
+		t.Fatal("expected connector to exist")
 	}
 
-	if agent.ID != "agent-1" {
-		t.Errorf("expected ID 'agent-1', got %q", agent.ID)
+	if connector.ID != "connector-1" {
+		t.Errorf("expected ID 'connector-1', got %q", connector.ID)
 	}
 }
 
-func TestAgentStore_GetByClusterName(t *testing.T) {
-	store := NewAgentStore()
+func TestConnectorStore_GetByClusterName(t *testing.T) {
+	store := NewConnectorStore()
 
 	// Get non-existent cluster
 	_, exists := store.GetByClusterName("non-existent")
@@ -106,127 +106,127 @@ func TestAgentStore_GetByClusterName(t *testing.T) {
 	}
 
 	// Register and get by cluster name
-	store.Register(&AgentInfo{ID: "agent-1", ClusterName: "production"})
+	store.Register(&ConnectorInfo{ID: "connector-1", ClusterName: "production"})
 
-	agent, exists := store.GetByClusterName("production")
+	connector, exists := store.GetByClusterName("production")
 	if !exists {
-		t.Fatal("expected agent to exist")
+		t.Fatal("expected connector to exist")
 	}
 
-	if agent.ClusterName != "production" {
-		t.Errorf("expected cluster name 'production', got %q", agent.ClusterName)
+	if connector.ClusterName != "production" {
+		t.Errorf("expected cluster name 'production', got %q", connector.ClusterName)
 	}
 }
 
-func TestAgentStore_UpdateHeartbeat(t *testing.T) {
-	store := NewAgentStore()
+func TestConnectorStore_UpdateHeartbeat(t *testing.T) {
+	store := NewConnectorStore()
 
-	// Update non-existent agent
-	if store.UpdateHeartbeat("non-existent", AgentStatusConnected) {
-		t.Error("expected false for non-existent agent")
+	// Update non-existent connector
+	if store.UpdateHeartbeat("non-existent", ConnectorStatusConnected) {
+		t.Error("expected false for non-existent connector")
 	}
 
-	// Register agent
-	store.Register(&AgentInfo{ID: "agent-1", ClusterName: "test"})
+	// Register connector
+	store.Register(&ConnectorInfo{ID: "connector-1", ClusterName: "test"})
 
 	// Wait a moment so we can detect time change
 	time.Sleep(10 * time.Millisecond)
 
 	// Update heartbeat
-	if !store.UpdateHeartbeat("agent-1", AgentStatusConnected) {
-		t.Error("expected true for existing agent")
+	if !store.UpdateHeartbeat("connector-1", ConnectorStatusConnected) {
+		t.Error("expected true for existing connector")
 	}
 
 	// Verify LastSeen was updated
-	agent, _ := store.Get("agent-1")
-	if time.Since(agent.LastSeen) > 100*time.Millisecond {
+	connector, _ := store.Get("connector-1")
+	if time.Since(connector.LastSeen) > 100*time.Millisecond {
 		t.Error("LastSeen should be very recent")
 	}
 }
 
-func TestAgentStore_MarkDisconnected(t *testing.T) {
-	store := NewAgentStore()
+func TestConnectorStore_MarkDisconnected(t *testing.T) {
+	store := NewConnectorStore()
 
-	// Register an agent with old LastSeen time
-	info := &AgentInfo{
-		ID:          "agent-1",
+	// Register a connector with old LastSeen time
+	info := &ConnectorInfo{
+		ID:          "connector-1",
 		ClusterName: "test",
 	}
 	store.Register(info)
 
 	// Manually set LastSeen to old time (simulate 2 minutes ago)
 	store.mu.Lock()
-	store.agents["agent-1"].LastSeen = time.Now().Add(-2 * time.Minute)
+	store.connectors["connector-1"].LastSeen = time.Now().Add(-2 * time.Minute)
 	store.mu.Unlock()
 
 	// Mark disconnected
 	store.MarkDisconnected()
 
-	// Verify agent is now disconnected
-	agent, _ := store.Get("agent-1")
-	if agent.Status != AgentStatusDisconnected {
-		t.Errorf("expected status %q, got %q", AgentStatusDisconnected, agent.Status)
+	// Verify connector is now disconnected
+	connector, _ := store.Get("connector-1")
+	if connector.Status != ConnectorStatusDisconnected {
+		t.Errorf("expected status %q, got %q", ConnectorStatusDisconnected, connector.Status)
 	}
 }
 
-func TestAgentStore_MarkDisconnected_RecentHeartbeat(t *testing.T) {
-	store := NewAgentStore()
+func TestConnectorStore_MarkDisconnected_RecentHeartbeat(t *testing.T) {
+	store := NewConnectorStore()
 
-	// Register an agent with recent heartbeat
-	store.Register(&AgentInfo{ID: "agent-1", ClusterName: "test"})
+	// Register a connector with recent heartbeat
+	store.Register(&ConnectorInfo{ID: "connector-1", ClusterName: "test"})
 
 	// Mark disconnected (should not change status since heartbeat is recent)
 	store.MarkDisconnected()
 
-	// Verify agent is still connected
-	agent, _ := store.Get("agent-1")
-	if agent.Status != AgentStatusConnected {
-		t.Errorf("expected status %q, got %q", AgentStatusConnected, agent.Status)
+	// Verify connector is still connected
+	connector, _ := store.Get("connector-1")
+	if connector.Status != ConnectorStatusConnected {
+		t.Errorf("expected status %q, got %q", ConnectorStatusConnected, connector.Status)
 	}
 }
 
-func TestAgentStore_Remove(t *testing.T) {
-	store := NewAgentStore()
+func TestConnectorStore_Remove(t *testing.T) {
+	store := NewConnectorStore()
 
-	// Remove non-existent agent
+	// Remove non-existent connector
 	if store.Remove("non-existent") {
-		t.Error("expected false for non-existent agent")
+		t.Error("expected false for non-existent connector")
 	}
 
-	// Register and remove agent
-	store.Register(&AgentInfo{ID: "agent-1", ClusterName: "test"})
+	// Register and remove connector
+	store.Register(&ConnectorInfo{ID: "connector-1", ClusterName: "test"})
 
-	if !store.Remove("agent-1") {
-		t.Error("expected true for existing agent")
+	if !store.Remove("connector-1") {
+		t.Error("expected true for existing connector")
 	}
 
-	// Verify agent is removed
-	_, exists := store.Get("agent-1")
+	// Verify connector is removed
+	_, exists := store.Get("connector-1")
 	if exists {
-		t.Error("agent should not exist after removal")
+		t.Error("connector should not exist after removal")
 	}
 }
 
-func TestAgentStore_List_ReturnscopyCopies(t *testing.T) {
-	store := NewAgentStore()
+func TestConnectorStore_List_ReturnscopyCopies(t *testing.T) {
+	store := NewConnectorStore()
 
-	store.Register(&AgentInfo{ID: "agent-1", ClusterName: "test"})
+	store.Register(&ConnectorInfo{ID: "connector-1", ClusterName: "test"})
 
 	// Get list
-	agents := store.List()
+	connectors := store.List()
 
 	// Modify the returned slice
-	agents[0].ClusterName = "modified"
+	connectors[0].ClusterName = "modified"
 
 	// Original should be unchanged
-	agent, _ := store.Get("agent-1")
-	if agent.ClusterName == "modified" {
+	connector, _ := store.Get("connector-1")
+	if connector.ClusterName == "modified" {
 		t.Error("List should return copies, not references")
 	}
 }
 
-func TestAgentStore_Concurrent(t *testing.T) {
-	store := NewAgentStore()
+func TestConnectorStore_Concurrent(t *testing.T) {
+	store := NewConnectorStore()
 	store.AddValidToken("test-token")
 
 	var wg sync.WaitGroup
@@ -239,8 +239,8 @@ func TestAgentStore_Concurrent(t *testing.T) {
 		go func(id int) {
 			defer wg.Done()
 			for j := 0; j < numOperations; j++ {
-				store.Register(&AgentInfo{
-					ID:          "agent-" + string(rune(id)) + "-" + string(rune(j)),
+				store.Register(&ConnectorInfo{
+					ID:          "connector-" + string(rune(id)) + "-" + string(rune(j)),
 					ClusterName: "cluster",
 				})
 			}
@@ -265,7 +265,7 @@ func TestAgentStore_Concurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < numOperations; j++ {
-				store.UpdateHeartbeat("agent-0", AgentStatusConnected)
+				store.UpdateHeartbeat("connector-0", ConnectorStatusConnected)
 			}
 		}()
 	}
@@ -274,32 +274,32 @@ func TestAgentStore_Concurrent(t *testing.T) {
 }
 
 func TestMarkDisconnected_FailsQueuedCommands(t *testing.T) {
-	store := NewAgentStore()
+	store := NewConnectorStore()
 	q := NewCommandQueue()
 	store.OnDisconnect = failQueuedOnDisconnect(q)
-	store.Register(&AgentInfo{ID: "agent-1", ClusterName: "test"})
-	id, _ := q.Enqueue("agent-1", "test", "", []string{"get", "pods"}, "default", 30, nil)
+	store.Register(&ConnectorInfo{ID: "connector-1", ClusterName: "test"})
+	id, _ := q.Enqueue("connector-1", "test", "", []string{"get", "pods"}, "default", 30, nil)
 
 	store.mu.Lock()
-	store.agents["agent-1"].LastSeen = time.Now().Add(-2 * time.Minute)
+	store.connectors["connector-1"].LastSeen = time.Now().Add(-2 * time.Minute)
 	store.mu.Unlock()
 	store.MarkDisconnected()
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	res, err := q.WaitForResult(ctx, id)
-	if err != nil || res.ErrorMessage != `cluster "test": agent is disconnected` {
+	if err != nil || res.ErrorMessage != `cluster "test": connector is disconnected` {
 		t.Fatalf("res=%v err=%v, want failed result", res, err)
 	}
 }
 
-// A dropped agent must not keep serving sessions it had open.
-func TestDropByToken_ClosesAgentSessions(t *testing.T) {
-	store, sm := NewAgentStore(), NewSessionManager(10)
-	store.OnDisconnect = onAgentDisconnect(NewCommandQueue(), sm)
-	store.Register(&AgentInfo{ID: "agent-1", ClusterName: "test", TokenID: "tok-1"})
-	sm.RegisterAgentStream("agent-1", &fakeSender{})
-	sess, err := sm.Start("agent-1", "", []string{"logs", "-f", "p"}, "")
+// A dropped connector must not keep serving sessions it had open.
+func TestDropByToken_ClosesConnectorSessions(t *testing.T) {
+	store, sm := NewConnectorStore(), NewSessionManager(10)
+	store.OnDisconnect = onConnectorDisconnect(NewCommandQueue(), sm)
+	store.Register(&ConnectorInfo{ID: "connector-1", ClusterName: "test", TokenID: "tok-1"})
+	sm.RegisterConnectorStream("connector-1", &fakeSender{})
+	sess, err := sm.Start("connector-1", "", []string{"logs", "-f", "p"}, "")
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -307,10 +307,10 @@ func TestDropByToken_ClosesAgentSessions(t *testing.T) {
 	store.DropByToken("tok-1")
 
 	if _, ok := <-sess.Output; ok {
-		t.Error("session output still open after the agent was dropped")
+		t.Error("session output still open after the connector was dropped")
 	}
-	if _, err := sm.Start("agent-1", "", []string{"logs"}, ""); err != ErrNoAgentStream {
-		t.Errorf("start after drop: err = %v, want ErrNoAgentStream", err)
+	if _, err := sm.Start("connector-1", "", []string{"logs"}, ""); err != ErrNoConnectorStream {
+		t.Errorf("start after drop: err = %v, want ErrNoConnectorStream", err)
 	}
 }
 
@@ -321,44 +321,44 @@ func TestDropByToken(t *testing.T) {
 		wantDropped []string
 		wantLeft    string
 	}{
-		{"drops only the agents of that token", "tok-a", []string{"agent-a"}, "agent-b"},
-		{"unknown token drops nothing", "tok-x", nil, "agent-a"},
+		{"drops only the connectors of that token", "tok-a", []string{"connector-a"}, "connector-b"},
+		{"unknown token drops nothing", "tok-x", nil, "connector-a"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			store := NewAgentStore()
+			store := NewConnectorStore()
 			var fired []string
 			store.OnDisconnect = func(id, cluster string) { fired = append(fired, id+"/"+cluster) }
-			store.Register(&AgentInfo{ID: "agent-a", ClusterName: "a", TokenID: "tok-a"})
-			store.Register(&AgentInfo{ID: "agent-b", ClusterName: "b", TokenID: "tok-b"})
+			store.Register(&ConnectorInfo{ID: "connector-a", ClusterName: "a", TokenID: "tok-a"})
+			store.Register(&ConnectorInfo{ID: "connector-b", ClusterName: "b", TokenID: "tok-b"})
 
 			got := store.DropByToken(tt.token)
 			if len(got) != len(tt.wantDropped) || (len(got) == 1 && got[0] != tt.wantDropped[0]) {
 				t.Fatalf("dropped = %v, want %v", got, tt.wantDropped)
 			}
-			if len(fired) != len(tt.wantDropped) || (len(fired) == 1 && fired[0] != "agent-a/a") {
-				t.Errorf("OnDisconnect fired %v, want one per dropped agent", fired)
+			if len(fired) != len(tt.wantDropped) || (len(fired) == 1 && fired[0] != "connector-a/a") {
+				t.Errorf("OnDisconnect fired %v, want one per dropped connector", fired)
 			}
 			for _, id := range tt.wantDropped {
 				if _, ok := store.Get(id); ok {
-					t.Errorf("agent %s still in store", id)
+					t.Errorf("connector %s still in store", id)
 				}
 			}
 			if _, ok := store.Get(tt.wantLeft); !ok {
-				t.Errorf("agent %s was dropped, want kept", tt.wantLeft)
+				t.Errorf("connector %s was dropped, want kept", tt.wantLeft)
 			}
 		})
 	}
 }
 
 func TestDropByToken_ClusterListedUntilReRegister(t *testing.T) {
-	store := NewAgentStore()
-	store.Register(&AgentInfo{ID: "agent-a", ClusterName: "a", TokenID: "tok-a"})
+	store := NewConnectorStore()
+	store.Register(&ConnectorInfo{ID: "connector-a", ClusterName: "a", TokenID: "tok-a"})
 	store.DropByToken("tok-a")
 	if got := store.RevokedClusters(); len(got) != 1 || got[0] != "a" {
 		t.Fatalf("revoked clusters = %v, want [a]", got)
 	}
-	store.Register(&AgentInfo{ID: "agent-a2", ClusterName: "a", TokenID: "tok-new"})
+	store.Register(&ConnectorInfo{ID: "connector-a2", ClusterName: "a", TokenID: "tok-new"})
 	if got := store.RevokedClusters(); len(got) != 0 {
 		t.Fatalf("revoked clusters after re-register = %v, want none", got)
 	}

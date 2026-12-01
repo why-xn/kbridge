@@ -136,8 +136,8 @@ func TestStreamCommand_ReturnsRemoteExitCode(t *testing.T) {
 		{"success", "0", "", 0, ""},
 		{"failure", "1", "", 1, ""},
 		{"older server without trailer", "", "", 0, ""},
-		// The agent went away mid-stream: say why instead of exiting silently.
-		{"agent went away", "-1", "agent disconnected", -1, "agent disconnected"},
+		// The connector went away mid-stream: say why instead of exiting silently.
+		{"connector went away", "-1", "connector disconnected", -1, "connector disconnected"},
 		{"never finished, no reason given", "-1", "", -1, "stream ended before the command finished; run it again"},
 	}
 	for _, tt := range tests {

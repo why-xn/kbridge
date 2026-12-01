@@ -58,7 +58,7 @@ func TestLoadSettings(t *testing.T) {
 		{name: "token file over 4 KiB", env: map[string]string{"KBRIDGE_TOKEN_FILE": bigFile}, wantErr: "longer than 4096 bytes"},
 		{name: "token file is a directory", env: map[string]string{"KBRIDGE_TOKEN_FILE": dir}, wantErr: "not a regular file"},
 		{name: "both token variables", env: map[string]string{"KBRIDGE_TOKEN": "kbu_a", "KBRIDGE_TOKEN_FILE": tokenFile}, wantErr: "set only one"},
-		{name: "agent token", env: map[string]string{"KBRIDGE_TOKEN": "kbat_abc"}, wantErr: errConnectorToken.Error()},
+		{name: "kbat_ connector token", env: map[string]string{"KBRIDGE_TOKEN": "kbat_abc"}, wantErr: errConnectorToken.Error()},
 		{name: "connector token", env: map[string]string{"KBRIDGE_TOKEN": "kbc_abc"}, wantErr: errConnectorToken.Error()},
 		{name: "timeout", env: map[string]string{"KBRIDGE_TIMEOUT": "90s"}, want: settings{Timeout: 90 * time.Second}},
 		{name: "bad timeout", env: map[string]string{"KBRIDGE_TIMEOUT": "abc"}, wantErr: "KBRIDGE_TIMEOUT"},

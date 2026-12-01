@@ -143,7 +143,7 @@ func TestOutputJSON(t *testing.T) {
 	}{
 		{"clusters list", "GET /api/v1/clusters", `{"clusters":[{"name":"p","status":"connected"}]}`, []string{"clusters", "list"}},
 		{"users list", "GET /api/v1/admin/users", usersBody, []string{"admin", "users", "list"}},
-		{"agent-tokens list", "GET /api/v1/admin/agent-tokens", `{"tokens":[]}`, []string{"admin", "agent-tokens", "list"}},
+		{"connector-tokens list", "GET /api/v1/admin/connector-tokens", `{"tokens":[]}`, []string{"admin", "connector-tokens", "list"}},
 		{"audit", "GET /api/v1/admin/audit", `{"logs":[],"total":0}`, []string{"admin", "audit"}},
 		{"rbac status", "GET /api/v1/admin/rbac/status", `{"clusters":[]}`, []string{"admin", "rbac", "status"}},
 		{"whoami", "GET /api/v1/me", `{"email":"a@corp.com","name":"A","sign_in":"password"}`, []string{"whoami"}},
@@ -174,9 +174,9 @@ func TestOutputJSON(t *testing.T) {
 
 func mustMarshal(v any) string { b, _ := json.Marshal(v); return string(b) }
 
-func TestAgentTokenCreateNegativeExpiry(t *testing.T) {
-	routes := map[string][2]string{"POST /api/v1/admin/agent-tokens": {"400", `{"error":"expires_in_days must be between 1 and 3650 days, or 0 or left out for a token that never expires"}`}}
-	code, _, stderr, bodies := kbRun(t, routes, "admin", "agent-tokens", "create", "--cluster", "prod", "--expires-in-days", "-1")
+func TestConnectorTokenCreateNegativeExpiry(t *testing.T) {
+	routes := map[string][2]string{"POST /api/v1/admin/connector-tokens": {"400", `{"error":"expires_in_days must be between 1 and 3650 days, or 0 or left out for a token that never expires"}`}}
+	code, _, stderr, bodies := kbRun(t, routes, "admin", "connector-tokens", "create", "--cluster", "prod", "--expires-in-days", "-1")
 	if len(bodies) != 1 || !strings.Contains(bodies[0], `"expires_in_days":-1`) {
 		t.Fatalf("bodies %q: want expires_in_days -1 sent, never dropped to mean never", bodies)
 	}

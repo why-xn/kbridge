@@ -33,7 +33,7 @@ make build          # compile all three binaries to bin/
 Produces:
 - `bin/kb` — CLI (with `bin/kbridge` symlink)
 - `bin/kbridge-control-plane` — Control plane
-- `bin/kbridge-agent` — Cluster agent
+- `bin/kbridge-connector` — Cluster connector
 
 ## Running tests
 
@@ -47,17 +47,17 @@ and exercise the full login → cluster-select → kubectl flow.
 
 ## Proto changes
 
-Edit `api/proto/agent.proto`, then regenerate:
+Edit `api/proto/connector.proto`, then regenerate:
 
 ```bash
 make proto
 ```
 
-Never edit files in `api/proto/agentpb/` by hand — they are generated output.
+Never edit files in `api/proto/connectorpb/` by hand — they are generated output.
 
 ## Code style
 
-- Domain-driven package layout (`internal/controlplane/`, `internal/agent/`, `internal/cli/`).
+- Domain-driven package layout (`internal/controlplane/`, `internal/connector/`, `internal/cli/`).
 - Functions stay under 20 lines; prefer composition over inheritance.
 - Error messages: lowercase, no trailing punctuation, wrapped with context:
   ```go
@@ -82,7 +82,7 @@ Common types: `feat`, `fix`, `docs`, `test`, `refactor`, `chore`.
 Examples:
 ```
 feat(auth): add refresh-token rotation
-fix(agent): handle gRPC reconnect on control plane restart
+fix(connector): handle gRPC reconnect on control plane restart
 docs: update configuration reference for TLS
 ```
 

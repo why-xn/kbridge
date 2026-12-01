@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/why-xn/kbridge/api/proto/agentpb"
+	"github.com/why-xn/kbridge/api/proto/connectorpb"
 	"github.com/why-xn/kbridge/internal/auth"
 )
 
-// kindFixture is a server with a connected agent for "prod", a disconnected
+// kindFixture is a server with a connected connector for "prod", a disconnected
 // one for "down", a get-only policy, and a signed-in user.
 type kindFixture struct {
 	srv   *HTTPServer
@@ -31,13 +31,13 @@ func newKindFixture(t *testing.T) *kindFixture {
 	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
 	eng := &PolicyEngine{}
 	eng.current.Store(mustParse(t, "default: viewer\nroles:\n  - name: viewer\n    rules:\n      - clusters: [\"*\"]\n        namespaces: [\"*\"]\n        resources: [\"*\"]\n        verbs: [\"get\", \"logs\"]\n"))
-	agents := NewAgentStore()
-	agents.Register(&AgentInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
-	agents.Register(&AgentInfo{ID: "a2", ClusterName: "down", Capabilities: []string{capImpersonation}})
-	agents.MarkAgentDisconnected("a2")
+	connectors := NewConnectorStore()
+	connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
+	connectors.Register(&ConnectorInfo{ID: "a2", ClusterName: "down", Capabilities: []string{capImpersonation}})
+	connectors.MarkConnectorDisconnected("a2")
 	f := &kindFixture{store: store, queue: NewCommandQueue(), sm: NewSessionManager(10), snd: &fakeSender{}}
-	f.sm.RegisterAgentStream("a1", f.snd)
-	f.srv = NewHTTPServer(agents, f.queue, NewAuthHandlers(store, jm, time.Hour),
+	f.sm.RegisterConnectorStream("a1", f.snd)
+	f.srv = NewHTTPServer(connectors, f.queue, NewAuthHandlers(store, jm, time.Hour),
 		NewAdminHandlers(store, testPepper, nil), eng, NewAuditRecorder(store), f.sm, jm)
 	user := &User{Email: "dev@x.com", Name: "Dev", PasswordHash: "h", IsActive: true}
 	if err := store.CreateUser(context.Background(), user); err != nil {
@@ -58,11 +58,11 @@ func (f *kindFixture) exec(ctx context.Context, cluster string, command []string
 	return w
 }
 
-// answer completes the first command the agent is sent with result.
+// answer completes the first command the connector is sent with result.
 func (f *kindFixture) answer(result CommandResult) {
 	go func() {
 		for i := 0; i < 400; i++ {
-			if p := f.queue.GetPendingForAgent("a1"); len(p) > 0 {
+			if p := f.queue.GetPendingForConnector("a1"); len(p) > 0 {
 				result.RequestID = p[0].RequestID
 				f.queue.Complete(p[0].RequestID, &result)
 				return
@@ -72,12 +72,12 @@ func (f *kindFixture) answer(result CommandResult) {
 	}()
 }
 
-// agentGone fails the next command the way a dropped agent does.
-func (f *kindFixture) agentGone(msg string) {
+// connectorGone fails the next command the way a dropped connector does.
+func (f *kindFixture) connectorGone(msg string) {
 	go func() {
 		for i := 0; i < 400; i++ {
-			if p := f.queue.GetPendingForAgent("a1"); len(p) > 0 {
-				f.queue.FailForAgent("a1", msg)
+			if p := f.queue.GetPendingForConnector("a1"); len(p) > 0 {
+				f.queue.FailForConnector("a1", msg)
 				return
 			}
 			time.Sleep(5 * time.Millisecond)
@@ -104,15 +104,15 @@ func (f *kindFixture) result(w *httptest.ResponseRecorder) kindResult {
 	return r
 }
 
-// stream runs a stream that the agent ends with errMsg and returns the kind trailer.
+// stream runs a stream that the connector ends with errMsg and returns the kind trailer.
 func (f *kindFixture) stream(t *testing.T, errMsg string) kindResult {
 	go func() {
 		for i := 0; i < 400 && f.snd.lastStart() == nil; i++ {
 			time.Sleep(5 * time.Millisecond)
 		}
 		if start := f.snd.lastStart(); start != nil {
-			f.sm.Route(&agentpb.AgentStreamMessage{Msg: &agentpb.AgentStreamMessage_Exit{
-				Exit: &agentpb.StreamExit{SessionId: start.GetSessionId(), ExitCode: -1, ErrorMessage: errMsg},
+			f.sm.Route(&connectorpb.ConnectorStreamMessage{Msg: &connectorpb.ConnectorStreamMessage_Exit{
+				Exit: &connectorpb.StreamExit{SessionId: start.GetSessionId(), ExitCode: -1, ErrorMessage: errMsg},
 			}})
 		}
 	}()
@@ -165,10 +165,10 @@ func TestErrorKinds(t *testing.T) {
 		{"unknown cluster", func(t *testing.T, f *kindFixture) kindResult {
 			return f.result(f.exec(bg, "nope", []string{"get", "pods"}))
 		}, kindResult{code: 404, kind: KindClusterUnavailable, msg: "cluster not found"}},
-		{"disconnected agent", func(t *testing.T, f *kindFixture) kindResult {
+		{"disconnected connector", func(t *testing.T, f *kindFixture) kindResult {
 			return f.result(f.exec(bg, "down", []string{"get", "pods"}))
-		}, kindResult{code: 503, kind: KindClusterUnavailable, msg: "cluster agent is disconnected"}},
-		{"agent timed out", func(t *testing.T, f *kindFixture) kindResult {
+		}, kindResult{code: 503, kind: KindClusterUnavailable, msg: "cluster connector is disconnected"}},
+		{"connector timed out", func(t *testing.T, f *kindFixture) kindResult {
 			f.answer(CommandResult{ExitCode: -1, TimedOut: true})
 			return f.result(f.exec(bg, "prod", []string{"get", "pods"}))
 		}, kindResult{code: 504, kind: KindTimeout, msg: "command timed out after 30s", auditState: AuditStatusTimeout}},
@@ -178,14 +178,14 @@ func TestErrorKinds(t *testing.T) {
 			return f.result(f.exec(ctx, "prod", []string{"get", "pods"}))
 		}, kindResult{code: 504, kind: KindTimeout, msg: "command execution timed out", auditState: AuditStatusTimeout}},
 		{"window refused", func(t *testing.T, f *kindFixture) kindResult {
-			f.answer(CommandResult{ExitCode: 1, RefusedReason: `namespace "kbridge" is reserved for the kbridge agent`})
+			f.answer(CommandResult{ExitCode: 1, RefusedReason: `namespace "kbridge" is reserved for the kbridge connector`})
 			return f.result(f.exec(bg, "prod", []string{"get", "pods"}))
-		}, kindResult{code: 403, kind: KindRefused, msg: `namespace "kbridge" is reserved for the kbridge agent`,
-			auditState: AuditStatusDenied, auditMsg: `namespace "kbridge" is reserved for the kbridge agent`}},
-		{"agent gone mid-command", func(t *testing.T, f *kindFixture) kindResult {
-			f.agentGone(`cluster "prod": agent is disconnected`)
+		}, kindResult{code: 403, kind: KindRefused, msg: `namespace "kbridge" is reserved for the kbridge connector`,
+			auditState: AuditStatusDenied, auditMsg: `namespace "kbridge" is reserved for the kbridge connector`}},
+		{"connector gone mid-command", func(t *testing.T, f *kindFixture) kindResult {
+			f.connectorGone(`cluster "prod": connector is disconnected`)
 			return f.result(f.exec(bg, "prod", []string{"get", "pods"}))
-		}, kindResult{code: 200, kind: KindClusterUnavailable, msg: `cluster "prod": agent is disconnected`}},
+		}, kindResult{code: 200, kind: KindClusterUnavailable, msg: `cluster "prod": connector is disconnected`}},
 		{"ran and exited non-zero", func(t *testing.T, f *kindFixture) kindResult {
 			f.answer(CommandResult{ExitCode: 1, Stderr: []byte("not found")})
 			return f.result(f.exec(bg, "prod", []string{"get", "pods"}))

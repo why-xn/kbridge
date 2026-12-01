@@ -7,7 +7,7 @@ description: Use when cutting, tagging, verifying, or hotfixing a kbridge releas
 
 Releases are built by `.github/workflows/release.yml` when a `v*` tag is
 pushed: goreleaser archives and checksums, images
-`ghcr.io/why-xn/kbridge-{control-plane,agent,cli}:<tag>` for amd64 and arm64,
+`ghcr.io/why-xn/kbridge-{control-plane,connector,cli}:<tag>` for amd64 and arm64,
 and OCI charts at `oci://ghcr.io/why-xn/charts`. Nothing is built locally.
 
 ## Decide the base
@@ -49,9 +49,9 @@ gh run watch
   `checksums.txt` attached.
 - `KBRIDGE_VERSION=vNEW sh install.sh` into a temp dir, then `kb version`
   shows the tag and commit.
-- `docker buildx imagetools inspect ghcr.io/why-xn/kbridge-agent:vNEW` lists
+- `docker buildx imagetools inspect ghcr.io/why-xn/kbridge-connector:vNEW` lists
   amd64 and arm64; same for control-plane and cli.
-- `helm show values oci://ghcr.io/why-xn/charts/kbridge-agent --version NEW`
+- `helm show values oci://ghcr.io/why-xn/charts/kbridge-connector --version NEW`
   shows `tag: vNEW`; same for control-plane.
 
 ## After a release-branch release

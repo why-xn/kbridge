@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stands up the environment docs/assets/demo.tape records against: two kind clusters
 # running the published charts (kb-demo holds the control plane and the
-# "staging" agent, kb-demo-prod the "production" agent), an admin login, a
+# "staging" connector, kb-demo-prod the "production" connector), an admin login, a
 # developer user, the policy from the guide and a workload. Then `make demo`
 # renders the GIF. Everything lives under DEMO_HOME (default ~/kb-demo);
 # nothing touches ~/.kbridge or your kubeconfig.
@@ -62,28 +62,28 @@ printf 'control_plane_url: http://localhost:8080\n' > "$W/admin/.kbridge/config.
 printf 'admin@kbridge.local\n%s\n' "$ADMIN_PASSWORD" | kb login
 kb status
 
-echo "== agent"
-TOKEN=$(kb admin agent-tokens create --cluster "$CLUSTER" --description "demo" | grep -o 'kbat_[A-Za-z0-9_-]*')
-helm upgrade --install kbridge-agent oci://ghcr.io/why-xn/charts/kbridge-agent \
+echo "== connector"
+TOKEN=$(kb admin connector-tokens create --cluster "$CLUSTER" --description "demo" | grep -o 'kbc_[A-Za-z0-9_-]*')
+helm upgrade --install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
   -n kbridge --version 0.3.1-alpha.1 \
   --set controlPlane.url=kbridge-control-plane.kbridge.svc:9090 \
   --set controlPlane.token="$TOKEN" --set cluster.name="$CLUSTER"
-kubectl -n kbridge rollout status deploy/kbridge-agent --timeout=180s
+kubectl -n kbridge rollout status deploy/kbridge-connector --timeout=180s
 
 echo "== second cluster"
-# Its agent reaches the control plane through the first cluster's node on the
+# Its connector reaches the control plane through the first cluster's node on the
 # shared kind docker network.
 kind get clusters | grep -qx kb-demo-prod || kind create cluster --name kb-demo-prod
 NODE_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' kb-demo-control-plane)
 PROD=(--context kind-kb-demo-prod)
 kubectl "${PROD[@]}" create namespace kbridge --dry-run=client -o yaml | kubectl "${PROD[@]}" apply -f -
 kubectl "${PROD[@]}" label namespace kbridge pod-security.kubernetes.io/enforce=restricted --overwrite
-TOKEN=$(kb admin agent-tokens create --cluster production --description "demo" | grep -o 'kbat_[A-Za-z0-9_-]*')
-helm upgrade --install kbridge-agent oci://ghcr.io/why-xn/charts/kbridge-agent \
+TOKEN=$(kb admin connector-tokens create --cluster production --description "demo" | grep -o 'kbc_[A-Za-z0-9_-]*')
+helm upgrade --install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
   --kube-context kind-kb-demo-prod -n kbridge --version 0.3.1-alpha.1 \
   --set controlPlane.url="$NODE_IP:30090" \
   --set controlPlane.token="$TOKEN" --set cluster.name=production
-kubectl "${PROD[@]}" -n kbridge rollout status deploy/kbridge-agent --timeout=180s
+kubectl "${PROD[@]}" -n kbridge rollout status deploy/kbridge-connector --timeout=180s
 kubectl "${PROD[@]}" create namespace team-a --dry-run=client -o yaml | kubectl "${PROD[@]}" apply -f -
 kubectl "${PROD[@]}" label ns team-a pod-security.kubernetes.io/enforce=baseline --overwrite
 kubectl config use-context kind-kb-demo

@@ -14,8 +14,8 @@ func testServerConfig() *Config {
 	cfg := DefaultConfig()
 	cfg.Database.Path = ":memory:"
 	cfg.Auth.JWTSecret = "test-secret-at-least-32-chars!!"
-	cfg.Bootstrap.AgentToken = "dev-token"
-	cfg.Bootstrap.AgentCluster = "dev-cluster"
+	cfg.Bootstrap.ConnectorToken = "dev-token"
+	cfg.Bootstrap.ConnectorCluster = "dev-cluster"
 	return cfg
 }
 
@@ -42,8 +42,8 @@ func TestNewServer(t *testing.T) {
 		t.Error("expected grpcServer to be set")
 	}
 
-	if srv.agentStore == nil {
-		t.Error("expected agentStore to be set")
+	if srv.connectorStore == nil {
+		t.Error("expected connectorStore to be set")
 	}
 
 	if srv.store == nil {
@@ -55,20 +55,20 @@ func TestNewServer(t *testing.T) {
 	}
 }
 
-func TestServer_AgentStore(t *testing.T) {
+func TestServer_ConnectorStore(t *testing.T) {
 	cfg := testServerConfig()
 	srv, err := NewServer(cfg)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	store := srv.AgentStore()
+	store := srv.ConnectorStore()
 	if store == nil {
-		t.Fatal("expected non-nil agent store")
+		t.Fatal("expected non-nil connector store")
 	}
 }
 
-func TestServer_SeedsBootstrapAgentToken(t *testing.T) {
+func TestServer_SeedsBootstrapConnectorToken(t *testing.T) {
 	cfg := testServerConfig()
 	srv, err := NewServer(cfg)
 	if err != nil {
@@ -76,7 +76,7 @@ func TestServer_SeedsBootstrapAgentToken(t *testing.T) {
 	}
 
 	// The bootstrap token should be validatable via the persistent store.
-	cluster, _, err := NewAgentAuthenticator(srv.store, cfg.AgentTokenPepper()).Authenticate(
+	cluster, _, err := NewConnectorAuthenticator(srv.store, cfg.ConnectorTokenPepper()).Authenticate(
 		context.Background(), "dev-token", "dev-cluster")
 	if err != nil {
 		t.Fatalf("expected bootstrap token to authenticate: %v", err)

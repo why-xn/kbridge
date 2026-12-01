@@ -23,25 +23,25 @@ A lightweight access gateway that lets you manage multiple Kubernetes clusters f
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture.gif">
-  <img src="docs/assets/architecture-light.gif" alt="Animated: both agents dial out to the control plane; an allowed command is checked, runs on the staging cluster as kbridge:dev@example.com and is audited; a refused command stops at the control plane and is audited too">
+  <img src="docs/assets/architecture-light.gif" alt="Animated: both connectors dial out to the control plane; an allowed command is checked, runs on the staging cluster as kbridge:dev@example.com and is audited; a refused command stops at the control plane and is audited too">
 </picture>
 
-1. **Each cluster runs a small agent** that dials out to the control plane over
+1. **Each cluster runs a small connector** that dials out to the control plane over
    gRPC. No inbound port is opened and no kubeconfig leaves the cluster.
 2. **You run `kb` with kubectl syntax.** The CLI sends your login token and the
    command to the control plane.
 3. **The control plane checks the command**: the role rules decide whether it
    runs. Nothing reaches a cluster without passing this one chokepoint.
-4. **The agent runs kubectl as you.** kubectl holds no credential of its own; it
-   goes through a loopback proxy in the agent that impersonates
+4. **The connector runs kubectl as you.** kubectl holds no credential of its own; it
+   goes through a loopback proxy in the connector that impersonates
    `kbridge:<your email>`, so the cluster's RBAC and its own audit log see the
-   user, not the agent. The agent keeps RoleBindings in step with the policy.
+   user, not the connector. The connector keeps RoleBindings in step with the policy.
 5. **The result comes back and the attempt is recorded**, whether it ran or was
    refused: user, cluster, command, and outcome, in the kbridge audit log.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/console.gif">
-  <img src="docs/assets/console-light.gif" alt="The admin console at the control plane root: each cluster's connection and RBAC sync state, the audit log of every command attempt with its filters, agent tokens, and users with their roles">
+  <img src="docs/assets/console-light.gif" alt="The admin console at the control plane root: each cluster's connection and RBAC sync state, the audit log of every command attempt with its filters, connector tokens, and users with their roles">
 </picture>
 
 The kbridge admin account also gets a web console at the control plane root
@@ -52,9 +52,9 @@ tokens; see [docs/console.md](docs/console.md).
 
 ### Run your own kbridge
 
-kbridge is self-hosted: you run the control plane and an agent in each
+kbridge is self-hosted: you run the control plane and a connector in each
 cluster. Follow the [Helm quick start](docs/installation.md#quick-start-helm-one-cluster).
-It puts the control plane and an agent on one cluster (kind works) in about
+It puts the control plane and a connector on one cluster (kind works) in about
 20 minutes, and ends on a refused command and its audit entry.
 
 ### You are taking it to production
@@ -122,14 +122,14 @@ command: see [Using kb from an AI agent or CI](docs/agents.md).
 ## Solution
 
 kbridge puts a **control plane** between people and clusters. Nobody holds
-cluster credentials: the user runs a CLI, each cluster runs a small agent that
+cluster credentials: the user runs a CLI, each cluster runs a small connector that
 dials *outbound*, and every command is checked before it is forwarded. No inbound
 ports, no kubeconfig distribution, no VPN.
 
 1. **Control plane (`kbridge-control-plane`)** authenticates the user, decides
    whether the command may run, routes it, and records the outcome. The one place
    access is granted and revoked.
-2. **Cluster agent (`kbridge-agent`)** runs inside each cluster, opens an
+2. **Cluster connector (`kbridge-connector`)** runs inside each cluster, opens an
    outbound gRPC connection, runs approved commands with kubectl as the
    requesting user, and returns the result. Because it dials out, no firewall
    change is needed, and because it holds the credentials, the control plane
@@ -142,11 +142,11 @@ What that changes:
 
 | Problem | What kbridge does |
 |---|---|
-| Credential sprawl | Users authenticate to the control plane; cluster credentials never leave the agent, and access is revoked centrally |
-| Network exposure | The agent dials out, so no inbound port, bastion, or VPN is required |
+| Credential sprawl | Users authenticate to the control plane; cluster credentials never leave the connector, and access is revoked centrally |
+| Network exposure | The connector dials out, so no inbound port, bastion, or VPN is required |
 | Records that do not answer the question | One audit log across every cluster: who ran which command where, and whether it ran. Commands run as the user, so the cluster's own audit log names them too |
 
-**Security in brief.** Users never hold a cluster credential; only the agent
+**Security in brief.** Users never hold a cluster credential; only the connector
 does. Commands run as `kbridge:<email>` through impersonation, so the
 cluster's RBAC and audit log see the person. Every attempt, allowed or
 refused, is in the kbridge audit log. See [docs/security.md](docs/security.md)
@@ -163,8 +163,8 @@ on `master` for what is shipped, in progress, and planned.
 | | [AI agents and CI](docs/agents.md) | Run `kb` unattended with a user token; exit codes and JSON errors |
 | | [Admin console](docs/console.md) | The web console at the control plane root |
 | **Install** | [Installation](docs/installation.md) | Helm quick start; CLI, Docker, from source |
-| | [Production install](docs/production-install.md) | Secrets, TLS, and agents in other clusters |
-| **Operate** | [Admin guide](docs/admin.md) | Onboard a user, token users, agent tokens, audit logs |
+| | [Production install](docs/production-install.md) | Secrets, TLS, and connectors in other clusters |
+| **Operate** | [Admin guide](docs/admin.md) | Onboard a user, token users, connector tokens, audit logs |
 | | [RBAC](docs/rbac.md) | Policy file format, cluster bindings, reloading |
 | | [Security hardening](docs/security.md) | Hardening checklist, two-layer authorization, limits |
 | | [Operations](docs/operations.md) | Backup, upgrades, token rotation, troubleshooting |

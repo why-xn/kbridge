@@ -77,7 +77,7 @@ func (t *UserTokens) newToken(ctx context.Context, userID string, days int) (str
 	}
 	return plaintext, &UserToken{
 		UserID:      userID,
-		TokenHash:   hashAgentToken(t.pepper, plaintext),
+		TokenHash:   hashConnectorToken(t.pepper, plaintext),
 		TokenPrefix: plaintext[:userTokenPrefixLen],
 		ExpiresAt:   t.now().UTC().AddDate(0, 0, days),
 	}, nil
@@ -149,7 +149,7 @@ func (t *UserTokens) Current(ctx context.Context, userID string) (current, retir
 // ErrUserTokenInvalid, except a connector token, which gets its own message
 // so the person who pasted the wrong token learns which one they hold.
 func (t *UserTokens) Authenticate(ctx context.Context, plaintext string) (*User, error) {
-	hash := hashAgentToken(t.pepper, plaintext)
+	hash := hashConnectorToken(t.pepper, plaintext)
 	tok, err := t.store.GetUserTokenByHash(ctx, hash)
 	if errors.Is(err, ErrUserTokenNotFound) {
 		return nil, t.notAUserToken(ctx, hash, plaintext)
@@ -205,8 +205,8 @@ func (t *UserTokens) tokenUser(ctx context.Context, tok *UserToken) (*User, stri
 }
 
 func (t *UserTokens) notAUserToken(ctx context.Context, hash, plaintext string) error {
-	agent, err := t.store.GetAgentTokenByHash(ctx, hash)
-	if err == nil && agent != nil {
+	connector, err := t.store.GetConnectorTokenByHash(ctx, hash)
+	if err == nil && connector != nil {
 		logRejected("connector token used to sign in", logPrefix(plaintext))
 		return ErrConnectorTokenAsUser
 	}

@@ -8,7 +8,7 @@ database:
 
 auth:
   jwt_secret: "REPLACE_ME"   # REQUIRED: generate with `openssl rand -hex 32`
-  token_pepper: ""                 # HMAC key for agent tokens at rest; empty = reuse jwt_secret
+  token_pepper: ""                 # HMAC key for connector tokens at rest; empty = reuse jwt_secret
   access_token_expiry: 24h
   refresh_token_expiry: 168h
   admin_email: admin@kbridge.local
@@ -19,12 +19,12 @@ audit:
   retention_days: 90
   cleanup_interval: 24h
 
-# bootstrap optionally seeds an agent token on startup for local development.
-# Leave empty in production and create agent tokens via the admin API
-# (POST /api/v1/admin/agent-tokens) instead.
+# bootstrap optionally seeds a connector token on startup for local development.
+# Leave empty in production and create connector tokens via the admin API
+# (POST /api/v1/admin/connector-tokens) instead.
 bootstrap:
-  agent_token: "dev-token"
-  agent_cluster: "dev-cluster"
+  connector_token: "dev-token"
+  connector_cluster: "dev-cluster"
 
 # rbac points at a declarative policy file (hot-reloaded on change). Leave
 # policy_file empty to disable enforcement (all authenticated users allowed).

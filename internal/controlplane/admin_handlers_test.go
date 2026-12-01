@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/why-xn/kbridge/api/proto/agentpb"
+	"github.com/why-xn/kbridge/api/proto/connectorpb"
 	"github.com/why-xn/kbridge/internal/auth"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -22,7 +22,7 @@ import (
 func newTestAdminHandlers(t *testing.T) (*AdminHandlers, *SQLiteStore) {
 	t.Helper()
 	store := newTestStore(t)
-	return NewAdminHandlers(store, testPepper, NewAgentStore()), store
+	return NewAdminHandlers(store, testPepper, NewConnectorStore()), store
 }
 
 // doRequest runs a single request against a router that has the given route registered.
@@ -37,21 +37,21 @@ func doRequest(t *testing.T, method, path string, handler gin.HandlerFunc, reqMe
 	return w
 }
 
-func TestAdminHandler_CreateAgentToken(t *testing.T) {
+func TestAdminHandler_CreateConnectorToken(t *testing.T) {
 	t.Run("valid request creates token and cluster", func(t *testing.T) {
 		ah, store := newTestAdminHandlers(t)
 		body, _ := json.Marshal(map[string]any{
 			"cluster_name": "dev-cluster",
 			"description":  "ci token",
 		})
-		w := doRequest(t, "POST", "/api/v1/admin/agent-tokens", ah.HandleCreateAgentToken,
-			"POST", "/api/v1/admin/agent-tokens", body)
+		w := doRequest(t, "POST", "/api/v1/admin/connector-tokens", ah.HandleCreateConnectorToken,
+			"POST", "/api/v1/admin/connector-tokens", body)
 
 		if w.Code != http.StatusCreated {
 			t.Fatalf("want 201, got %d: %s", w.Code, w.Body.String())
 		}
 
-		var resp createAgentTokenResponse
+		var resp createConnectorTokenResponse
 		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
@@ -72,7 +72,7 @@ func TestAdminHandler_CreateAgentToken(t *testing.T) {
 		}
 
 		// Token must be retrievable by its hash, bound to the cluster.
-		stored, err := store.GetAgentTokenByHash(context.Background(), hashAgentToken(testPepper, resp.Token))
+		stored, err := store.GetConnectorTokenByHash(context.Background(), hashConnectorToken(testPepper, resp.Token))
 		if err != nil || stored == nil {
 			t.Fatalf("expected token persisted by hash, err=%v stored=%v", err, stored)
 		}
@@ -88,12 +88,12 @@ func TestAdminHandler_CreateAgentToken(t *testing.T) {
 			t.Fatalf("seed cluster: %v", err)
 		}
 		body, _ := json.Marshal(map[string]any{"cluster_name": "prod"})
-		w := doRequest(t, "POST", "/api/v1/admin/agent-tokens", ah.HandleCreateAgentToken,
-			"POST", "/api/v1/admin/agent-tokens", body)
+		w := doRequest(t, "POST", "/api/v1/admin/connector-tokens", ah.HandleCreateConnectorToken,
+			"POST", "/api/v1/admin/connector-tokens", body)
 		if w.Code != http.StatusCreated {
 			t.Fatalf("want 201, got %d", w.Code)
 		}
-		toks, _ := store.ListAgentTokensByCluster(context.Background(), existing.ID)
+		toks, _ := store.ListConnectorTokensByCluster(context.Background(), existing.ID)
 		if len(toks) != 1 {
 			t.Fatalf("want 1 token on existing cluster, got %d", len(toks))
 		}
@@ -102,8 +102,8 @@ func TestAdminHandler_CreateAgentToken(t *testing.T) {
 	t.Run("missing cluster_name is rejected", func(t *testing.T) {
 		ah, _ := newTestAdminHandlers(t)
 		body, _ := json.Marshal(map[string]any{"description": "no cluster"})
-		w := doRequest(t, "POST", "/api/v1/admin/agent-tokens", ah.HandleCreateAgentToken,
-			"POST", "/api/v1/admin/agent-tokens", body)
+		w := doRequest(t, "POST", "/api/v1/admin/connector-tokens", ah.HandleCreateConnectorToken,
+			"POST", "/api/v1/admin/connector-tokens", body)
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("want 400, got %d", w.Code)
 		}
@@ -112,30 +112,30 @@ func TestAdminHandler_CreateAgentToken(t *testing.T) {
 	t.Run("expires_in_days sets expiry", func(t *testing.T) {
 		ah, store := newTestAdminHandlers(t)
 		body, _ := json.Marshal(map[string]any{"cluster_name": "c1", "expires_in_days": 7})
-		w := doRequest(t, "POST", "/api/v1/admin/agent-tokens", ah.HandleCreateAgentToken,
-			"POST", "/api/v1/admin/agent-tokens", body)
+		w := doRequest(t, "POST", "/api/v1/admin/connector-tokens", ah.HandleCreateConnectorToken,
+			"POST", "/api/v1/admin/connector-tokens", body)
 		if w.Code != http.StatusCreated {
 			t.Fatalf("want 201, got %d", w.Code)
 		}
-		var resp createAgentTokenResponse
+		var resp createConnectorTokenResponse
 		json.Unmarshal(w.Body.Bytes(), &resp)
 		if resp.ExpiresAt == nil {
 			t.Fatal("expected expires_at to be set")
 		}
 		cl, _ := store.GetClusterByName(context.Background(), "c1")
-		stored, _ := store.GetAgentTokenByHash(context.Background(), hashAgentToken(testPepper, resp.Token))
+		stored, _ := store.GetConnectorTokenByHash(context.Background(), hashConnectorToken(testPepper, resp.Token))
 		if stored.ExpiresAt == nil || stored.ClusterID != cl.ID {
 			t.Error("stored token missing expiry or cluster binding")
 		}
 	})
 }
 
-func TestAdminHandler_ListAgentTokens(t *testing.T) {
+func TestAdminHandler_ListConnectorTokens(t *testing.T) {
 	mkToken := func(t *testing.T, ah *AdminHandlers, cluster string) {
 		t.Helper()
 		body, _ := json.Marshal(map[string]any{"cluster_name": cluster})
-		w := doRequest(t, "POST", "/api/v1/admin/agent-tokens", ah.HandleCreateAgentToken,
-			"POST", "/api/v1/admin/agent-tokens", body)
+		w := doRequest(t, "POST", "/api/v1/admin/connector-tokens", ah.HandleCreateConnectorToken,
+			"POST", "/api/v1/admin/connector-tokens", body)
 		if w.Code != http.StatusCreated {
 			t.Fatalf("seed token: want 201, got %d", w.Code)
 		}
@@ -147,13 +147,13 @@ func TestAdminHandler_ListAgentTokens(t *testing.T) {
 		mkToken(t, ah, "alpha")
 		mkToken(t, ah, "beta")
 
-		w := doRequest(t, "GET", "/api/v1/admin/agent-tokens", ah.HandleListAgentTokens,
-			"GET", "/api/v1/admin/agent-tokens?cluster=alpha", nil)
+		w := doRequest(t, "GET", "/api/v1/admin/connector-tokens", ah.HandleListConnectorTokens,
+			"GET", "/api/v1/admin/connector-tokens?cluster=alpha", nil)
 		if w.Code != http.StatusOK {
 			t.Fatalf("want 200, got %d", w.Code)
 		}
 		var resp struct {
-			Tokens []agentTokenResponse `json:"tokens"`
+			Tokens []connectorTokenResponse `json:"tokens"`
 		}
 		json.Unmarshal(w.Body.Bytes(), &resp)
 		if len(resp.Tokens) != 2 {
@@ -172,13 +172,13 @@ func TestAdminHandler_ListAgentTokens(t *testing.T) {
 		mkToken(t, ah, "beta")
 		mkToken(t, ah, "beta")
 
-		w := doRequest(t, "GET", "/api/v1/admin/agent-tokens", ah.HandleListAgentTokens,
-			"GET", "/api/v1/admin/agent-tokens", nil)
+		w := doRequest(t, "GET", "/api/v1/admin/connector-tokens", ah.HandleListConnectorTokens,
+			"GET", "/api/v1/admin/connector-tokens", nil)
 		if w.Code != http.StatusOK {
 			t.Fatalf("want 200, got %d", w.Code)
 		}
 		var resp struct {
-			Tokens []agentTokenResponse `json:"tokens"`
+			Tokens []connectorTokenResponse `json:"tokens"`
 		}
 		json.Unmarshal(w.Body.Bytes(), &resp)
 		if len(resp.Tokens) != 3 {
@@ -323,7 +323,7 @@ func ptr[T any](v T) *T { return &v }
 func TestAdminRoutes_RequireAdminRole(t *testing.T) {
 	store := newTestStore(t)
 	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
-	srv := NewHTTPServer(NewAgentStore(), NewCommandQueue(),
+	srv := NewHTTPServer(NewConnectorStore(), NewCommandQueue(),
 		NewAuthHandlers(store, jm, time.Hour), NewAdminHandlers(store, testPepper, nil), nil, nil, nil, jm)
 
 	tokenFor := func(isAdmin bool) string {
@@ -349,7 +349,7 @@ func TestAdminRoutes_RequireAdminRole(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			body, _ := json.Marshal(map[string]any{"cluster_name": "c1"})
-			req, _ := http.NewRequest("POST", "/api/v1/admin/agent-tokens", bytes.NewReader(body))
+			req, _ := http.NewRequest("POST", "/api/v1/admin/connector-tokens", bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			if tt.auth != "" {
 				req.Header.Set("Authorization", tt.auth)
@@ -363,31 +363,31 @@ func TestAdminRoutes_RequireAdminRole(t *testing.T) {
 	}
 }
 
-func TestAdminHandler_RevokeAgentToken(t *testing.T) {
+func TestAdminHandler_RevokeConnectorToken(t *testing.T) {
 	ah, store := newTestAdminHandlers(t)
 	body, _ := json.Marshal(map[string]any{"cluster_name": "c1"})
-	w := doRequest(t, "POST", "/api/v1/admin/agent-tokens", ah.HandleCreateAgentToken,
-		"POST", "/api/v1/admin/agent-tokens", body)
-	var created createAgentTokenResponse
+	w := doRequest(t, "POST", "/api/v1/admin/connector-tokens", ah.HandleCreateConnectorToken,
+		"POST", "/api/v1/admin/connector-tokens", body)
+	var created createConnectorTokenResponse
 	json.Unmarshal(w.Body.Bytes(), &created)
 
-	rw := doRequest(t, "DELETE", "/api/v1/admin/agent-tokens/:id", ah.HandleRevokeAgentToken,
-		"DELETE", "/api/v1/admin/agent-tokens/"+created.ID, nil)
+	rw := doRequest(t, "DELETE", "/api/v1/admin/connector-tokens/:id", ah.HandleRevokeConnectorToken,
+		"DELETE", "/api/v1/admin/connector-tokens/"+created.ID, nil)
 	if rw.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d: %s", rw.Code, rw.Body.String())
 	}
 
-	stored, _ := store.GetAgentTokenByHash(context.Background(), hashAgentToken(testPepper, created.Token))
+	stored, _ := store.GetConnectorTokenByHash(context.Background(), hashConnectorToken(testPepper, created.Token))
 	if stored == nil || !stored.IsRevoked {
 		t.Fatalf("expected token to be revoked, got %+v", stored)
 	}
 }
 
 // A mistyped id must not be reported as revoked while the real token stays live.
-func TestAdminHandler_RevokeUnknownAgentToken(t *testing.T) {
+func TestAdminHandler_RevokeUnknownConnectorToken(t *testing.T) {
 	ah, _ := newTestAdminHandlers(t)
-	rw := doRequest(t, "DELETE", "/api/v1/admin/agent-tokens/:id", ah.HandleRevokeAgentToken,
-		"DELETE", "/api/v1/admin/agent-tokens/not-a-uuid", nil)
+	rw := doRequest(t, "DELETE", "/api/v1/admin/connector-tokens/:id", ah.HandleRevokeConnectorToken,
+		"DELETE", "/api/v1/admin/connector-tokens/not-a-uuid", nil)
 	if rw.Code != http.StatusNotFound || !bytes.Contains(rw.Body.Bytes(), []byte(`"token not found"`)) {
 		t.Fatalf("want 404 token not found, got %d: %s", rw.Code, rw.Body.String())
 	}
@@ -397,14 +397,14 @@ func TestReportBindingSync_StoredAndListed(t *testing.T) {
 	eng := engineFor(t, accessPolicy)
 	grpcSrv, db, ids := newSyncServer(t, eng, "dev-1", "prod-1")
 	desired := BindingsVersion(eng.DesiredBindings("dev-1", []string{"alice", "bob"}))
-	_, err := grpcSrv.ReportBindingSync(context.Background(), &agentpb.ReportBindingSyncRequest{
-		AgentId: ids["dev-1"], Version: desired, InSync: false, Errors: []string{"forbidden: ns dev"},
+	_, err := grpcSrv.ReportBindingSync(context.Background(), &connectorpb.ReportBindingSyncRequest{
+		ConnectorId: ids["dev-1"], Version: desired, InSync: false, Errors: []string{"forbidden: ns dev"},
 	})
 	if err != nil {
 		t.Fatalf("report: %v", err)
 	}
 	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
-	srv := NewHTTPServer(grpcSrv.agents, NewCommandQueue(), NewAuthHandlers(db, jm, time.Hour),
+	srv := NewHTTPServer(grpcSrv.connectors, NewCommandQueue(), NewAuthHandlers(db, jm, time.Hour),
 		NewAdminHandlers(db, testPepper, nil), eng, nil, nil, jm)
 	tests := []struct {
 		name     string
@@ -452,74 +452,74 @@ func assertRBACStatus(t *testing.T, body []byte, desired string) {
 	}
 }
 
-// Revoking a token must cut off the agent using it at once, not when it next
+// Revoking a token must cut off the connector using it at once, not when it next
 // re-registers.
-func TestAdminHandler_RevokeAgentTokenDropsAgent(t *testing.T) {
+func TestAdminHandler_RevokeConnectorTokenDropsConnector(t *testing.T) {
 	db := newTestStore(t)
-	agents, queue := NewAgentStore(), NewCommandQueue()
-	agents.OnDisconnect = failQueuedOnDisconnect(queue)
-	ah := NewAdminHandlers(db, testPepper, agents)
-	grpcSrv := NewGRPCServer(agents, queue, NewAgentAuthenticator(db, testPepper), NewSessionManager(10))
-	httpSrv := NewHTTPServer(agents, queue, nil, nil, nil, nil, nil, nil)
+	connectors, queue := NewConnectorStore(), NewCommandQueue()
+	connectors.OnDisconnect = failQueuedOnDisconnect(queue)
+	ah := NewAdminHandlers(db, testPepper, connectors)
+	grpcSrv := NewGRPCServer(connectors, queue, NewConnectorAuthenticator(db, testPepper), NewSessionManager(10))
+	httpSrv := NewHTTPServer(connectors, queue, nil, nil, nil, nil, nil, nil)
 
 	body, _ := json.Marshal(map[string]any{"cluster_name": "c1"})
-	w := doRequest(t, "POST", "/api/v1/admin/agent-tokens", ah.HandleCreateAgentToken,
-		"POST", "/api/v1/admin/agent-tokens", body)
-	var created createAgentTokenResponse
+	w := doRequest(t, "POST", "/api/v1/admin/connector-tokens", ah.HandleCreateConnectorToken,
+		"POST", "/api/v1/admin/connector-tokens", body)
+	var created createConnectorTokenResponse
 	json.Unmarshal(w.Body.Bytes(), &created)
-	reg := &agentpb.RegisterRequest{AgentToken: created.Token, ClusterName: "c1"}
+	reg := &connectorpb.RegisterRequest{ConnectorToken: created.Token, ClusterName: "c1"}
 	resp, err := grpcSrv.Register(context.Background(), reg)
 	if err != nil || !resp.Success {
 		t.Fatalf("register: %v %s", err, resp.GetErrorMessage())
 	}
-	cmdID, _ := queue.Enqueue(resp.AgentId, "c1", "", []string{"get", "pods"}, "default", 30, nil)
+	cmdID, _ := queue.Enqueue(resp.ConnectorId, "c1", "", []string{"get", "pods"}, "default", 30, nil)
 
-	rw := doRequest(t, "DELETE", "/api/v1/admin/agent-tokens/:id", ah.HandleRevokeAgentToken,
-		"DELETE", "/api/v1/admin/agent-tokens/"+created.ID, nil)
+	rw := doRequest(t, "DELETE", "/api/v1/admin/connector-tokens/:id", ah.HandleRevokeConnectorToken,
+		"DELETE", "/api/v1/admin/connector-tokens/"+created.ID, nil)
 	if rw.Code != http.StatusOK {
 		t.Fatalf("revoke: want 200, got %d: %s", rw.Code, rw.Body.String())
 	}
 
-	assertRevokedAgentCutOff(t, grpcSrv, resp.AgentId, reg)
+	assertRevokedConnectorCutOff(t, grpcSrv, resp.ConnectorId, reg)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	res, err := queue.WaitForResult(ctx, cmdID)
-	if err != nil || res.ErrorMessage != `cluster "c1": agent is disconnected` {
+	if err != nil || res.ErrorMessage != `cluster "c1": connector is disconnected` {
 		t.Fatalf("queued command: res=%+v err=%v, want failed as disconnected", res, err)
 	}
-	assertClusterListed(t, httpSrv, "c1", AgentStatusDisconnected)
+	assertClusterListed(t, httpSrv, "c1", ConnectorStatusDisconnected)
 }
 
-func assertRevokedAgentCutOff(t *testing.T, srv *GRPCServer, agentID string, reg *agentpb.RegisterRequest) {
+func assertRevokedConnectorCutOff(t *testing.T, srv *GRPCServer, connectorID string, reg *connectorpb.RegisterRequest) {
 	t.Helper()
-	if _, ok := srv.agents.Get(agentID); ok {
-		t.Fatal("agent still registered after its token was revoked")
+	if _, ok := srv.connectors.Get(connectorID); ok {
+		t.Fatal("connector still registered after its token was revoked")
 	}
-	_, err := srv.Heartbeat(context.Background(), &agentpb.HeartbeatRequest{AgentId: agentID})
+	_, err := srv.Heartbeat(context.Background(), &connectorpb.HeartbeatRequest{ConnectorId: connectorID})
 	if status.Code(err) != codes.NotFound {
 		t.Fatalf("heartbeat err = %v, want NotFound", err)
 	}
 	resp, _ := srv.Register(context.Background(), reg)
-	if resp.Success || resp.ErrorMessage != "agent token revoked" {
+	if resp.Success || resp.ErrorMessage != "connector token revoked" {
 		t.Fatalf("re-register = %+v, want refused as revoked", resp)
 	}
 }
 
-// Right after a control plane restart no agent has registered yet; the list
+// Right after a control plane restart no connector has registered yet; the list
 // still shows every known cluster, as disconnected, sorted by name.
 func TestHTTPServer_ListClusters_IncludesPersisted(t *testing.T) {
 	db := newTestStore(t)
 	ctx := context.Background()
 	// The persisted status is stale after a restart and must not be trusted.
 	for _, name := range []string{"prod", "dev"} {
-		if err := db.CreateCluster(ctx, &Cluster{Name: name, Status: AgentStatusConnected}); err != nil {
+		if err := db.CreateCluster(ctx, &Cluster{Name: name, Status: ConnectorStatusConnected}); err != nil {
 			t.Fatalf("seed cluster: %v", err)
 		}
 	}
-	agents := NewAgentStore()
-	agents.Register(&AgentInfo{ID: "a1", ClusterName: "stage"})
-	agents.Register(&AgentInfo{ID: "a2", ClusterName: "dev"})
-	srv := NewHTTPServer(agents, NewCommandQueue(), nil, NewAdminHandlers(db, testPepper, agents), nil, nil, nil, nil)
+	connectors := NewConnectorStore()
+	connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "stage"})
+	connectors.Register(&ConnectorInfo{ID: "a2", ClusterName: "dev"})
+	srv := NewHTTPServer(connectors, NewCommandQueue(), nil, NewAdminHandlers(db, testPepper, connectors), nil, nil, nil, nil)
 
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/clusters", nil))
@@ -528,9 +528,9 @@ func TestHTTPServer_ListClusters_IncludesPersisted(t *testing.T) {
 	}
 	json.Unmarshal(w.Body.Bytes(), &out)
 	want := []ClusterResponse{
-		{Name: "dev", Status: AgentStatusConnected},
-		{Name: "prod", Status: AgentStatusDisconnected},
-		{Name: "stage", Status: AgentStatusConnected},
+		{Name: "dev", Status: ConnectorStatusConnected},
+		{Name: "prod", Status: ConnectorStatusDisconnected},
+		{Name: "stage", Status: ConnectorStatusConnected},
 	}
 	if !slices.Equal(out.Clusters, want) {
 		t.Fatalf("clusters = %+v, want %+v", out.Clusters, want)
@@ -584,12 +584,12 @@ func TestAdminClusters_ReportsHeartbeatAndFirstConnection(t *testing.T) {
 			t.Fatalf("seed cluster: %v", err)
 		}
 	}
-	agents := NewAgentStore()
-	live := &AgentInfo{ID: "a1", ClusterName: "live"}
-	agents.Register(live)
+	connectors := NewConnectorStore()
+	live := &ConnectorInfo{ID: "a1", ClusterName: "live"}
+	connectors.Register(live)
 	live.LastSeen = seen // Register stamps now; pin it to assert the exact value
 	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
-	srv := NewHTTPServer(agents, NewCommandQueue(), nil, NewAdminHandlers(db, testPepper, agents), nil, nil, nil, jm)
+	srv := NewHTTPServer(connectors, NewCommandQueue(), nil, NewAdminHandlers(db, testPepper, connectors), nil, nil, nil, jm)
 	get := func(isAdmin bool) *httptest.ResponseRecorder {
 		tok, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "u@example.com", IsAdmin: isAdmin})
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/clusters", nil)
@@ -610,10 +610,10 @@ func TestAdminClusters_ReportsHeartbeatAndFirstConnection(t *testing.T) {
 		t.Fatalf("admin: %d %s (%v)", w.Code, w.Body.String(), err)
 	}
 	fresh, got := out.Clusters[0], out.Clusters[1]
-	if fresh.Name != "fresh" || fresh.Status != AgentStatusDisconnected || fresh.EverConnected || fresh.LastHeartbeat != nil {
+	if fresh.Name != "fresh" || fresh.Status != ConnectorStatusDisconnected || fresh.EverConnected || fresh.LastHeartbeat != nil {
 		t.Errorf("fresh = %+v", fresh)
 	}
-	if got.Name != "live" || got.Status != AgentStatusConnected || !got.EverConnected ||
+	if got.Name != "live" || got.Status != ConnectorStatusConnected || !got.EverConnected ||
 		got.LastHeartbeat == nil || !got.LastHeartbeat.Equal(seen) {
 		t.Errorf("live = %+v", got)
 	}
@@ -867,7 +867,7 @@ func TestListUsersSignIn(t *testing.T) {
 	}
 }
 
-func TestNegativeAgentTokenExpiry(t *testing.T) {
+func TestNegativeConnectorTokenExpiry(t *testing.T) {
 	tests := []struct {
 		days     int
 		wantCode int
@@ -882,7 +882,7 @@ func TestNegativeAgentTokenExpiry(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(strconv.Itoa(tt.days), func(t *testing.T) {
 			ah, _ := newTestAdminHandlers(t)
-			w := postJSON(t, ah.HandleCreateAgentToken, "POST", "/t", "/t", map[string]any{"cluster_name": "c1", "expires_in_days": tt.days})
+			w := postJSON(t, ah.HandleCreateConnectorToken, "POST", "/t", "/t", map[string]any{"cluster_name": "c1", "expires_in_days": tt.days})
 			if w.Code != tt.wantCode {
 				t.Fatalf("want %d, got %d: %s", tt.wantCode, w.Code, w.Body.String())
 			}

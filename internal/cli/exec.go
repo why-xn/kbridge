@@ -87,7 +87,7 @@ func httpStatusError(resp *http.Response) error {
 	case http.StatusNotFound:
 		return httpFailure(resp.StatusCode, body, "cluster not found")
 	case http.StatusServiceUnavailable:
-		return httpFailure(resp.StatusCode, body, "cluster agent is disconnected")
+		return httpFailure(resp.StatusCode, body, "cluster connector is disconnected")
 	case http.StatusTooManyRequests:
 		return httpFailure(resp.StatusCode, body, "too many concurrent sessions")
 	default:

@@ -1,7 +1,7 @@
 # Configuration Reference
 
 All components follow the same pattern: `DefaultConfig() → LoadConfig(path) →
-Validate()`. Configs are YAML; the control plane and the agent also honour the
+Validate()`. Configs are YAML; the control plane and the connector also honour the
 environment variables listed under each component. The CLI reads its config
 file and the `KBRIDGE_*` variables listed under [CLI](#cli-kbridgeconfigyaml).
 
@@ -10,7 +10,7 @@ file and the `KBRIDGE_*` variables listed under [CLI](#cli-kbridgeconfigyaml).
 ```yaml
 server:
   http_port: 8080          # REST API port
-  grpc_port: 9090          # gRPC (agent) port
+  grpc_port: 9090          # gRPC (connector) port
 
 database:
   driver: sqlite           # SQLite only (PostgreSQL is not yet supported)
@@ -18,7 +18,7 @@ database:
 
 auth:
   jwt_secret: "..."        # REQUIRED; use a long random value in production
-  token_pepper: ""         # HMAC key for agent tokens at rest; empty = reuse jwt_secret
+  token_pepper: ""         # HMAC key for connector tokens at rest; empty = reuse jwt_secret
   access_token_expiry: 1h
   refresh_token_expiry: 168h
   admin_email: admin@kbridge.local    # seeded on first start if set
@@ -30,8 +30,8 @@ audit:
   cleanup_interval: 24h    # how often the prune job runs
 
 bootstrap:                 # optional dev convenience; omit in production
-  agent_token: "dev-token"
-  agent_cluster: "dev-cluster"
+  connector_token: "dev-token"
+  connector_cluster: "dev-cluster"
 
 rbac:
   policy_file: "configs/rbac.yaml"   # empty disables enforcement (allow-all)
@@ -52,9 +52,9 @@ ui:
 |-----|----------|-------|
 | `auth.jwt_secret` | yes | Signing key for access tokens; at least 32 characters, and published placeholders are refused |
 | `auth.admin_password` | no | Seeds the admin account on first start only. Not held to the API's 12-character minimum: below 8 characters, or `admin123`, the server only logs a warning. Change it after the first login |
-| `auth.token_pepper` | no | HMAC key for agent tokens at rest; when empty, falls back to `jwt_secret`. Set a dedicated value for key separation. Changing it invalidates existing agent tokens (re-issue them) |
+| `auth.token_pepper` | no | HMAC key for connector tokens at rest; when empty, falls back to `jwt_secret`. Set a dedicated value for key separation. Changing it invalidates existing connector tokens (re-issue them) |
 | `database.path` | yes | SQLite file path |
-| `bootstrap.*` | no | Seeds one agent token at startup; prefer the admin API |
+| `bootstrap.*` | no | Seeds one connector token at startup; prefer the admin API |
 | `rbac.policy_file` | no | When empty, all authenticated users are allowed |
 | `tls.*` | no | When `enabled`, `cert_file` + `key_file` are required |
 | `streams.max_concurrent` | no | Cap on concurrent streaming sessions; `0`/unset → default 50 |
@@ -71,12 +71,12 @@ ui:
 | `KBRIDGE_ADMIN_PASSWORD` / `KBRIDGE_ADMIN_PASSWORD_FILE` | `auth.admin_password` / `auth.admin_password_file` | — |
 | `KBRIDGE_UI_ENABLED` | `ui.enabled` | `true` |
 
-## Agent (`agent.yaml`)
+## Connector (`connector.yaml`)
 
 ```yaml
 control_plane:
   url: localhost:9090      # control plane gRPC address
-  token: dev-token         # agent token (bound to one cluster)
+  token: dev-token         # connector token (bound to one cluster)
   tls:
     enabled: false
     ca_file: "certs/tls.crt"   # CA to verify control plane; empty = system roots
@@ -85,7 +85,7 @@ control_plane:
 cluster:
   name: dev-cluster        # unique cluster identifier (must match the token)
 
-kubernetes:                # how the agent reaches its own API server (in-cluster defaults shown)
+kubernetes:                # how the connector reaches its own API server (in-cluster defaults shown)
   server: ""               # https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT when set in the pod
   ca_file: /var/run/kbridge/sa/ca.crt
   token_file: /var/run/kbridge/sa/token
@@ -96,31 +96,31 @@ protected_namespaces: []   # namespaces kubectl through kbridge may not touch
 sync:
   interval: 60s            # how often role bindings are re-checked against policy
 
-health_file: /tmp/kbridge-agent-healthy   # set in the file only; no env var
+health_file: /tmp/kbridge-connector-healthy   # set in the file only; no env var
 ```
 
 | Key | Env var | Default | Meaning |
 |-----|---------|---------|---------|
-| `control_plane.token_file` | `KBRIDGE_AGENT_TOKEN_FILE` | empty | File holding the agent token; the Helm chart sets it for `controlPlane.existingSecret`. Precedence: `KBRIDGE_AGENT_TOKEN_FILE`, `KBRIDGE_AGENT_TOKEN`, `AGENT_TOKEN`, `token_file`, `token` |
-| `health_file` | — | `/tmp/kbridge-agent-healthy` | Touched while the agent is connected; the chart's exec probe reads it |
-| `kubernetes.server` | `KBRIDGE_KUBERNETES_SERVER` | `https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT` (port `443` if unset; empty outside a pod) | API server the agent's kubectl is pointed at |
+| `control_plane.token_file` | `KBRIDGE_CONNECTOR_TOKEN_FILE` | empty | File holding the connector token; the Helm chart sets it for `controlPlane.existingSecret`. Precedence: `KBRIDGE_CONNECTOR_TOKEN_FILE`, `KBRIDGE_CONNECTOR_TOKEN`, `CONNECTOR_TOKEN`, `token_file`, `token` |
+| `health_file` | — | `/tmp/kbridge-connector-healthy` | Touched while the connector is connected; the chart's exec probe reads it |
+| `kubernetes.server` | `KBRIDGE_KUBERNETES_SERVER` | `https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT` (port `443` if unset; empty outside a pod) | API server the connector's kubectl is pointed at |
 | `kubernetes.ca_file` | `KBRIDGE_KUBERNETES_CA_FILE` | `/var/run/kbridge/sa/ca.crt` | CA that verifies the API server |
-| `kubernetes.token_file` | `KBRIDGE_KUBERNETES_TOKEN_FILE` | `/var/run/kbridge/sa/token` | ServiceAccount token the agent uses for impersonation and binding sync |
+| `kubernetes.token_file` | `KBRIDGE_KUBERNETES_TOKEN_FILE` | `/var/run/kbridge/sa/token` | ServiceAccount token the connector uses for impersonation and binding sync |
 | `kubernetes.kubeconfig` | `KBRIDGE_KUBECONFIG` | empty | Kubeconfig to use instead of the three keys above. Development and e2e only: reads the current context, with a token or client certificate; `exec` and `auth-provider` users are not supported. `~` is not expanded, so use an absolute path |
-| `protected_namespaces` | `KBRIDGE_PROTECTED_NAMESPACES` (comma-separated) | empty | Namespaces the agent refuses to run commands in, in addition to its own |
+| `protected_namespaces` | `KBRIDGE_PROTECTED_NAMESPACES` (comma-separated) | empty | Namespaces the connector refuses to run commands in, in addition to its own |
 | `sync.interval` | `KBRIDGE_SYNC_INTERVAL` | `60s` | Full re-check period for RoleBinding sync (Go duration); must be positive, an unparsable env value fails validation |
 
 Validation: `kubernetes.server` and `kubernetes.token_file` are required unless
 `kubernetes.kubeconfig` is set.
 
-### Agent environment variables
+### Connector environment variables
 
 | Variable | Overrides | Default |
 |----------|-----------|---------|
-| `KBRIDGE_CONFIG` | config file path | `configs/agent.yaml` |
+| `KBRIDGE_CONFIG` | config file path | `configs/connector.yaml` |
 | `KBRIDGE_CONTROL_PLANE_URL` | `control_plane.url` | `localhost:9090` |
-| `KBRIDGE_AGENT_TOKEN_FILE` | `control_plane.token_file` | — |
-| `KBRIDGE_AGENT_TOKEN` / `AGENT_TOKEN` | `control_plane.token` | — |
+| `KBRIDGE_CONNECTOR_TOKEN_FILE` | `control_plane.token_file` | — |
+| `KBRIDGE_CONNECTOR_TOKEN` / `CONNECTOR_TOKEN` | `control_plane.token` | — |
 | `KBRIDGE_CLUSTER_NAME` | `cluster.name` | `default` |
 | `KBRIDGE_KUBERNETES_SERVER`, `KBRIDGE_KUBERNETES_CA_FILE`, `KBRIDGE_KUBERNETES_TOKEN_FILE`, `KBRIDGE_KUBECONFIG`, `KBRIDGE_PROTECTED_NAMESPACES`, `KBRIDGE_SYNC_INTERVAL` | see the table above | see the table above |
 
@@ -163,7 +163,7 @@ variable. See [agents.md](agents.md).
 
 ## TLS
 
-Server-authenticated TLS protects the HTTP API, the agent↔control plane gRPC channel,
+Server-authenticated TLS protects the HTTP API, the connector↔control plane gRPC channel,
 and the CLI.
 
 1. Generate a dev certificate (localhost + 127.0.0.1):
@@ -173,7 +173,7 @@ and the CLI.
    ```
 
 2. Enable on the control plane (`tls.enabled: true`, point at the cert/key).
-3. On the agent, set `control_plane.tls.enabled: true` and either `ca_file: certs/tls.crt`
+3. On the connector, set `control_plane.tls.enabled: true` and either `ca_file: certs/tls.crt`
    (verify) or `insecure: true` (skip — dev only).
 4. For the CLI, use an `https://` `control_plane_url`. With a certificate from a
    private CA, add the CA to the system trust store or, on Linux, run the CLI

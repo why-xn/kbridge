@@ -103,7 +103,7 @@ func TestIssue(t *testing.T) {
 			if !strings.HasPrefix(pt, UserTokenPrefix) || len(pt) != len(UserTokenPrefix)+43 {
 				t.Errorf("plaintext %q: want kbu_ and 43 characters", pt)
 			}
-			stored, err := f.store.GetUserTokenByHash(ctx, hashAgentToken(testPepper, pt))
+			stored, err := f.store.GetUserTokenByHash(ctx, hashConnectorToken(testPepper, pt))
 			if err != nil || stored.ID != tok.ID {
 				t.Fatalf("stored by hash: %+v, %v", stored, err)
 			}
@@ -139,7 +139,7 @@ func TestRotate(t *testing.T) {
 		}},
 		{"never outlives its own expiry", func(t *testing.T, f *tokenFixture) {
 			old := f.issue(t)
-			tok, _ := f.store.GetUserTokenByHash(ctx, hashAgentToken(testPepper, old))
+			tok, _ := f.store.GetUserTokenByHash(ctx, hashConnectorToken(testPepper, old))
 			_ = f.store.SetUserTokenExpiry(ctx, tok.ID, f.clock.Add(time.Hour))
 			start := f.clock
 			f.rotate(t, grace)
@@ -289,7 +289,7 @@ func TestAuthenticate(t *testing.T) {
 			if got == nil || got.ID != f.user.ID {
 				t.Fatalf("user = %+v", got)
 			}
-			tok, _ := f.store.GetUserTokenByHash(ctx, hashAgentToken(testPepper, pt))
+			tok, _ := f.store.GetUserTokenByHash(ctx, hashConnectorToken(testPepper, pt))
 			if tok.LastUsedAt == nil || !tok.LastUsedAt.Equal(f.clock) {
 				t.Errorf("last used = %v, want %v", tok.LastUsedAt, f.clock)
 			}
@@ -447,7 +447,7 @@ func TestAuthenticateTouchesAtMostOncePerMinute(t *testing.T) {
 		if !f.valid(pt) {
 			t.Fatal("token refused")
 		}
-		tok, _ := f.store.GetUserTokenByHash(ctx, hashAgentToken(testPepper, pt))
+		tok, _ := f.store.GetUserTokenByHash(ctx, hashConnectorToken(testPepper, pt))
 		if tok.LastUsedAt == nil || !tok.LastUsedAt.Equal(s.want) {
 			t.Errorf("after %s: last used %v, want %v", s.after, tok.LastUsedAt, s.want)
 		}

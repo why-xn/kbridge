@@ -5,114 +5,114 @@ import (
 	"time"
 )
 
-// AgentInfo represents a registered agent and its current state.
-type AgentInfo struct {
+// ConnectorInfo represents a registered connector and its current state.
+type ConnectorInfo struct {
 	ID          string
 	ClusterName string
 	Token       string
-	// TokenID is the id of the agent token it registered with, so revoking
+	// TokenID is the id of the connector token it registered with, so revoking
 	// the token can find and drop it.
 	TokenID     string
 	Status      string
 	RegisteredAt time.Time
 	LastSeen    time.Time
-	// Capabilities the agent advertised at registration, e.g. "impersonation".
+	// Capabilities the connector advertised at registration, e.g. "impersonation".
 	Capabilities []string
-	// SyncStatus is the agent's last binding sync report; nil until it reports.
+	// SyncStatus is the connector's last binding sync report; nil until it reports.
 	SyncStatus *SyncStatus
 }
 
-// AgentStatus constants for agent connection state.
+// ConnectorStatus constants for connector connection state.
 const (
-	AgentStatusConnected    = "connected"
-	AgentStatusDisconnected = "disconnected"
+	ConnectorStatusConnected    = "connected"
+	ConnectorStatusDisconnected = "disconnected"
 )
 
-// DisconnectTimeout is the duration after which an agent without heartbeat is marked disconnected.
+// DisconnectTimeout is the duration after which a connector without heartbeat is marked disconnected.
 const DisconnectTimeout = 60 * time.Second
 
-// replacedTTL is how long a replaced agent id is remembered: longer than the
-// agent's 10 minute stand-by, so a standing-by agent is never forgotten (and
-// told NotFound, which would make it take the cluster back) while the agent
+// replacedTTL is how long a replaced connector id is remembered: longer than the
+// connector's 10 minute stand-by, so a standing-by connector is never forgotten (and
+// told NotFound, which would make it take the cluster back) while the connector
 // that replaced it is healthy; short enough that the map stays small.
 const replacedTTL = 15 * time.Minute
 
-// replacedAgent records when an agent id was replaced and for which cluster.
-type replacedAgent struct {
+// replacedConnector records when a connector id was replaced and for which cluster.
+type replacedConnector struct {
 	at      time.Time
 	cluster string
 }
 
-// AgentStore manages registered agents in memory.
-type AgentStore struct {
+// ConnectorStore manages registered connectors in memory.
+type ConnectorStore struct {
 	mu     sync.RWMutex
-	agents map[string]*AgentInfo
-	// validTokens holds pre-configured agent tokens for validation.
+	connectors map[string]*ConnectorInfo
+	// validTokens holds pre-configured connector tokens for validation.
 	// In production, this would be stored in a database.
 	validTokens map[string]bool
-	// revoked names clusters whose agent was dropped by token revocation, so
-	// the clusters list shows them disconnected until an agent registers again.
+	// revoked names clusters whose connector was dropped by token revocation, so
+	// the clusters list shows them disconnected until a connector registers again.
 	revoked map[string]bool
 	// replaced holds ids a newer registration for the same cluster replaced,
 	// with when and for which cluster, so their late calls are refused instead
-	// of re-registering while the replacing agent is connected.
-	replaced map[string]replacedAgent
-	// OnDisconnect, when set, is called (outside the lock) for each agent
+	// of re-registering while the replacing connector is connected.
+	replaced map[string]replacedConnector
+	// OnDisconnect, when set, is called (outside the lock) for each connector
 	// marked disconnected or dropped, so queued commands can fail fast.
-	OnDisconnect func(agentID, clusterName string)
+	OnDisconnect func(connectorID, clusterName string)
 }
 
-// NewAgentStore creates a new agent store.
-func NewAgentStore() *AgentStore {
-	return &AgentStore{
-		agents:      make(map[string]*AgentInfo),
+// NewConnectorStore creates a new connector store.
+func NewConnectorStore() *ConnectorStore {
+	return &ConnectorStore{
+		connectors:      make(map[string]*ConnectorInfo),
 		validTokens: make(map[string]bool),
 		revoked:     make(map[string]bool),
-		replaced:    make(map[string]replacedAgent),
+		replaced:    make(map[string]replacedConnector),
 	}
 }
 
-// AddValidToken adds a token that agents can use to register.
-func (s *AgentStore) AddValidToken(token string) {
+// AddValidToken adds a token that connectors can use to register.
+func (s *ConnectorStore) AddValidToken(token string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.validTokens[token] = true
 }
 
-// ValidateToken checks if the provided token is valid for agent registration.
-func (s *AgentStore) ValidateToken(token string) bool {
+// ValidateToken checks if the provided token is valid for connector registration.
+func (s *ConnectorStore) ValidateToken(token string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.validTokens[token]
 }
 
-// Register adds or updates an agent in the store. A cluster is served by its
-// most recently registered agent: any other agent registered for the same
+// Register adds or updates a connector in the store. A cluster is served by its
+// most recently registered connector: any other connector registered for the same
 // cluster (e.g. the pod a rollout just replaced) is dropped so requests are
 // never routed to it. Their IDs are returned for logging and remembered for
 // replacedTTL (see WasReplaced).
-func (s *AgentStore) Register(info *AgentInfo) (replaced []string) {
+func (s *ConnectorStore) Register(info *ConnectorInfo) (replaced []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
 	s.evictReplaced(now)
-	for id, agent := range s.agents {
-		if id != info.ID && agent.ClusterName == info.ClusterName {
-			delete(s.agents, id)
-			s.replaced[id] = replacedAgent{at: now, cluster: agent.ClusterName}
+	for id, connector := range s.connectors {
+		if id != info.ID && connector.ClusterName == info.ClusterName {
+			delete(s.connectors, id)
+			s.replaced[id] = replacedConnector{at: now, cluster: connector.ClusterName}
 			replaced = append(replaced, id)
 		}
 	}
 	delete(s.revoked, info.ClusterName)
 	info.RegisteredAt = time.Now()
 	info.LastSeen = time.Now()
-	info.Status = AgentStatusConnected
-	s.agents[info.ID] = info
+	info.Status = ConnectorStatusConnected
+	s.connectors[info.ID] = info
 	return replaced
 }
 
 // evictReplaced forgets replaced ids older than replacedTTL; call with the lock.
-func (s *AgentStore) evictReplaced(now time.Time) {
+func (s *ConnectorStore) evictReplaced(now time.Time) {
 	for id, r := range s.replaced {
 		if now.Sub(r.at) > replacedTTL {
 			delete(s.replaced, id)
@@ -121,133 +121,133 @@ func (s *AgentStore) evictReplaced(now time.Time) {
 }
 
 // WasReplaced reports whether a newer registration for the same cluster
-// replaced this agent id within the last replacedTTL.
-func (s *AgentStore) WasReplaced(agentID string) bool {
+// replaced this connector id within the last replacedTTL.
+func (s *ConnectorStore) WasReplaced(connectorID string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	_, ok := s.replaced[agentID]
+	_, ok := s.replaced[connectorID]
 	return ok
 }
 
-// ReplacerConnected reports whether agentID was replaced and its cluster is
-// now served by a connected agent. When the replacing agent is gone, a
-// replaced agent standing by may take the cluster back.
-func (s *AgentStore) ReplacerConnected(agentID string) bool {
+// ReplacerConnected reports whether connectorID was replaced and its cluster is
+// now served by a connected connector. When the replacing connector is gone, a
+// replaced connector standing by may take the cluster back.
+func (s *ConnectorStore) ReplacerConnected(connectorID string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	r, ok := s.replaced[agentID]
+	r, ok := s.replaced[connectorID]
 	if !ok {
 		return false
 	}
-	for _, agent := range s.agents {
-		if agent.ClusterName == r.cluster && agent.Status == AgentStatusConnected {
+	for _, connector := range s.connectors {
+		if connector.ClusterName == r.cluster && connector.Status == ConnectorStatusConnected {
 			return true
 		}
 	}
 	return false
 }
 
-// UpdateHeartbeat updates the last seen timestamp for an agent.
-func (s *AgentStore) UpdateHeartbeat(agentID string, status string) bool {
+// UpdateHeartbeat updates the last seen timestamp for a connector.
+func (s *ConnectorStore) UpdateHeartbeat(connectorID string, status string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	agent, exists := s.agents[agentID]
+	connector, exists := s.connectors[connectorID]
 	if !exists {
 		return false
 	}
 
-	agent.LastSeen = time.Now()
-	agent.Status = status
+	connector.LastSeen = time.Now()
+	connector.Status = status
 	return true
 }
 
-// Get retrieves an agent by ID.
-func (s *AgentStore) Get(agentID string) (*AgentInfo, bool) {
+// Get retrieves a connector by ID.
+func (s *ConnectorStore) Get(connectorID string) (*ConnectorInfo, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	agent, exists := s.agents[agentID]
+	connector, exists := s.connectors[connectorID]
 	if !exists {
 		return nil, false
 	}
 
 	// Return a copy to avoid race conditions
-	copy := *agent
+	copy := *connector
 	return &copy, true
 }
 
-// GetByClusterName retrieves an agent by cluster name.
-func (s *AgentStore) GetByClusterName(clusterName string) (*AgentInfo, bool) {
+// GetByClusterName retrieves a connector by cluster name.
+func (s *ConnectorStore) GetByClusterName(clusterName string) (*ConnectorInfo, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	for _, agent := range s.agents {
-		if agent.ClusterName == clusterName {
-			copy := *agent
+	for _, connector := range s.connectors {
+		if connector.ClusterName == clusterName {
+			copy := *connector
 			return &copy, true
 		}
 	}
 	return nil, false
 }
 
-// List returns all registered agents.
-func (s *AgentStore) List() []*AgentInfo {
+// List returns all registered connectors.
+func (s *ConnectorStore) List() []*ConnectorInfo {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	result := make([]*AgentInfo, 0, len(s.agents))
-	for _, agent := range s.agents {
-		copy := *agent
+	result := make([]*ConnectorInfo, 0, len(s.connectors))
+	for _, connector := range s.connectors {
+		copy := *connector
 		result = append(result, &copy)
 	}
 	return result
 }
 
-// MarkDisconnected marks agents without recent heartbeats as disconnected.
-func (s *AgentStore) MarkDisconnected() {
-	var dropped []*AgentInfo
+// MarkDisconnected marks connectors without recent heartbeats as disconnected.
+func (s *ConnectorStore) MarkDisconnected() {
+	var dropped []*ConnectorInfo
 	s.mu.Lock()
 	cutoff := time.Now().Add(-DisconnectTimeout)
-	for _, agent := range s.agents {
-		if agent.Status == AgentStatusConnected && agent.LastSeen.Before(cutoff) {
-			agent.Status = AgentStatusDisconnected
-			dropped = append(dropped, agent)
+	for _, connector := range s.connectors {
+		if connector.Status == ConnectorStatusConnected && connector.LastSeen.Before(cutoff) {
+			connector.Status = ConnectorStatusDisconnected
+			dropped = append(dropped, connector)
 		}
 	}
 	s.mu.Unlock()
 	s.notifyDisconnected(dropped)
 }
 
-// MarkAgentDisconnected marks one connected agent disconnected now, without
+// MarkConnectorDisconnected marks one connected connector disconnected now, without
 // waiting for DisconnectTimeout, and reports whether it did. A later
 // heartbeat marks it connected again.
-func (s *AgentStore) MarkAgentDisconnected(agentID string) bool {
+func (s *ConnectorStore) MarkConnectorDisconnected(connectorID string) bool {
 	s.mu.Lock()
-	agent, ok := s.agents[agentID]
-	ok = ok && agent.Status == AgentStatusConnected
+	connector, ok := s.connectors[connectorID]
+	ok = ok && connector.Status == ConnectorStatusConnected
 	if ok {
-		agent.Status = AgentStatusDisconnected
+		connector.Status = ConnectorStatusDisconnected
 	}
 	s.mu.Unlock()
 	if ok {
-		s.notifyDisconnected([]*AgentInfo{agent})
+		s.notifyDisconnected([]*ConnectorInfo{connector})
 	}
 	return ok
 }
 
-// DropByToken removes every agent registered with the given agent token and
+// DropByToken removes every connector registered with the given connector token and
 // returns their ids. Their next call gets NotFound, so they re-register and
 // are refused if the token is revoked.
-func (s *AgentStore) DropByToken(tokenID string) []string {
-	var dropped []*AgentInfo
+func (s *ConnectorStore) DropByToken(tokenID string) []string {
+	var dropped []*ConnectorInfo
 	var ids []string
 	s.mu.Lock()
-	for id, agent := range s.agents {
-		if agent.TokenID == tokenID {
-			delete(s.agents, id)
-			s.revoked[agent.ClusterName] = true
-			dropped = append(dropped, agent)
+	for id, connector := range s.connectors {
+		if connector.TokenID == tokenID {
+			delete(s.connectors, id)
+			s.revoked[connector.ClusterName] = true
+			dropped = append(dropped, connector)
 			ids = append(ids, id)
 		}
 	}
@@ -256,9 +256,9 @@ func (s *AgentStore) DropByToken(tokenID string) []string {
 	return ids
 }
 
-// RevokedClusters lists clusters whose agent was dropped by DropByToken and
+// RevokedClusters lists clusters whose connector was dropped by DropByToken and
 // has not registered again.
-func (s *AgentStore) RevokedClusters() []string {
+func (s *ConnectorStore) RevokedClusters() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	names := make([]string, 0, len(s.revoked))
@@ -268,23 +268,23 @@ func (s *AgentStore) RevokedClusters() []string {
 	return names
 }
 
-// notifyDisconnected fires OnDisconnect for each agent; call without the lock.
-func (s *AgentStore) notifyDisconnected(agents []*AgentInfo) {
+// notifyDisconnected fires OnDisconnect for each connector; call without the lock.
+func (s *ConnectorStore) notifyDisconnected(connectors []*ConnectorInfo) {
 	if s.OnDisconnect == nil {
 		return
 	}
-	for _, a := range agents {
+	for _, a := range connectors {
 		s.OnDisconnect(a.ID, a.ClusterName)
 	}
 }
 
-// Remove removes an agent from the store.
-func (s *AgentStore) Remove(agentID string) bool {
+// Remove removes a connector from the store.
+func (s *ConnectorStore) Remove(connectorID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, exists := s.agents[agentID]; exists {
-		delete(s.agents, agentID)
+	if _, exists := s.connectors[connectorID]; exists {
+		delete(s.connectors, connectorID)
 		return true
 	}
 	return false

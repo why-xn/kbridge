@@ -44,7 +44,7 @@ func TestAgentUser(t *testing.T) {
 }
 
 // newAgentUser creates a token user bound to viewer and developer, waits for
-// the agent to bind it in e2e-dev, and starts a pod there for it to exec into.
+// the connector to bind it in e2e-dev, and starts a pod there for it to exec into.
 func newAgentUser(t *testing.T) *agentUser {
 	t.Helper()
 	u := &agentUser{email: fmt.Sprintf("agent-bot-%d@e2e.test", time.Now().UnixNano()), home: t.TempDir()}
@@ -66,7 +66,7 @@ func newAgentUser(t *testing.T) *agentUser {
 }
 
 // bindAgentUser gives email the developer's roles in the watched policy and
-// waits until the agent has bound it in e2e-dev.
+// waits until the connector has bound it in e2e-dev.
 func bindAgentUser(t *testing.T, email string) {
 	t.Helper()
 	original, err := os.ReadFile(*rbacPolicyPath)
@@ -160,9 +160,9 @@ func (u *agentUser) testDenied(t *testing.T) {
 }
 
 func (u *agentUser) testRefused(t *testing.T) {
-	_, stderr, code := u.as(t, u.token, "get", "pods", "-n", agentNamespace)
+	_, stderr, code := u.as(t, u.token, "get", "pods", "-n", connectorNamespace)
 	assertFailure(t, stderr, code, 13, "refused")
-	if got := u.lastAuditStatus(t, agentNamespace); got != "denied" {
+	if got := u.lastAuditStatus(t, connectorNamespace); got != "denied" {
 		t.Errorf("audit row for the refused command: want denied, got %q", got)
 	}
 }
@@ -204,7 +204,7 @@ func (u *agentUser) testUnknownCluster(t *testing.T) {
 // control plane log shows whether kb sent anything.
 func (u *agentUser) testConnectorToken(t *testing.T) {
 	probe := fmt.Sprintf("connector-probe-%d", time.Now().UnixNano())
-	_, stderr, code := u.kb(t, map[string]string{"KBRIDGE_URL": *controlPlaneURL, "KBRIDGE_TOKEN": agentTokenForLog(t),
+	_, stderr, code := u.kb(t, map[string]string{"KBRIDGE_URL": *controlPlaneURL, "KBRIDGE_TOKEN": connectorTokenForLog(t),
 		"KBRIDGE_CLUSTER": probe, "KBRIDGE_ERROR_FORMAT": "json"}, "get", "pods")
 	assertFailure(t, stderr, code, 11, "unauthenticated")
 	if strings.Contains(controlPlaneLog(t), probe) {
@@ -212,12 +212,12 @@ func (u *agentUser) testConnectorToken(t *testing.T) {
 	}
 }
 
-// agentTokenForLog issues a real connector token; it is revoked at cleanup.
-func agentTokenForLog(t *testing.T) string {
+// connectorTokenForLog issues a real connector token; it is revoked at cleanup.
+func connectorTokenForLog(t *testing.T) string {
 	t.Helper()
-	id, token := createAgentToken(t, fmt.Sprintf("e2e-connector-%d", time.Now().UnixNano()))
+	id, token := createConnectorToken(t, fmt.Sprintf("e2e-connector-%d", time.Now().UnixNano()))
 	t.Cleanup(func() {
-		doJSON(t, http.MethodDelete, *controlPlaneURL+"/api/v1/admin/agent-tokens/"+id, authToken, nil)
+		doJSON(t, http.MethodDelete, *controlPlaneURL+"/api/v1/admin/connector-tokens/"+id, authToken, nil)
 	})
 	return token
 }
@@ -257,10 +257,10 @@ func (u *agentUser) testWhoami(t *testing.T) {
 }
 
 // testParallelClusters runs two kb processes at once, each on its own cluster
-// from KBRIDGE_CLUSTER: one connected, one registered with no agent.
+// from KBRIDGE_CLUSTER: one connected, one registered with no connector.
 func (u *agentUser) testParallelClusters(t *testing.T) {
 	offline := fmt.Sprintf("e2e-offline-%d", time.Now().UnixNano())
-	if stdout, stderr, code := u.adminKB(t, "admin", "agent-tokens", "create", "--cluster", offline); code != 0 {
+	if stdout, stderr, code := u.adminKB(t, "admin", "connector-tokens", "create", "--cluster", offline); code != 0 {
 		t.Fatalf("register %s: exit %d: %s %s", offline, code, stdout, stderr)
 	}
 	before := userConfig(t)

@@ -52,7 +52,7 @@ Type "kb get secrets -n kube-system"
 Enter
 Sleep 3.5s
 
-# 4. The admin's view: bindings the agent keeps in sync.
+# 4. The admin's view: bindings the connector keeps in sync.
 Hide
 Type "export HOME=/home/admin && clear"
 Enter

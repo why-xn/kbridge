@@ -9,7 +9,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/why-xn/kbridge/api/proto/agentpb"
+	"github.com/why-xn/kbridge/api/proto/connectorpb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/keepalive"
@@ -19,129 +19,129 @@ import (
 // DefaultHeartbeatInterval is the default interval between heartbeats in seconds.
 const DefaultHeartbeatInterval = 30
 
-// agentKeepalive makes a vanished agent's stream end within about 10s. A pod
+// connectorKeepalive makes a vanished connector's stream end within about 10s. A pod
 // that dies has its TCP connection closed by the kernel, but a node that
 // disappears closes nothing, and without pings the stream would only be
-// noticed dead at the 60s heartbeat timeout. MinTime matches Time so agent
+// noticed dead at the 60s heartbeat timeout. MinTime matches Time so connector
 // pings at that rate are not rejected as abuse.
-var agentKeepalive = []grpc.ServerOption{
+var connectorKeepalive = []grpc.ServerOption{
 	grpc.KeepaliveParams(keepalive.ServerParameters{Time: 5 * time.Second, Timeout: 5 * time.Second}),
 	grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
 }
 
-// GRPCServer handles gRPC requests from agents.
+// GRPCServer handles gRPC requests from connectors.
 type GRPCServer struct {
-	agentpb.UnimplementedAgentServiceServer
-	agents   *AgentStore
+	connectorpb.UnimplementedConnectorServiceServer
+	connectors   *ConnectorStore
 	cmdQueue *CommandQueue
-	authn    *AgentAuthenticator
+	authn    *ConnectorAuthenticator
 	sessions *SessionManager
 	// policy computes desired cluster bindings; nil means no policy is loaded.
 	policy *PolicyEngine
 }
 
-// NewGRPCServer creates a new gRPC server. agents tracks live agent state for
+// NewGRPCServer creates a new gRPC server. connectors tracks live connector state for
 // command routing; authn validates registration tokens against the persistent
 // store and resolves their bound cluster. sessions manages bidi streaming
-// sessions for agents that have opened a persistent stream.
-func NewGRPCServer(agents *AgentStore, cmdQueue *CommandQueue, authn *AgentAuthenticator, sessions *SessionManager) *GRPCServer {
+// sessions for connectors that have opened a persistent stream.
+func NewGRPCServer(connectors *ConnectorStore, cmdQueue *CommandQueue, authn *ConnectorAuthenticator, sessions *SessionManager) *GRPCServer {
 	return &GRPCServer{
-		agents:   agents,
+		connectors:   connectors,
 		cmdQueue: cmdQueue,
 		authn:    authn,
 		sessions: sessions,
 	}
 }
 
-// RegisterWithServer registers the agent service with a gRPC server.
+// RegisterWithServer registers the connector service with a gRPC server.
 func (s *GRPCServer) RegisterWithServer(srv *grpc.Server) {
-	agentpb.RegisterAgentServiceServer(srv, s)
+	connectorpb.RegisterConnectorServiceServer(srv, s)
 }
 
-// Register handles agent registration requests.
-func (s *GRPCServer) Register(ctx context.Context, req *agentpb.RegisterRequest) (*agentpb.RegisterResponse, error) {
-	log.Printf("Agent registration request: cluster=%s", req.GetClusterName())
+// Register handles connector registration requests.
+func (s *GRPCServer) Register(ctx context.Context, req *connectorpb.RegisterRequest) (*connectorpb.RegisterResponse, error) {
+	log.Printf("Connector registration request: cluster=%s", req.GetClusterName())
 
 	// Validate cluster name
 	if req.GetClusterName() == "" {
-		return &agentpb.RegisterResponse{
+		return &connectorpb.RegisterResponse{
 			Success:      false,
 			ErrorMessage: "cluster_name is required",
 		}, nil
 	}
 
-	// Validate agent token against the persistent store and resolve its cluster.
-	cluster, tokenID, err := s.authn.Authenticate(ctx, req.GetAgentToken(), req.GetClusterName())
+	// Validate connector token against the persistent store and resolve its cluster.
+	cluster, tokenID, err := s.authn.Authenticate(ctx, req.GetConnectorToken(), req.GetClusterName())
 	if err != nil {
-		log.Printf("Agent token rejected for cluster=%s: %v", req.GetClusterName(), err)
-		return &agentpb.RegisterResponse{
+		log.Printf("Connector token rejected for cluster=%s: %v", req.GetClusterName(), err)
+		return &connectorpb.RegisterResponse{
 			Success:      false,
 			ErrorMessage: registrationErrorMessage(err),
 		}, nil
 	}
 
-	// Generate unique agent ID
-	agentID, err := generateAgentID()
+	// Generate unique connector ID
+	connectorID, err := generateConnectorID()
 	if err != nil {
-		log.Printf("Failed to generate agent ID: %v", err)
-		return nil, status.Errorf(codes.Internal, "failed to generate agent ID")
+		log.Printf("Failed to generate connector ID: %v", err)
+		return nil, status.Errorf(codes.Internal, "failed to generate connector ID")
 	}
 
-	// Build agent info from request
-	info := &AgentInfo{
-		ID:          agentID,
+	// Build connector info from request
+	info := &ConnectorInfo{
+		ID:          connectorID,
 		ClusterName: cluster.Name,
-		Token:       req.GetAgentToken(),
+		Token:       req.GetConnectorToken(),
 		TokenID:     tokenID,
 		Capabilities: req.GetCapabilities(),
 	}
 
-	// Persist the cluster's connected state, then track the agent in memory
+	// Persist the cluster's connected state, then track the connector in memory
 	// for live command routing.
-	s.markClusterConnected(ctx, cluster, agentID, info)
-	replaced := s.agents.Register(info)
-	log.Printf("Agent registered: id=%s, cluster=%s, capabilities=%v", agentID, cluster.Name, info.Capabilities)
+	s.markClusterConnected(ctx, cluster, connectorID, info)
+	replaced := s.connectors.Register(info)
+	log.Printf("Connector registered: id=%s, cluster=%s, capabilities=%v", connectorID, cluster.Name, info.Capabilities)
 	for _, old := range replaced {
-		moved := s.cmdQueue.Reassign(old, agentID)
+		moved := s.cmdQueue.Reassign(old, connectorID)
 		failed := s.failRunningIfGone(old)
-		log.Printf("Agent %s replaces previous agent %s for cluster=%s (%d queued command(s) moved, %d running failed)", agentID, old, cluster.Name, moved, failed)
+		log.Printf("Connector %s replaces previous connector %s for cluster=%s (%d queued command(s) moved, %d running failed)", connectorID, old, cluster.Name, moved, failed)
 	}
-	if err := s.recheckToken(ctx, req.GetAgentToken(), tokenID); err != nil {
-		return &agentpb.RegisterResponse{Success: false, ErrorMessage: registrationErrorMessage(err)}, nil
+	if err := s.recheckToken(ctx, req.GetConnectorToken(), tokenID); err != nil {
+		return &connectorpb.RegisterResponse{Success: false, ErrorMessage: registrationErrorMessage(err)}, nil
 	}
 
-	return &agentpb.RegisterResponse{
+	return &connectorpb.RegisterResponse{
 		Success: true,
-		AgentId: agentID,
+		ConnectorId: connectorID,
 	}, nil
 }
 
-// recheckToken re-reads the token once the agent is tracked and drops the agent
-// if it is no longer valid. A revoke writes the DB before dropping agents, so
+// recheckToken re-reads the token once the connector is tracked and drops the connector
+// if it is no longer valid. A revoke writes the DB before dropping connectors, so
 // a revoke racing this Register is seen either by its drop or by this check.
 func (s *GRPCServer) recheckToken(ctx context.Context, plaintext, tokenID string) error {
-	tok, err := s.authn.store.GetAgentTokenByHash(ctx, hashAgentToken(s.authn.pepper, plaintext))
+	tok, err := s.authn.store.GetConnectorTokenByHash(ctx, hashConnectorToken(s.authn.pepper, plaintext))
 	switch {
 	case err != nil:
-		err = fmt.Errorf("re-reading agent token: %w", err)
+		err = fmt.Errorf("re-reading connector token: %w", err)
 	case tok == nil:
-		err = ErrInvalidAgentToken
+		err = ErrInvalidConnectorToken
 	case tok.IsRevoked:
-		err = ErrRevokedAgentToken
+		err = ErrRevokedConnectorToken
 	default:
 		return nil
 	}
-	s.agents.DropByToken(tokenID)
-	log.Printf("Agent registration for token %s refused after insert: %v", tokenID, err)
+	s.connectors.DropByToken(tokenID)
+	log.Printf("Connector registration for token %s refused after insert: %v", tokenID, err)
 	return err
 }
 
 // markClusterConnected updates the persisted cluster record to reflect a freshly
-// registered agent. Persistence failures are logged but do not fail registration.
-func (s *GRPCServer) markClusterConnected(ctx context.Context, cluster *Cluster, agentID string, info *AgentInfo) {
+// registered connector. Persistence failures are logged but do not fail registration.
+func (s *GRPCServer) markClusterConnected(ctx context.Context, cluster *Cluster, connectorID string, info *ConnectorInfo) {
 	now := time.Now().UTC()
-	cluster.Status = AgentStatusConnected
-	cluster.AgentID = agentID
+	cluster.Status = ConnectorStatusConnected
+	cluster.ConnectorID = connectorID
 	cluster.LastSeenAt = &now
 	if err := s.authn.store.UpdateCluster(ctx, cluster); err != nil {
 		log.Printf("Warning: failed to persist cluster %s state: %v", cluster.Name, err)
@@ -151,68 +151,68 @@ func (s *GRPCServer) markClusterConnected(ctx context.Context, cluster *Cluster,
 // registrationErrorMessage maps an authentication error to a client-facing message.
 func registrationErrorMessage(err error) string {
 	switch {
-	case errors.Is(err, ErrRevokedAgentToken):
-		return "agent token revoked"
-	case errors.Is(err, ErrExpiredAgentToken):
-		return "agent token expired"
+	case errors.Is(err, ErrRevokedConnectorToken):
+		return "connector token revoked"
+	case errors.Is(err, ErrExpiredConnectorToken):
+		return "connector token expired"
 	case errors.Is(err, ErrClusterMismatch):
 		return "token not valid for requested cluster"
-	case errors.Is(err, ErrUserTokenAsAgent):
-		return ErrUserTokenAsAgent.Error()
+	case errors.Is(err, ErrUserTokenAsConnector):
+		return ErrUserTokenAsConnector.Error()
 	default:
-		return "invalid agent token"
+		return "invalid connector token"
 	}
 }
 
-// Heartbeat handles agent heartbeat requests.
-func (s *GRPCServer) Heartbeat(ctx context.Context, req *agentpb.HeartbeatRequest) (*agentpb.HeartbeatResponse, error) {
-	log.Printf("Heartbeat from agent: id=%s, status=%s", req.GetAgentId(), req.GetStatus())
+// Heartbeat handles connector heartbeat requests.
+func (s *GRPCServer) Heartbeat(ctx context.Context, req *connectorpb.HeartbeatRequest) (*connectorpb.HeartbeatResponse, error) {
+	log.Printf("Heartbeat from connector: id=%s, status=%s", req.GetConnectorId(), req.GetStatus())
 
-	// Validate agent ID
-	if req.GetAgentId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "agent_id is required")
+	// Validate connector ID
+	if req.GetConnectorId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "connector_id is required")
 	}
 
 	// Convert protobuf status to string
-	agentStatus := convertAgentStatus(req.GetStatus())
+	connectorStatus := convertConnectorStatus(req.GetStatus())
 
 	// Update heartbeat in store
-	if !s.agents.UpdateHeartbeat(req.GetAgentId(), agentStatus) {
-		log.Printf("Heartbeat from unknown agent: id=%s", req.GetAgentId())
-		return nil, s.notRegistered(req.GetAgentId(), codes.NotFound)
+	if !s.connectors.UpdateHeartbeat(req.GetConnectorId(), connectorStatus) {
+		log.Printf("Heartbeat from unknown connector: id=%s", req.GetConnectorId())
+		return nil, s.notRegistered(req.GetConnectorId(), codes.NotFound)
 	}
 
-	return &agentpb.HeartbeatResponse{
+	return &connectorpb.HeartbeatResponse{
 		Acknowledged:           true,
 		NextHeartbeatSeconds:   DefaultHeartbeatInterval,
-		DesiredBindingsVersion: s.heartbeatVersion(ctx, req.GetAgentId()),
+		DesiredBindingsVersion: s.heartbeatVersion(ctx, req.GetConnectorId()),
 	}, nil
 }
 
-// GetPendingCommands returns any pending commands for the requesting agent.
-func (s *GRPCServer) GetPendingCommands(ctx context.Context, req *agentpb.GetPendingCommandsRequest) (*agentpb.GetPendingCommandsResponse, error) {
-	agentID := req.GetAgentId()
-	if agentID == "" {
-		return nil, status.Error(codes.InvalidArgument, "agent_id is required")
+// GetPendingCommands returns any pending commands for the requesting connector.
+func (s *GRPCServer) GetPendingCommands(ctx context.Context, req *connectorpb.GetPendingCommandsRequest) (*connectorpb.GetPendingCommandsResponse, error) {
+	connectorID := req.GetConnectorId()
+	if connectorID == "" {
+		return nil, status.Error(codes.InvalidArgument, "connector_id is required")
 	}
 
-	// Verify agent is registered
-	if _, exists := s.agents.Get(agentID); !exists {
-		return nil, s.notRegistered(agentID, codes.NotFound)
+	// Verify connector is registered
+	if _, exists := s.connectors.Get(connectorID); !exists {
+		return nil, s.notRegistered(connectorID, codes.NotFound)
 	}
 
-	// Get pending commands for this agent
-	pending := s.cmdQueue.GetPendingForAgent(agentID)
+	// Get pending commands for this connector
+	pending := s.cmdQueue.GetPendingForConnector(connectorID)
 
 	// Convert to protobuf format
-	commands := make([]*agentpb.CommandRequest, 0, len(pending))
+	commands := make([]*connectorpb.CommandRequest, 0, len(pending))
 	for _, cmd := range pending {
 		// Mark as running so it's not returned again
 		s.cmdQueue.MarkRunning(cmd.RequestID)
 
-		commands = append(commands, &agentpb.CommandRequest{
+		commands = append(commands, &connectorpb.CommandRequest{
 			RequestId:      cmd.RequestID,
-			AgentId:        cmd.AgentID,
+			ConnectorId:        cmd.ConnectorID,
 			Command:        cmd.Command,
 			Namespace:      cmd.Namespace,
 			TimeoutSeconds: cmd.TimeoutSeconds,
@@ -222,16 +222,16 @@ func (s *GRPCServer) GetPendingCommands(ctx context.Context, req *agentpb.GetPen
 	}
 
 	if len(commands) > 0 {
-		log.Printf("Returning %d pending commands for agent %s", len(commands), agentID)
+		log.Printf("Returning %d pending commands for connector %s", len(commands), connectorID)
 	}
 
-	return &agentpb.GetPendingCommandsResponse{
+	return &connectorpb.GetPendingCommandsResponse{
 		Commands: commands,
 	}, nil
 }
 
-// SubmitCommandResult receives the result of a command execution from an agent.
-func (s *GRPCServer) SubmitCommandResult(ctx context.Context, req *agentpb.SubmitCommandResultRequest) (*agentpb.SubmitCommandResultResponse, error) {
+// SubmitCommandResult receives the result of a command execution from a connector.
+func (s *GRPCServer) SubmitCommandResult(ctx context.Context, req *connectorpb.SubmitCommandResultRequest) (*connectorpb.SubmitCommandResultResponse, error) {
 	requestID := req.GetRequestId()
 	if requestID == "" {
 		return nil, status.Error(codes.InvalidArgument, "request_id is required")
@@ -257,30 +257,30 @@ func (s *GRPCServer) SubmitCommandResult(ctx context.Context, req *agentpb.Submi
 		s.cmdQueue.Complete(requestID, result)
 	}
 
-	return &agentpb.SubmitCommandResultResponse{
+	return &connectorpb.SubmitCommandResultResponse{
 		Success: true,
 	}, nil
 }
 
-// OpenStream is the persistent bidi channel an agent opens after Register.
-func (s *GRPCServer) OpenStream(stream agentpb.AgentService_OpenStreamServer) error {
+// OpenStream is the persistent bidi channel a connector opens after Register.
+func (s *GRPCServer) OpenStream(stream connectorpb.ConnectorService_OpenStreamServer) error {
 	first, err := stream.Recv()
 	if err != nil {
 		return err
 	}
 	reg := first.GetRegister()
-	if reg == nil || reg.GetAgentId() == "" {
+	if reg == nil || reg.GetConnectorId() == "" {
 		return status.Error(codes.InvalidArgument, "first message must be StreamRegister")
 	}
-	if _, ok := s.agents.Get(reg.GetAgentId()); !ok {
-		return s.notRegistered(reg.GetAgentId(), codes.NotFound)
+	if _, ok := s.connectors.Get(reg.GetConnectorId()); !ok {
+		return s.notRegistered(reg.GetConnectorId(), codes.NotFound)
 	}
 
-	s.sessions.RegisterAgentStream(reg.GetAgentId(), stream)
+	s.sessions.RegisterConnectorStream(reg.GetConnectorId(), stream)
 	// A reopened stream is proof of life: do not wait for the next heartbeat.
-	s.agents.UpdateHeartbeat(reg.GetAgentId(), AgentStatusConnected)
-	defer s.streamClosed(reg.GetAgentId(), stream)
-	log.Printf("Agent stream opened: id=%s", reg.GetAgentId())
+	s.connectors.UpdateHeartbeat(reg.GetConnectorId(), ConnectorStatusConnected)
+	defer s.streamClosed(reg.GetConnectorId(), stream)
+	log.Printf("Connector stream opened: id=%s", reg.GetConnectorId())
 
 	for {
 		msg, err := stream.Recv()
@@ -291,65 +291,65 @@ func (s *GRPCServer) OpenStream(stream agentpb.AgentService_OpenStreamServer) er
 	}
 }
 
-// streamClosed unregisters an agent's stream and, if it was still the agent's
-// current one, marks the agent disconnected: a dead agent's stream ends long
+// streamClosed unregisters a connector's stream and, if it was still the connector's
+// current one, marks the connector disconnected: a dead connector's stream ends long
 // before its heartbeat times out.
-func (s *GRPCServer) streamClosed(agentID string, stream streamSender) {
-	if !s.sessions.UnregisterAgentStream(agentID, stream) {
+func (s *GRPCServer) streamClosed(connectorID string, stream streamSender) {
+	if !s.sessions.UnregisterConnectorStream(connectorID, stream) {
 		return
 	}
-	if s.agents.MarkAgentDisconnected(agentID) {
-		log.Printf("Agent stream closed: id=%s marked disconnected", agentID)
-	} else if s.agents.WasReplaced(agentID) {
-		s.failRunningIfGone(agentID)
+	if s.connectors.MarkConnectorDisconnected(connectorID) {
+		log.Printf("Connector stream closed: id=%s marked disconnected", connectorID)
+	} else if s.connectors.WasReplaced(connectorID) {
+		s.failRunningIfGone(connectorID)
 	}
 }
 
-// failRunningIfGone fails the commands still running on a replaced agent once
-// it has no open stream, so it cannot report them. A replaced agent with its
+// failRunningIfGone fails the commands still running on a replaced connector once
+// it has no open stream, so it cannot report them. A replaced connector with its
 // stream open is standing by and finishes them; its stream closing then
 // fails what is left. Only running commands remain: Register moved the queued
 // ones.
-func (s *GRPCServer) failRunningIfGone(agentID string) int {
-	if s.sessions.HasAgentStream(agentID) {
+func (s *GRPCServer) failRunningIfGone(connectorID string) int {
+	if s.sessions.HasConnectorStream(connectorID) {
 		return 0
 	}
-	n := s.cmdQueue.FailForAgent(agentID, "agent shut down while the command was running; retry it")
+	n := s.cmdQueue.FailForConnector(connectorID, "connector shut down while the command was running; retry it")
 	if n > 0 {
-		log.Printf("Replaced agent %s closed its stream: %d running command(s) failed", agentID, n)
+		log.Printf("Replaced connector %s closed its stream: %d running command(s) failed", connectorID, n)
 	}
 	return n
 }
 
 // notRegistered is the answer to a call from an id the store does not hold. An
-// id a newer agent replaced gets FailedPrecondition while that newer agent is
+// id a newer connector replaced gets FailedPrecondition while that newer connector is
 // connected, so it stands by instead of re-registering and taking the cluster
-// back. Once the newer agent is gone, it gets code like any unknown id, so a
-// standing-by agent registers again and the cluster is served.
-func (s *GRPCServer) notRegistered(agentID string, code codes.Code) error {
-	if s.agents.ReplacerConnected(agentID) {
-		return status.Error(codes.FailedPrecondition, "agent replaced by a newer registration for this cluster")
+// back. Once the newer connector is gone, it gets code like any unknown id, so a
+// standing-by connector registers again and the cluster is served.
+func (s *GRPCServer) notRegistered(connectorID string, code codes.Code) error {
+	if s.connectors.ReplacerConnected(connectorID) {
+		return status.Error(codes.FailedPrecondition, "connector replaced by a newer registration for this cluster")
 	}
-	return status.Error(code, "agent not registered")
+	return status.Error(code, "connector not registered")
 }
 
-// generateAgentID creates a unique identifier for an agent using random bytes.
-func generateAgentID() (string, error) {
+// generateConnectorID creates a unique identifier for a connector using random bytes.
+func generateConnectorID() (string, error) {
 	bytes := make([]byte, 8)
 	if _, err := rand.Read(bytes); err != nil {
 		return "", fmt.Errorf("generating random bytes: %w", err)
 	}
-	return "agent-" + hex.EncodeToString(bytes), nil
+	return "connector-" + hex.EncodeToString(bytes), nil
 }
 
-// convertAgentStatus converts protobuf AgentStatus to internal status string.
-func convertAgentStatus(status agentpb.AgentStatus) string {
+// convertConnectorStatus converts protobuf ConnectorStatus to internal status string.
+func convertConnectorStatus(status connectorpb.ConnectorStatus) string {
 	switch status {
-	case agentpb.AgentStatus_AGENT_STATUS_HEALTHY:
-		return AgentStatusConnected
-	case agentpb.AgentStatus_AGENT_STATUS_DEGRADED:
-		return AgentStatusConnected // Still connected but degraded
+	case connectorpb.ConnectorStatus_CONNECTOR_STATUS_HEALTHY:
+		return ConnectorStatusConnected
+	case connectorpb.ConnectorStatus_CONNECTOR_STATUS_DEGRADED:
+		return ConnectorStatusConnected // Still connected but degraded
 	default:
-		return AgentStatusConnected
+		return ConnectorStatusConnected
 	}
 }

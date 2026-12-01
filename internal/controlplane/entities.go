@@ -21,16 +21,16 @@ type User struct {
 }
 
 type Cluster struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Status     string     `json:"status"`
-	AgentID    string     `json:"agent_id,omitempty"`
-	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Status      string     `json:"status"`
+	ConnectorID string     `json:"connector_id,omitempty"`
+	LastSeenAt  *time.Time `json:"last_seen_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
-type AgentToken struct {
+type ConnectorToken struct {
 	ID          string     `json:"id"`
 	ClusterID   string     `json:"cluster_id"`
 	ClusterName string     `json:"cluster_name,omitempty"`

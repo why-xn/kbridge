@@ -55,9 +55,9 @@ printed once. Use it for an AI agent or a CI job.`,
 }
 
 var adminTokensCmd = &cobra.Command{
-	Use:     "agent-tokens",
-	Aliases: []string{"agent-token", "tokens"},
-	Short:   "Manage agent registration tokens",
+	Use:     "connector-tokens",
+	Aliases: []string{"connector-token", "tokens"},
+	Short:   "Manage connector registration tokens",
 }
 
 var (
@@ -68,21 +68,21 @@ var (
 
 var adminTokensCreateCmd = &cobra.Command{
 	Use:   "create",
-	Short: "Generate an agent token for a cluster",
-	Long:  `Generate an agent token bound to a cluster. The token is printed once and cannot be retrieved again.`,
+	Short: "Generate a connector token for a cluster",
+	Long:  `Generate a connector token bound to a cluster. The token is printed once and cannot be retrieved again.`,
 	RunE:  runAdminTokensCreate,
 }
 
 var adminTokensListCmd = &cobra.Command{
 	Use:     "list",
 	Aliases: []string{"ls"},
-	Short:   "List agent tokens",
+	Short:   "List connector tokens",
 	RunE:    runAdminTokensList,
 }
 
 var adminTokensRevokeCmd = &cobra.Command{
 	Use:   "revoke <id>",
-	Short: "Revoke an agent token by ID",
+	Short: "Revoke a connector token by ID",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runAdminTokensRevoke,
 }
@@ -283,13 +283,13 @@ func runAdminTokensCreate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	tok, err := client.CreateAgentToken(tokenCluster, tokenDescription, tokenExpiresDays)
+	tok, err := client.CreateConnectorToken(tokenCluster, tokenDescription, tokenExpiresDays)
 	if err != nil {
-		return fmt.Errorf("failed to create agent token: %w", err)
+		return fmt.Errorf("failed to create connector token: %w", err)
 	}
-	fmt.Printf("Agent token for cluster %q created.\n\n", tok.ClusterName)
+	fmt.Printf("Connector token for cluster %q created.\n\n", tok.ClusterName)
 	fmt.Printf("  %s\n\n", tok.Token)
-	fmt.Println("Store it now — it cannot be retrieved again. Set it as the agent's control_plane.token (controlPlane.token in the Helm chart).")
+	fmt.Println("Store it now — it cannot be retrieved again. Set it as the connector's control_plane.token (controlPlane.token in the Helm chart).")
 	return nil
 }
 
@@ -303,14 +303,14 @@ func runAdminTokensList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if asJSON {
-		return printAPI(client, queryPath("/api/v1/admin/agent-tokens", map[string]string{"cluster": tokenCluster}))
+		return printAPI(client, queryPath("/api/v1/admin/connector-tokens", map[string]string{"cluster": tokenCluster}))
 	}
-	tokens, err := client.ListAgentTokens(tokenCluster)
+	tokens, err := client.ListConnectorTokens(tokenCluster)
 	if err != nil {
-		return fmt.Errorf("failed to list agent tokens: %w", err)
+		return fmt.Errorf("failed to list connector tokens: %w", err)
 	}
 	if len(tokens) == 0 {
-		fmt.Println("No agent tokens found.")
+		fmt.Println("No connector tokens found.")
 		return nil
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -327,14 +327,14 @@ func runAdminTokensRevoke(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	err = client.RevokeAgentToken(args[0])
+	err = client.RevokeConnectorToken(args[0])
 	if errors.Is(err, errTokenNotFound) {
 		return err
 	}
 	if err != nil {
-		return fmt.Errorf("failed to revoke agent token: %w", err)
+		return fmt.Errorf("failed to revoke connector token: %w", err)
 	}
-	fmt.Printf("Agent token %q revoked.\n", args[0])
+	fmt.Printf("Connector token %q revoked.\n", args[0])
 	return nil
 }
 

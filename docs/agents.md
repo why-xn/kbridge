@@ -56,9 +56,9 @@ Until a binding names it, the account holds the policy's `default` role
 same way as for a person; see [Onboard a user](admin.md#onboard-a-user),
 step 2. Give it only what its task needs.
 
-**Access starts within a minute.** The cluster agent binds a new user, and
+**Access starts within a minute.** The connector binds a new user, and
 applies a policy change, on its next sync (`sync.interval` in the cluster
-agent's chart, 60 s by default). Until then the cluster refuses the account's
+connector's chart, 60 s by default). Until then the cluster refuses the account's
 requests, even reads, with kubectl's own error and exit code 1:
 
 ```text
@@ -173,7 +173,7 @@ remote command's under `kb exec`.
 | 11 | `unauthenticated` | no token, or the token is wrong, expired or revoked | stop; a person must give it a new token |
 | 12 | `denied` | the kbridge policy does not allow it | do not retry; report the message to a person |
 | 13 | `refused` | a rule kbridge applies to everyone (protected namespace, blocked flag or verb) | do not retry; no role change unblocks it |
-| 14 | `cluster_unavailable` | the cluster is unknown, or its cluster agent is not connected | retry later, or check the cluster name |
+| 14 | `cluster_unavailable` | the cluster is unknown, or its connector is not connected | retry later, or check the cluster name |
 | 15 | `timeout` | the command ran out of time | retry, or raise `KBRIDGE_TIMEOUT` |
 | 16 | `unavailable` | the control plane cannot be reached or failed | retry later |
 
@@ -204,7 +204,7 @@ messages are written for people and may change.
 Other messages you will see:
 
 ```text
-{"error":{"kind":"refused","message":"namespace \"kbridge\" is reserved for the kbridge agent","retryable":false}}
+{"error":{"kind":"refused","message":"namespace \"kbridge\" is reserved for the kbridge connector","retryable":false}}
 {"error":{"kind":"refused","message":"flag --kubeconfig is not allowed: kbridge manages the cluster connection","retryable":false}}
 {"error":{"kind":"cluster_unavailable","message":"cluster \"nope\" not found","retryable":true}}
 {"error":{"kind":"timeout","message":"command execution timed out","retryable":true}}
@@ -215,10 +215,10 @@ Other messages you will see:
 
 - **Kinds are reliable for one-shot commands.** On a stream (`kb logs -f`,
   `kb get -w`, `kb exec -i`/`-it`, `kb port-forward`), a refusal or timeout
-  that happens in the cluster agent looks like the command's own failure:
+  that happens in the connector looks like the command's own failure:
   kubectl's exit code and message, no JSON error. For example
   `kb logs -f -n kbridge deploy/x` prints
-  `Error from server (Forbidden): namespace "kbridge" is reserved for the kbridge agent ...`
+  `Error from server (Forbidden): namespace "kbridge" is reserved for the kbridge connector ...`
   and exits 1. Failures the control plane sees itself (not signed in, policy
   denial, cluster unavailable) are classified on streams too.
 - **Exit codes 10 to 16 can collide** with a remote command's own exit code
@@ -282,19 +282,19 @@ kb admin users token revoke deploy-bot@example.com
 The AI agent's next command exits 11. In the console, the same actions are
 **Rotate** and **Revoke** on the user's row in **Users**.
 
-## User tokens and agent tokens
+## User tokens and connector tokens
 
-A user token (`kbu_…`) signs in a user. An agent token (`kbat_…`) connects a
-cluster agent. Neither works in the other's place:
+A user token (`kbu_…`) signs in a user. A connector token (`kbc_…`) connects a
+cluster. Neither works in the other's place:
 
-- `kb` with an agent token in `KBRIDGE_TOKEN` exits 11 before it sends
+- `kb` with a connector token in `KBRIDGE_TOKEN` exits 11 before it sends
   anything:
   `Error: this is a connector token: it connects a cluster and cannot be used to sign in`.
-- The API answers an agent token with `401`
+- The API answers a connector token with `401`
   `{"error":"this is a connector token: it connects a cluster and cannot be used to sign in","kind":"unauthenticated"}`,
   and `kb` shows that message: with a token from the environment, a `401`
   always carries the API's own words, never advice to run `kb login`.
-- A cluster agent started with a user token is refused at registration:
+- A connector started with a user token is refused at registration:
   `registration rejected: this is a user token: it signs in a user and cannot connect a cluster`.
 
 A token user cannot use the admin console or `kb admin`, sign in with a

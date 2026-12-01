@@ -151,7 +151,7 @@ func runStreamingKubectl(controlPlaneURL, cluster string, args []string, namespa
 }
 
 // exitStatus maps a remote exit code to the CLI's: a command that never ran
-// (agent disconnected, exec failure) reports -1, which is an error like any other.
+// (connector disconnected, exec failure) reports -1, which is an error like any other.
 func exitStatus(code int) int {
 	if code < 0 {
 		return 1

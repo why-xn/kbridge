@@ -21,7 +21,7 @@ func TestNewCommandQueue(t *testing.T) {
 func TestCommandQueue_Enqueue(t *testing.T) {
 	q := NewCommandQueue()
 
-	requestID, err := q.Enqueue("agent-1", "cluster-1", "", []string{"get", "pods"}, "default", 30, nil)
+	requestID, err := q.Enqueue("connector-1", "cluster-1", "", []string{"get", "pods"}, "default", 30, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -35,8 +35,8 @@ func TestCommandQueue_Enqueue(t *testing.T) {
 		t.Fatal("expected command to exist in queue")
 	}
 
-	if cmd.AgentID != "agent-1" {
-		t.Errorf("expected agent ID 'agent-1', got %q", cmd.AgentID)
+	if cmd.ConnectorID != "connector-1" {
+		t.Errorf("expected connector ID 'connector-1', got %q", cmd.ConnectorID)
 	}
 
 	if cmd.ClusterName != "cluster-1" {
@@ -52,37 +52,37 @@ func TestCommandQueue_Enqueue(t *testing.T) {
 	}
 }
 
-func TestCommandQueue_GetPendingForAgent(t *testing.T) {
+func TestCommandQueue_GetPendingForConnector(t *testing.T) {
 	q := NewCommandQueue()
 
-	// Enqueue commands for different agents
-	q.Enqueue("agent-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
-	q.Enqueue("agent-1", "cluster-1", "", []string{"get", "services"}, "", 30, nil)
-	q.Enqueue("agent-2", "cluster-2", "", []string{"get", "nodes"}, "", 30, nil)
+	// Enqueue commands for different connectors
+	q.Enqueue("connector-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
+	q.Enqueue("connector-1", "cluster-1", "", []string{"get", "services"}, "", 30, nil)
+	q.Enqueue("connector-2", "cluster-2", "", []string{"get", "nodes"}, "", 30, nil)
 
-	// Get pending for agent-1
-	pending := q.GetPendingForAgent("agent-1")
+	// Get pending for connector-1
+	pending := q.GetPendingForConnector("connector-1")
 	if len(pending) != 2 {
-		t.Errorf("expected 2 pending commands for agent-1, got %d", len(pending))
+		t.Errorf("expected 2 pending commands for connector-1, got %d", len(pending))
 	}
 
-	// Get pending for agent-2
-	pending = q.GetPendingForAgent("agent-2")
+	// Get pending for connector-2
+	pending = q.GetPendingForConnector("connector-2")
 	if len(pending) != 1 {
-		t.Errorf("expected 1 pending command for agent-2, got %d", len(pending))
+		t.Errorf("expected 1 pending command for connector-2, got %d", len(pending))
 	}
 
-	// Get pending for unknown agent
-	pending = q.GetPendingForAgent("unknown")
+	// Get pending for unknown connector
+	pending = q.GetPendingForConnector("unknown")
 	if len(pending) != 0 {
-		t.Errorf("expected 0 pending commands for unknown agent, got %d", len(pending))
+		t.Errorf("expected 0 pending commands for unknown connector, got %d", len(pending))
 	}
 }
 
 func TestCommandQueue_MarkRunning(t *testing.T) {
 	q := NewCommandQueue()
 
-	requestID, _ := q.Enqueue("agent-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
+	requestID, _ := q.Enqueue("connector-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
 
 	// Mark as running
 	ok := q.MarkRunning(requestID)
@@ -96,7 +96,7 @@ func TestCommandQueue_MarkRunning(t *testing.T) {
 	}
 
 	// Should no longer appear in pending
-	pending := q.GetPendingForAgent("agent-1")
+	pending := q.GetPendingForConnector("connector-1")
 	if len(pending) != 0 {
 		t.Errorf("expected 0 pending commands after marking running, got %d", len(pending))
 	}
@@ -111,7 +111,7 @@ func TestCommandQueue_MarkRunning(t *testing.T) {
 func TestCommandQueue_Complete(t *testing.T) {
 	q := NewCommandQueue()
 
-	requestID, _ := q.Enqueue("agent-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
+	requestID, _ := q.Enqueue("connector-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
 	q.MarkRunning(requestID)
 
 	result := &CommandResult{
@@ -140,7 +140,7 @@ func TestCommandQueue_Complete(t *testing.T) {
 func TestCommandQueue_Fail(t *testing.T) {
 	q := NewCommandQueue()
 
-	requestID, _ := q.Enqueue("agent-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
+	requestID, _ := q.Enqueue("connector-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
 	q.MarkRunning(requestID)
 
 	ok := q.Fail(requestID, "command timed out")
@@ -163,7 +163,7 @@ func TestCommandQueue_Fail(t *testing.T) {
 func TestCommandQueue_WaitForResult_Success(t *testing.T) {
 	q := NewCommandQueue()
 
-	requestID, _ := q.Enqueue("agent-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
+	requestID, _ := q.Enqueue("connector-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
 
 	// Complete in a goroutine
 	go func() {
@@ -195,7 +195,7 @@ func TestCommandQueue_WaitForResult_Success(t *testing.T) {
 func TestCommandQueue_WaitForResult_Timeout(t *testing.T) {
 	q := NewCommandQueue()
 
-	requestID, _ := q.Enqueue("agent-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
+	requestID, _ := q.Enqueue("connector-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
@@ -233,7 +233,7 @@ func TestCommandQueue_WaitForResult_NotFound(t *testing.T) {
 func TestCommandQueue_Remove(t *testing.T) {
 	q := NewCommandQueue()
 
-	requestID, _ := q.Enqueue("agent-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
+	requestID, _ := q.Enqueue("connector-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
 
 	q.Remove(requestID)
 
@@ -247,7 +247,7 @@ func TestCommandQueue_CleanupOld(t *testing.T) {
 	q := NewCommandQueue()
 
 	// Enqueue a command
-	requestID, _ := q.Enqueue("agent-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
+	requestID, _ := q.Enqueue("connector-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
 
 	// Manually set created time to be old
 	q.mu.Lock()
@@ -275,7 +275,7 @@ func TestCommandQueue_Concurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := q.Enqueue("agent-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
+			_, err := q.Enqueue("connector-1", "cluster-1", "", []string{"get", "pods"}, "", 30, nil)
 			if err != nil {
 				t.Errorf("unexpected error: %v", err)
 			}
@@ -284,7 +284,7 @@ func TestCommandQueue_Concurrent(t *testing.T) {
 
 	wg.Wait()
 
-	pending := q.GetPendingForAgent("agent-1")
+	pending := q.GetPendingForConnector("connector-1")
 	if len(pending) != 100 {
 		t.Errorf("expected 100 pending commands, got %d", len(pending))
 	}
@@ -309,25 +309,25 @@ func TestGenerateRequestID(t *testing.T) {
 	}
 }
 
-func TestCommandQueue_FailForAgent(t *testing.T) {
+func TestCommandQueue_FailForConnector(t *testing.T) {
 	q := NewCommandQueue()
-	mine, _ := q.Enqueue("agent-1", "c", "", []string{"get", "pods"}, "default", 30, nil)
-	running, _ := q.Enqueue("agent-1", "c", "", []string{"get", "pods"}, "default", 30, nil)
-	other, _ := q.Enqueue("agent-2", "c", "", []string{"get", "pods"}, "default", 30, nil)
+	mine, _ := q.Enqueue("connector-1", "c", "", []string{"get", "pods"}, "default", 30, nil)
+	running, _ := q.Enqueue("connector-1", "c", "", []string{"get", "pods"}, "default", 30, nil)
+	other, _ := q.Enqueue("connector-2", "c", "", []string{"get", "pods"}, "default", 30, nil)
 	q.MarkRunning(running)
 
-	if n := q.FailForAgent("agent-1", "agent is disconnected"); n != 2 {
+	if n := q.FailForConnector("connector-1", "connector is disconnected"); n != 2 {
 		t.Fatalf("failed %d commands, want 2", n)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	for _, id := range []string{mine, running} {
 		res, err := q.WaitForResult(ctx, id)
-		if err != nil || res.ErrorMessage != "agent is disconnected" {
+		if err != nil || res.ErrorMessage != "connector is disconnected" {
 			t.Errorf("%s: res=%v err=%v", id, res, err)
 		}
 	}
 	if cmd, _ := q.Get(other); cmd.Status != CommandStatusPending {
-		t.Errorf("other agent's command status = %q, want pending", cmd.Status)
+		t.Errorf("other connector's command status = %q, want pending", cmd.Status)
 	}
 }

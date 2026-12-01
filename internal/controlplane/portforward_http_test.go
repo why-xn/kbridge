@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/why-xn/kbridge/api/proto/agentpb"
+	"github.com/why-xn/kbridge/api/proto/connectorpb"
 	"github.com/why-xn/kbridge/internal/pfframe"
 )
 
 func TestRunPortForwardBridge_RelaysBothDirections(t *testing.T) {
 	m := NewSessionManager(10)
 	rs := &recordingSender{}
-	m.RegisterAgentStream("a1", rs)
+	m.RegisterConnectorStream("a1", rs)
 	sess, _ := m.StartPortForward("a1", "", "pod", "ns", []uint32{5432})
 
 	upR, upW := io.Pipe()
@@ -25,15 +25,15 @@ func TestRunPortForwardBridge_RelaysBothDirections(t *testing.T) {
 	done := make(chan struct{})
 	go func() { runPortForwardBridge(ctx, upR, &down, sess, m, func() {}); close(done) }()
 
-	// upstream OPEN -> PfOpen to agent
+	// upstream OPEN -> PfOpen to connector
 	_ = pfframe.Encode(upW, pfframe.Open, pfframe.EncodeOpen(1, 5432))
 	waitFor(t, func() bool { return rs.last().GetPfOpen() != nil })
 
-	// downstream: agent PfReady + PfData -> READY + DATA frames
-	m.Route(&agentpb.AgentStreamMessage{Msg: &agentpb.AgentStreamMessage_PfReady{PfReady: &agentpb.PfReady{SessionId: sess.ID}}})
-	m.Route(&agentpb.AgentStreamMessage{Msg: &agentpb.AgentStreamMessage_PfData{PfData: &agentpb.PfData{SessionId: sess.ID, ConnId: 1, Data: []byte("hi")}}})
+	// downstream: connector PfReady + PfData -> READY + DATA frames
+	m.Route(&connectorpb.ConnectorStreamMessage{Msg: &connectorpb.ConnectorStreamMessage_PfReady{PfReady: &connectorpb.PfReady{SessionId: sess.ID}}})
+	m.Route(&connectorpb.ConnectorStreamMessage{Msg: &connectorpb.ConnectorStreamMessage_PfData{PfData: &connectorpb.PfData{SessionId: sess.ID, ConnId: 1, Data: []byte("hi")}}})
 	// session error ends the bridge
-	m.Route(&agentpb.AgentStreamMessage{Msg: &agentpb.AgentStreamMessage_PfSessionError{PfSessionError: &agentpb.PfSessionError{SessionId: sess.ID, Error: "boom"}}})
+	m.Route(&connectorpb.ConnectorStreamMessage{Msg: &connectorpb.ConnectorStreamMessage_PfSessionError{PfSessionError: &connectorpb.PfSessionError{SessionId: sess.ID, Error: "boom"}}})
 
 	select {
 	case <-done:

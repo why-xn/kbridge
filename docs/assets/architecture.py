@@ -117,7 +117,7 @@ def cluster(d, r, name, connected, active, who=None):
     label(d, (x + w - 20, y + 18), "private network", SANS(12), DIM, "ra")
     a, k = (x + 20, y + 50, 130, 56), (x + 210, y + 50, 130, 56)
     box(d, a, GREEN if active else LINE, BG)
-    label(d, (a[0] + 65, a[1] + 20), "kbridge agent", SANS(13), anchor="mm")
+    label(d, (a[0] + 65, a[1] + 20), "kbridge connector", SANS(13), anchor="mm")
     label(d, (a[0] + 65, a[1] + 40), "1 pod", SANS(11), DIM, "mm")
     box(d, k, LINE, BG)
     label(d, (k[0] + 65, k[1] + 20), "kube-apiserver", SANS(13), anchor="mm")
@@ -135,11 +135,11 @@ def cluster(d, r, name, connected, active, who=None):
 
 
 def links(d, connected, hot=None):
-    """Laptop→control plane, and control plane→each agent. hot colours one link."""
+    """Laptop→control plane, and control plane→each connector. hot colours one link."""
     for key, path, name, sub in (
         ("lap", [(380, 275), (460, 275)], "HTTPS", ""),
-        ("st", [(800, 188), (880, 188)], "gRPC", "agent dials out"),
-        ("pr", [(800, 378), (880, 378)], "gRPC", "agent dials out"),
+        ("st", [(800, 188), (880, 188)], "gRPC", "connector dials out"),
+        ("pr", [(800, 378), (880, 378)], "gRPC", "connector dials out"),
     ):
         c = hot[1] if hot and hot[0] == key else (BLUE if connected or key == "lap" else DIM)
         d.line(path, fill=c, width=2)
@@ -168,9 +168,9 @@ def scene(t):
     d = ImageDraw.Draw(im)
     connected = t >= 2.5
     checks = [("User identity", None), ("Role rules", None)]
-    term, rows, hot, who, active, border, phase = [], [], None, None, False, LINE, "agents connect"
+    term, rows, hot, who, active, border, phase = [], [], None, None, False, LINE, "connectors connect"
 
-    # 0-2.5 s: agents dial out to the control plane.
+    # 0-2.5 s: connectors dial out to the control plane.
     if t < 2.5:
         p = between(t, 0.3, 2.3)
         links(d, False)

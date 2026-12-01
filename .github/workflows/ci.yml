@@ -17,7 +17,21 @@ jobs:
       - run: go vet ./...
       - run: go test -race -cover ./...
       - uses: azure/setup-helm@v4
-      - run: helm lint charts/control-plane charts/agent --set auth.jwtSecret=ci-lint-only-0123456789abcdef0123456789
+      - run: helm lint charts/control-plane charts/connector --set auth.jwtSecret=ci-lint-only-0123456789abcdef0123456789
+      - name: No pre-rename names of the connector
+        # The in-cluster component was renamed to connector in v0.4.0. Only the
+        # changelog's history and upgrade notes, lines marked pre-rename (the
+        # migration of the old table) and the rename script may name it.
+        # [t] keeps this step from matching itself.
+        run: |
+          old='kbridge-agen[t]|agen[t]-tokens|agen[t]_tokens|agen[t]pb|Agen[t]Service|KBRIDGE_AGEN[T]_'
+          hits=$( { git grep -nIiE "$old" -- . ':!CHANGELOG.md' ':!scripts/rename-agent-to-connector.sh' | grep -v pre-rename
+                    awk '/^### Upgrading|^## \[[0-9]/ { exit } { print FILENAME ":" FNR ":" $0 }' CHANGELOG.md | grep -iE "$old"; } || true)
+          if [ -n "$hits" ]; then
+            echo "These name the connector by its old name; use connector:"
+            echo "$hits"
+            exit 1
+          fi
       - name: Shellcheck install.sh
         run: shellcheck install.sh
       - uses: goreleaser/goreleaser-action@v6

@@ -7,15 +7,15 @@ kbridge/
 ├── cmd/
 │   ├── kbridge/           # CLI entrypoint
 │   ├── controlplane/      # Control plane entrypoint
-│   └── agent/             # Agent entrypoint
+│   └── connector/             # Connector entrypoint
 ├── internal/
 │   ├── cli/               # CLI commands and HTTP client
 │   ├── controlplane/      # Control plane (HTTP, gRPC, store, commands)
-│   └── agent/             # Agent (connection, heartbeat, executor)
+│   └── connector/             # Connector (connection, heartbeat, executor)
 ├── api/
 │   └── proto/             # gRPC protobuf definitions
-│       ├── agent.proto
-│       └── agentpb/       # Generated Go code
+│       ├── connector.proto
+│       └── connectorpb/       # Generated Go code
 ├── configs/               # Example configuration files
 ├── scripts/               # Build and test scripts
 ├── tests/
@@ -31,7 +31,7 @@ kbridge/
 make build          # Build all binaries
 make build-cli      # Build CLI only
 make build-control-plane  # Build control plane only
-make build-agent    # Build agent only
+make build-connector    # Build connector only
 make clean          # Remove bin/ directory
 ```
 
@@ -93,10 +93,10 @@ curl -X POST http://localhost:8080/api/v1/clusters/production-us-east/exec \
 
 ## gRPC Service
 
-Defined in `api/proto/agent.proto`. Used for agent-control-plane communication.
+Defined in `api/proto/connector.proto`. Used for connector-control-plane communication.
 
 ```protobuf
-service AgentService {
+service ConnectorService {
   rpc Register(RegisterRequest) returns (RegisterResponse);
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
   rpc ExecuteCommand(CommandRequest) returns (stream CommandResponse);
@@ -105,7 +105,7 @@ service AgentService {
 }
 ```
 
-Agents use the polling-based flow: `GetPendingCommands` + `SubmitCommandResult`. `OpenStream` supports bidirectional streaming for `logs -f`, `get -w`, interactive `exec`, and `port-forward` sessions.
+Connectors use the polling-based flow: `GetPendingCommands` + `SubmitCommandResult`. `OpenStream` supports bidirectional streaming for `logs -f`, `get -w`, interactive `exec`, and `port-forward` sessions.
 
 ## Data Models
 
@@ -129,13 +129,13 @@ CREATE TABLE clusters (
     id           TEXT PRIMARY KEY,
     name         TEXT NOT NULL UNIQUE,
     status       TEXT NOT NULL DEFAULT 'disconnected',
-    agent_id     TEXT,
+    connector_id     TEXT,
     last_seen_at TEXT,
     created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
-CREATE TABLE agent_tokens (
+CREATE TABLE connector_tokens (
     id           TEXT PRIMARY KEY,
     cluster_id   TEXT NOT NULL REFERENCES clusters(id) ON DELETE CASCADE,
     token_hash   TEXT NOT NULL,

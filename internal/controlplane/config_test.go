@@ -318,11 +318,11 @@ func TestResolveSecret(t *testing.T) {
 	})
 }
 
-func TestConfig_AgentTokenPepper(t *testing.T) {
+func TestConfig_ConnectorTokenPepper(t *testing.T) {
 	t.Run("falls back to jwt_secret when token_pepper is unset", func(t *testing.T) {
 		c := &Config{}
 		c.Auth.JWTSecret = "the-jwt-secret"
-		if got := c.AgentTokenPepper(); got != "the-jwt-secret" {
+		if got := c.ConnectorTokenPepper(); got != "the-jwt-secret" {
 			t.Fatalf("want jwt_secret fallback, got %q", got)
 		}
 	})
@@ -331,7 +331,7 @@ func TestConfig_AgentTokenPepper(t *testing.T) {
 		c := &Config{}
 		c.Auth.JWTSecret = "the-jwt-secret"
 		c.Auth.TokenPepper = "the-pepper"
-		if got := c.AgentTokenPepper(); got != "the-pepper" {
+		if got := c.ConnectorTokenPepper(); got != "the-pepper" {
 			t.Fatalf("want dedicated pepper, got %q", got)
 		}
 	})

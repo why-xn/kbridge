@@ -180,9 +180,9 @@ func (s *SQLiteStore) CreateCluster(ctx context.Context, cluster *Cluster) error
 	}
 	now := time.Now().UTC().Format(timeFormat)
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO clusters (id, name, status, agent_id, last_seen_at, created_at, updated_at)
+		`INSERT INTO clusters (id, name, status, connector_id, last_seen_at, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		cluster.ID, cluster.Name, cluster.Status, nilIfEmpty(cluster.AgentID),
+		cluster.ID, cluster.Name, cluster.Status, nilIfEmpty(cluster.ConnectorID),
 		formatNullableTime(cluster.LastSeenAt), now, now,
 	)
 	if err != nil {
@@ -202,28 +202,28 @@ func nilIfEmpty(s string) *string {
 
 func (s *SQLiteStore) GetClusterByID(ctx context.Context, id string) (*Cluster, error) {
 	return s.scanCluster(s.db.QueryRowContext(ctx,
-		`SELECT id, name, status, agent_id, last_seen_at, created_at, updated_at
+		`SELECT id, name, status, connector_id, last_seen_at, created_at, updated_at
 		 FROM clusters WHERE id = ?`, id))
 }
 
 func (s *SQLiteStore) GetClusterByName(ctx context.Context, name string) (*Cluster, error) {
 	return s.scanCluster(s.db.QueryRowContext(ctx,
-		`SELECT id, name, status, agent_id, last_seen_at, created_at, updated_at
+		`SELECT id, name, status, connector_id, last_seen_at, created_at, updated_at
 		 FROM clusters WHERE name = ?`, name))
 }
 
 func (s *SQLiteStore) scanCluster(row *sql.Row) (*Cluster, error) {
 	var c Cluster
-	var agentID, lastSeen *string
+	var connectorID, lastSeen *string
 	var createdAt, updatedAt string
-	err := row.Scan(&c.ID, &c.Name, &c.Status, &agentID, &lastSeen, &createdAt, &updatedAt)
+	err := row.Scan(&c.ID, &c.Name, &c.Status, &connectorID, &lastSeen, &createdAt, &updatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("scan cluster: %w", err)
 	}
-	c.AgentID = derefStr(agentID)
+	c.ConnectorID = derefStr(connectorID)
 	c.LastSeenAt = parseNullableTime(lastSeen)
 	c.CreatedAt, _ = time.Parse(timeFormat, createdAt)
 	c.UpdatedAt, _ = time.Parse(timeFormat, updatedAt)
@@ -239,7 +239,7 @@ func derefStr(s *string) string {
 
 func (s *SQLiteStore) ListClusters(ctx context.Context) ([]*Cluster, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, name, status, agent_id, last_seen_at, created_at, updated_at
+		`SELECT id, name, status, connector_id, last_seen_at, created_at, updated_at
 		 FROM clusters`)
 	if err != nil {
 		return nil, fmt.Errorf("list clusters: %w", err)
@@ -249,13 +249,13 @@ func (s *SQLiteStore) ListClusters(ctx context.Context) ([]*Cluster, error) {
 	var clusters []*Cluster
 	for rows.Next() {
 		var c Cluster
-		var agentID, lastSeen *string
+		var connectorID, lastSeen *string
 		var createdAt, updatedAt string
-		err := rows.Scan(&c.ID, &c.Name, &c.Status, &agentID, &lastSeen, &createdAt, &updatedAt)
+		err := rows.Scan(&c.ID, &c.Name, &c.Status, &connectorID, &lastSeen, &createdAt, &updatedAt)
 		if err != nil {
 			return nil, fmt.Errorf("scan cluster row: %w", err)
 		}
-		c.AgentID = derefStr(agentID)
+		c.ConnectorID = derefStr(connectorID)
 		c.LastSeenAt = parseNullableTime(lastSeen)
 		c.CreatedAt, _ = time.Parse(timeFormat, createdAt)
 		c.UpdatedAt, _ = time.Parse(timeFormat, updatedAt)
@@ -267,9 +267,9 @@ func (s *SQLiteStore) ListClusters(ctx context.Context) ([]*Cluster, error) {
 func (s *SQLiteStore) UpdateCluster(ctx context.Context, cluster *Cluster) error {
 	now := time.Now().UTC().Format(timeFormat)
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE clusters SET name = ?, status = ?, agent_id = ?, last_seen_at = ?, updated_at = ?
+		`UPDATE clusters SET name = ?, status = ?, connector_id = ?, last_seen_at = ?, updated_at = ?
 		 WHERE id = ?`,
-		cluster.Name, cluster.Status, nilIfEmpty(cluster.AgentID),
+		cluster.Name, cluster.Status, nilIfEmpty(cluster.ConnectorID),
 		formatNullableTime(cluster.LastSeenAt), now, cluster.ID,
 	)
 	if err != nil {
@@ -287,42 +287,42 @@ func (s *SQLiteStore) DeleteCluster(ctx context.Context, id string) error {
 	return nil
 }
 
-// --- Agent Tokens ---
+// --- Connector Tokens ---
 
-func (s *SQLiteStore) CreateAgentToken(ctx context.Context, token *AgentToken) error {
+func (s *SQLiteStore) CreateConnectorToken(ctx context.Context, token *ConnectorToken) error {
 	if token.ID == "" {
 		token.ID = uuid.New().String()
 	}
 	now := time.Now().UTC().Format(timeFormat)
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO agent_tokens (id, cluster_id, token_hash, token_prefix, description, is_revoked, last_used_at, expires_at, created_at)
+		`INSERT INTO connector_tokens (id, cluster_id, token_hash, token_prefix, description, is_revoked, last_used_at, expires_at, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		token.ID, token.ClusterID, token.TokenHash, token.TokenPrefix,
 		nilIfEmpty(token.Description), token.IsRevoked,
 		formatNullableTime(token.LastUsedAt), formatNullableTime(token.ExpiresAt), now,
 	)
 	if err != nil {
-		return fmt.Errorf("create agent token: %w", err)
+		return fmt.Errorf("create connector token: %w", err)
 	}
 	token.CreatedAt, _ = time.Parse(timeFormat, now)
 	return nil
 }
 
-func (s *SQLiteStore) GetAgentTokenByHash(ctx context.Context, tokenHash string) (*AgentToken, error) {
-	var t AgentToken
+func (s *SQLiteStore) GetConnectorTokenByHash(ctx context.Context, tokenHash string) (*ConnectorToken, error) {
+	var t ConnectorToken
 	var isRevoked int
 	var desc, lastUsed, expiresAt *string
 	var createdAt string
 	err := s.db.QueryRowContext(ctx,
 		`SELECT id, cluster_id, token_hash, token_prefix, description, is_revoked, last_used_at, expires_at, created_at
-		 FROM agent_tokens WHERE token_hash = ?`, tokenHash,
+		 FROM connector_tokens WHERE token_hash = ?`, tokenHash,
 	).Scan(&t.ID, &t.ClusterID, &t.TokenHash, &t.TokenPrefix, &desc,
 		&isRevoked, &lastUsed, &expiresAt, &createdAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get agent token: %w", err)
+		return nil, fmt.Errorf("get connector token: %w", err)
 	}
 	t.Description = derefStr(desc)
 	t.IsRevoked = isRevoked != 0
@@ -332,25 +332,25 @@ func (s *SQLiteStore) GetAgentTokenByHash(ctx context.Context, tokenHash string)
 	return &t, nil
 }
 
-func (s *SQLiteStore) ListAgentTokensByCluster(ctx context.Context, clusterID string) ([]*AgentToken, error) {
+func (s *SQLiteStore) ListConnectorTokensByCluster(ctx context.Context, clusterID string) ([]*ConnectorToken, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, cluster_id, token_hash, token_prefix, description, is_revoked, last_used_at, expires_at, created_at
-		 FROM agent_tokens WHERE cluster_id = ?`, clusterID)
+		 FROM connector_tokens WHERE cluster_id = ?`, clusterID)
 	if err != nil {
-		return nil, fmt.Errorf("list agent tokens: %w", err)
+		return nil, fmt.Errorf("list connector tokens: %w", err)
 	}
 	defer rows.Close()
 
-	var tokens []*AgentToken
+	var tokens []*ConnectorToken
 	for rows.Next() {
-		var t AgentToken
+		var t ConnectorToken
 		var isRevoked int
 		var desc, lastUsed, expiresAt *string
 		var createdAt string
 		err := rows.Scan(&t.ID, &t.ClusterID, &t.TokenHash, &t.TokenPrefix, &desc,
 			&isRevoked, &lastUsed, &expiresAt, &createdAt)
 		if err != nil {
-			return nil, fmt.Errorf("scan agent token row: %w", err)
+			return nil, fmt.Errorf("scan connector token row: %w", err)
 		}
 		t.Description = derefStr(desc)
 		t.IsRevoked = isRevoked != 0
@@ -362,30 +362,30 @@ func (s *SQLiteStore) ListAgentTokensByCluster(ctx context.Context, clusterID st
 	return tokens, rows.Err()
 }
 
-// RevokeAgentToken marks a token revoked; revoking it again is not an error.
-// It returns ErrAgentTokenNotFound when no token has the id.
-func (s *SQLiteStore) RevokeAgentToken(ctx context.Context, id string) error {
+// RevokeConnectorToken marks a token revoked; revoking it again is not an error.
+// It returns ErrConnectorTokenNotFound when no token has the id.
+func (s *SQLiteStore) RevokeConnectorToken(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE agent_tokens SET is_revoked = 1 WHERE id = ?`, id)
+		`UPDATE connector_tokens SET is_revoked = 1 WHERE id = ?`, id)
 	if err != nil {
-		return fmt.Errorf("revoke agent token: %w", err)
+		return fmt.Errorf("revoke connector token: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("revoke agent token: %w", err)
+		return fmt.Errorf("revoke connector token: %w", err)
 	}
 	if n == 0 {
-		return ErrAgentTokenNotFound
+		return ErrConnectorTokenNotFound
 	}
 	return nil
 }
 
-func (s *SQLiteStore) TouchAgentToken(ctx context.Context, id string, usedAt time.Time) error {
+func (s *SQLiteStore) TouchConnectorToken(ctx context.Context, id string, usedAt time.Time) error {
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE agent_tokens SET last_used_at = ? WHERE id = ?`,
+		`UPDATE connector_tokens SET last_used_at = ? WHERE id = ?`,
 		usedAt.UTC().Format(timeFormat), id)
 	if err != nil {
-		return fmt.Errorf("touch agent token: %w", err)
+		return fmt.Errorf("touch connector token: %w", err)
 	}
 	return nil
 }

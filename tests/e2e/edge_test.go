@@ -373,7 +373,7 @@ func TestAdminEndpointsForbiddenForNonAdmin(t *testing.T) {
 	}{
 		{"list users", http.MethodGet, "/api/v1/admin/users", nil},
 		{"audit", http.MethodGet, "/api/v1/admin/audit", nil},
-		{"create agent token", http.MethodPost, "/api/v1/admin/agent-tokens", map[string]any{"cluster_name": "x"}},
+		{"create connector token", http.MethodPost, "/api/v1/admin/connector-tokens", map[string]any{"cluster_name": "x"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -438,10 +438,10 @@ func TestUserManagementEdgeCases(t *testing.T) {
 	})
 }
 
-// --- Agent token edge cases ---
+// --- Connector token edge cases ---
 
-func TestAgentTokenLifecycle(t *testing.T) {
-	tokensURL := fmt.Sprintf("%s/api/v1/admin/agent-tokens", *controlPlaneURL)
+func TestConnectorTokenLifecycle(t *testing.T) {
+	tokensURL := fmt.Sprintf("%s/api/v1/admin/connector-tokens", *controlPlaneURL)
 	cluster := "edge-token-cluster"
 
 	body, code := httpPostAuth(t, tokensURL, authToken, map[string]any{
@@ -498,21 +498,21 @@ func TestAgentTokenLifecycle(t *testing.T) {
 	}
 }
 
-// TestCLIAdminAgentTokens exercises the full agent-token lifecycle through the
+// TestCLIAdminConnectorTokens exercises the full connector-token lifecycle through the
 // kbridge CLI (create -> list -> revoke), as an admin would in practice.
-func TestCLIAdminAgentTokens(t *testing.T) {
+func TestCLIAdminConnectorTokens(t *testing.T) {
 	cluster := "edge-cli-token-cluster"
 
-	stdout, stderr, code := runCLI(t, "admin", "agent-tokens", "create",
+	stdout, stderr, code := runCLI(t, "admin", "connector-tokens", "create",
 		"--cluster", cluster, "--description", "cli test")
 	if code != 0 {
 		t.Fatalf("create: exit %d, stderr=%s", code, stderr)
 	}
-	if !strings.Contains(stdout, "kbat_") {
+	if !strings.Contains(stdout, "kbc_") {
 		t.Fatalf("create output missing token: %s", stdout)
 	}
 
-	stdout, stderr, code = runCLI(t, "admin", "agent-tokens", "list", "--cluster", cluster)
+	stdout, stderr, code = runCLI(t, "admin", "connector-tokens", "list", "--cluster", cluster)
 	if code != 0 {
 		t.Fatalf("list: exit %d, stderr=%s", code, stderr)
 	}
@@ -534,12 +534,12 @@ func TestCLIAdminAgentTokens(t *testing.T) {
 		t.Fatalf("could not parse token id from list output: %s", stdout)
 	}
 
-	if _, stderr, code = runCLI(t, "admin", "agent-tokens", "revoke", id); code != 0 {
+	if _, stderr, code = runCLI(t, "admin", "connector-tokens", "revoke", id); code != 0 {
 		t.Fatalf("revoke: exit %d, stderr=%s", code, stderr)
 	}
 
 	// After revoke the token is listed as revoked.
-	stdout, _, _ = runCLI(t, "admin", "agent-tokens", "list", "--cluster", cluster)
+	stdout, _, _ = runCLI(t, "admin", "connector-tokens", "list", "--cluster", cluster)
 	for _, line := range strings.Split(stdout, "\n") {
 		if strings.Contains(line, id) && !strings.Contains(line, "true") {
 			t.Errorf("expected token %s to be revoked: %s", id, line)

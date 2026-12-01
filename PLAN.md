@@ -5,21 +5,21 @@
 All phases (1–9) are complete. **v0.3.0-alpha.1 ships the full feature set.**
 
 **Phases 1 & 2 (core system):**
-- CLI, control plane, and Agent binaries build and work end-to-end
-- Agent registration, heartbeat, and command polling implemented
+- CLI, control plane, and Connector binaries build and work end-to-end
+- Connector registration, heartbeat, and command polling implemented
 - kubectl passthrough and kubectl edit supported
 - E2E tests passing with Kind clusters
 
 **Phase 3 (authentication) — done:**
 - SQLite-backed store with auto-migration replaces the in-memory store
-- Schema: `users` (with `is_admin`), `clusters`, `agent_tokens`, `audit_logs`,
+- Schema: `users` (with `is_admin`), `clusters`, `connector_tokens`, `audit_logs`,
   `refresh_tokens`; the old `roles`/`permissions`/`user_roles` tables are dropped
   on migration (RBAC moved to policy file)
 - JWT auth (`internal/auth/`: jwt, middleware, password/bcrypt)
 - HTTP endpoints: `/auth/login`, `/auth/refresh`, `/auth/logout`,
   `/auth/change-password`; `/api/v1/clusters` protected by auth middleware
 - CLI `login`/`logout` with token storage; client sends Authorization header
-- Agent token validated against the store during Register RPC
+- Connector token validated against the store during Register RPC
 
 ## Phase 3: Authentication
 
@@ -41,7 +41,7 @@ Add persistent storage to the control plane.
     driver: sqlite
     path: kbridge.db
   ```
-- Replace in-memory AgentStore with database-backed store
+- Replace in-memory ConnectorStore with database-backed store
 - Add PostgreSQL support as alternative driver
 
 **Acceptance Criteria:**
@@ -102,37 +102,37 @@ Connect the CLI to the authentication system.
 - All API calls include Authorization header
 - 401 responses show helpful message
 
-### 3.4 Agent Token Authentication — DONE (token rotation: see note)
+### 3.4 Connector Token Authentication — DONE (token rotation: see note)
 
-Secure agent registration with database-backed tokens.
+Secure connector registration with database-backed tokens.
 
 Implemented:
-- Admin endpoints `POST/GET/DELETE /api/v1/admin/agent-tokens`, gated by
+- Admin endpoints `POST/GET/DELETE /api/v1/admin/connector-tokens`, gated by
   `auth.AdminRequired()` (`internal/controlplane/admin_handlers.go`), and the
-  `kbridge admin agent-tokens create/list/revoke` CLI. Create returns the
+  `kbridge admin connector-tokens create/list/revoke` CLI. Create returns the
   plaintext token once; only the SHA-256 hash + prefix are stored.
-- gRPC `Register` now validates the agent token against the DB via the
-  `AgentAuthenticator` domain service (`internal/controlplane/agent_auth.go`):
+- gRPC `Register` now validates the connector token against the DB via the
+  `ConnectorAuthenticator` domain service (`internal/controlplane/connector_auth.go`):
   hash lookup, revoked + expiry checks, and cluster-binding enforcement
   (a token authorizes exactly one cluster). On success the cluster row is
   persisted as connected; the in-memory store still drives live command routing.
-- Optional `bootstrap` config seeds a dev agent token on startup; production
+- Optional `bootstrap` config seeds a dev connector token on startup; production
   uses the admin API.
 
 Token rotation works operationally today: an admin issues a new token and
-revokes the old one; the agent re-registers with the new token. Hot rotation
-without any agent reconnect is not implemented.
+revokes the old one; the connector re-registers with the new token. Hot rotation
+without any connector reconnect is not implemented.
 
 **Tasks:**
-- ~~Store hashed agent tokens in database instead of in-memory~~ (DONE)
-- Add admin API endpoint `POST /api/v1/admin/agent-tokens` to generate tokens
-- Add admin API endpoint `GET /api/v1/admin/agent-tokens` to list tokens
-- Add admin API endpoint `DELETE /api/v1/admin/agent-tokens/{id}` to revoke tokens
-- Validate agent token against database during Register RPC
-- Support token rotation without agent restart
+- ~~Store hashed connector tokens in database instead of in-memory~~ (DONE)
+- Add admin API endpoint `POST /api/v1/admin/connector-tokens` to generate tokens
+- Add admin API endpoint `GET /api/v1/admin/connector-tokens` to list tokens
+- Add admin API endpoint `DELETE /api/v1/admin/connector-tokens/{id}` to revoke tokens
+- Validate connector token against database during Register RPC
+- Support token rotation without connector restart
 
 **Acceptance Criteria:**
-- Agent registration requires valid database-stored token
+- Connector registration requires valid database-stored token
 - Admin can generate and revoke tokens via API
 - Invalid tokens are rejected with clear error
 
@@ -174,7 +174,7 @@ Enforced in the exec handler (`http.go` `authorizeExec`):
 - `parseAccessRequest` extracts verb / resource (with `/name` stripped; pods for
   logs/exec/etc.) / namespace (`-n`, `--namespace=`, `-A` → `*`, else default).
 - The user's JWT email is checked against the policy before the command is
-  routed to the agent; denials return 403 and are logged.
+  routed to the connector; denials return 403 and are logged.
 - User→role assignment is via the policy `bindings`, not an API.
 
 **Acceptance Criteria:**
@@ -190,7 +190,7 @@ Admin endpoints (gated by `auth.AdminRequired()`):
 - `POST /api/v1/admin/users` — create (bcrypt-hashed; 409 on duplicate email)
 - `PUT /api/v1/admin/users/{id}` — update name / active / password (404 if absent)
 - `DELETE /api/v1/admin/users/{id}` — delete
-- CLI: `kbridge admin users list`/`create`, `kbridge admin agent-tokens
+- CLI: `kbridge admin users list`/`create`, `kbridge admin connector-tokens
   create`/`list`/`revoke`, and `kbridge admin audit`
   (prompts for password if `--password` omitted)
 
@@ -228,14 +228,14 @@ possible future extension.
 
 - control plane `tls: {enabled, cert_file, key_file}` secures both HTTP and gRPC with
   the same cert (`config.go` + `tls.go`); validated when enabled.
-- Agent `control_plane.tls: {enabled, ca_file, insecure}` builds gRPC client creds
-  (`agent/tls.go`): CA-verified, system-roots (empty CA), or skip-verify.
+- Connector `control_plane.tls: {enabled, ca_file, insecure}` builds gRPC client creds
+  (`connector/tls.go`): CA-verified, system-roots (empty CA), or skip-verify.
 - CLI honours `insecure_skip_verify` for HTTPS with self-signed certs.
 - `make certs` / `scripts/gen-certs.sh` generate a dev cert (localhost +
   127.0.0.1 SAN). Example `tls:` blocks added to both configs (disabled default).
 - Verified: gRPC-over-TLS handshake integration test (TLS client registers,
   plaintext client rejected), HTTPS smoke test (health over TLS, plaintext
-  rejected), agent-creds + config-validation unit tests.
+  rejected), connector-creds + config-validation unit tests.
 
 **Acceptance Criteria:**
 - All communication can be encrypted with TLS ✓
@@ -245,30 +245,30 @@ possible future extension.
 ### 5.3 Docker Images — DONE
 
 - Multi-stage, CGO-free (modernc sqlite) Alpine Dockerfiles in `build/`:
-  `control-plane.Dockerfile`, `agent.Dockerfile` (bundles kubectl), `cli.Dockerfile`.
+  `control-plane.Dockerfile`, `connector.Dockerfile` (bundles kubectl), `cli.Dockerfile`.
   All run as a non-root user.
-- `make docker` (+ `docker-control-plane`/`-agent`/`-cli`), parameterised by
+- `make docker` (+ `docker-control-plane`/`-connector`/`-cli`), parameterised by
   `IMAGE_PREFIX` / `VERSION`.
 
 **Acceptance Criteria:**
 - `make docker` builds all images ✓ (verified building each)
-- Images minimal ✓ — CLI 18MB, control plane 36MB; agent 76MB (includes kubectl,
-  which the agent requires, so >50MB is expected)
-- Images work ✓ — control plane serves, CLI runs, agent has kubectl on PATH
+- Images minimal ✓ — CLI 18MB, control plane 36MB; connector 76MB (includes kubectl,
+  which the connector requires, so >50MB is expected)
+- Images work ✓ — control plane serves, CLI runs, connector has kubectl on PATH
 
 ### 5.4 Helm Charts — DONE
 
 - `charts/control-plane`: Deployment, Service, Secret (renders control-plane.yaml with
   secrets inline), ConfigMap (RBAC policy), PVC for SQLite, optional Ingress,
   TLS-aware probes/mounts. Config swap triggers a rollout via checksum annotation.
-- `charts/agent`: Deployment, ServiceAccount, ClusterRole + Binding (rules
+- `charts/connector`: Deployment, ServiceAccount, ClusterRole + Binding (rules
   configurable; defaults broad with a note that the kbridge policy is the real
-  gate), Secret (agent.yaml + optional CA cert).
+  gate), Secret (connector.yaml + optional CA cert).
 - Both have a configurable `values.yaml`.
 
 **Acceptance Criteria:**
 - `helm install ./charts/control-plane` renders ✓ (lint + template, incl. TLS+ingress)
-- `helm install ./charts/agent` renders ✓ (lint + template, incl. TLS+CA)
+- `helm install ./charts/connector` renders ✓ (lint + template, incl. TLS+CA)
 - All config values customizable ✓
 
 ### 5.5 Documentation — DONE
@@ -276,11 +276,11 @@ possible future extension.
 - README updated for final features (RBAC/auth/audit/TLS/Docker/Helm); stale
   "planned" markers removed; architecture diagram retained; Documentation index added.
 - `docs/installation.md` — binary, Docker, Helm.
-- `docs/configuration.md` — every control plane/agent/CLI option, env vars, TLS setup.
+- `docs/configuration.md` — every control plane/connector/CLI option, env vars, TLS setup.
 - `docs/cli.md` — every command with examples.
 - `docs/api.md` — all HTTP endpoints with status codes.
 - `docs/rbac.md` — policy file format, matching semantics, examples.
-- `docs/admin.md` — users, agent tokens, audit, RBAC changes.
+- `docs/admin.md` — users, connector tokens, audit, RBAC changes.
 
 **Acceptance Criteria:**
 - New users can get started from README ✓
@@ -307,7 +307,7 @@ feature-complete per the original plan.
 ## Phase 6: Streaming commands (`logs -f` / `get -w`) — DONE
 
 Shipped after the original plan. Follow/watch kubectl commands stream end-to-end
-via a persistent bidirectional gRPC stream the agent opens to the control plane
+via a persistent bidirectional gRPC stream the connector opens to the control plane
 (`OpenStream`), multiplexed per session by a `SessionManager`; the CLI
 auto-detects `-f`/`--follow`/`-w`/`--watch` and reads a chunked HTTP response
 from `POST /api/v1/clusters/:name/stream`. RBAC and audit are reused (with a new
@@ -317,16 +317,16 @@ The one-shot exec path is unchanged. Verified by unit, integration, and e2e
 
 All follow-ups for this phase are resolved or deferred to post-1.0.
 
-## Phase 7: Agent token hardening + CLI ergonomics — DONE
+## Phase 7: Connector token hardening + CLI ergonomics — DONE
 
 Shipped after the original plan.
 
-**Agent token storage** — agent tokens are now hashed at rest with
+**Connector token storage** — connector tokens are now hashed at rest with
 HMAC-SHA256 keyed by a server-side pepper (`auth.token_pepper`, falling back to
 `jwt_secret`) instead of a bare SHA-256, so a stolen database alone cannot verify
 guessed tokens. Each successful registration stamps `last_used_at` (best-effort)
 for staleness detection. Negative auth (invalid/revoked token rejected at gRPC
-registration) is covered e2e by `TestAgentAuthRejectsBadTokens`. Note: this is a
+registration) is covered e2e by `TestConnectorAuthRejectsBadTokens`. Note: this is a
 breaking change — pre-existing tokens must be re-issued.
 
 **CLI: kubectl-by-default (`kb`)** — the CLI binary is now `kb` (with a `kbridge`
@@ -348,7 +348,7 @@ frees the bare `version` word for kubectl. Implemented as an arg rewrite
 
 Shipped after Phase 7. `kb exec -it <pod> -- <cmd>` opens a full PTY session
 end-to-end: CLI raw mode + SIGWINCH resize → HTTP/2 bidirectional frame stream
-(`POST /api/v1/clusters/:name/exec/attach`) → agent PTY (`ExecuteInteractive`)
+(`POST /api/v1/clusters/:name/exec/attach`) → connector PTY (`ExecuteInteractive`)
 via gRPC `StdinData`/`Resize` messages. `-i` (stdin, no TTY) uses the same
 interactive path. Non-interactive `kb exec` (no `-i`/`-t`) stays on the
 one-shot path. RBAC (`exec` verb on `pods`) and audit (`success`/`failed`/
@@ -370,18 +370,18 @@ reused. The HTTP/2 bidi stream (`POST /api/v1/clusters/:name/port-forward`) uses
 a length-prefixed frame protocol with OPEN/DATA/CLOSE/CONN_ERROR per connection
 (`conn_id`) plus READY and SESSION_ERROR at the session level. `streams.max_concurrent`
 bounds concurrent sessions (429 when exceeded). Verified by unit tests (pfframe
-codec, port-spec parser, bridge, session manager, agent fan-out) and e2e
+codec, port-spec parser, bridge, session manager, connector fan-out) and e2e
 (`TestPortForwardHTTP`, `TestPortForwardMultiConn`, negative cases).
 
 ## Phase 10: Credential-less kubectl, impersonation, RBAC sync — DONE (except signed commands and delegation lineage)
 
-The agent's kubectl holds no credential and goes through a loopback proxy that
-refuses the agent's own and protected namespaces; every command runs as
-`kbridge:<email>`; the agent keeps RoleBindings in step with policy
+The connector's kubectl holds no credential and goes through a loopback proxy that
+refuses the connector's own and protected namespaces; every command runs as
+`kbridge:<email>`; the connector keeps RoleBindings in step with policy
 `clusterAccess`, up to the chart's `accessCeiling`, and reports to
 `kb admin rbac status`. Verified by unit tests and e2e (`TestWindow*`,
 `TestImpersonation`, `TestRBACSync_*`).
 
 **Not done:**
 - Signed commands and delegation lineage.
-- Run kubectl as a second uid, so it cannot read the agent's token file.
+- Run kubectl as a second uid, so it cannot read the connector's token file.

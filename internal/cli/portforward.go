@@ -162,7 +162,7 @@ func runPortForward(controlPlaneURL, cluster, token string, tgt pfTarget, insecu
 	case <-readyCh:
 	case <-reg.done:
 		if reg.sessErr != "" {
-			return agentFailed("port-forward failed: " + reg.sessErr)
+			return connectorFailed("port-forward failed: " + reg.sessErr)
 		}
 		return nil
 	}
@@ -178,15 +178,15 @@ func runPortForward(controlPlaneURL, cluster, token string, tgt pfTarget, insecu
 	// Block until the stream ends.
 	<-reg.done
 	if reg.sessErr != "" {
-		return agentFailed("port-forward ended: " + reg.sessErr)
+		return connectorFailed("port-forward ended: " + reg.sessErr)
 	}
 	return nil
 }
 
-// agentFailed reports a session error from the agent as the command's own
-// failure, exit 1. shortcut: the agent sends no kind for it yet, so kb cannot
-// say whether kbridge or kubectl stopped it; give it a kind when the agent does.
-func agentFailed(msg string) error {
+// connectorFailed reports a session error from the connector as the command's own
+// failure, exit 1. shortcut: the connector sends no kind for it yet, so kb cannot
+// say whether kbridge or kubectl stopped it; give it a kind when the connector does.
+func connectorFailed(msg string) error {
 	fmt.Fprintf(os.Stderr, "Error: %s\n", msg)
 	return exitCode(1)
 }

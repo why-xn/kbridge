@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/why-xn/kbridge/api/proto/agentpb"
+	"github.com/why-xn/kbridge/api/proto/connectorpb"
 	"github.com/why-xn/kbridge/internal/auth"
 )
 
@@ -120,7 +120,7 @@ func TestGRPCServer_Register_UserToken(t *testing.T) {
 	f.user = f.addUser(t, "bot@x.io", SignInToken, false)
 	plain := f.issue(t)
 
-	resp, err := srv.Register(context.Background(), &agentpb.RegisterRequest{AgentToken: plain, ClusterName: testClusterName})
+	resp, err := srv.Register(context.Background(), &connectorpb.RegisterRequest{ConnectorToken: plain, ClusterName: testClusterName})
 	if err != nil {
 		t.Fatal(err)
 	}

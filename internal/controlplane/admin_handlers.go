@@ -16,41 +16,41 @@ import (
 	"github.com/why-xn/kbridge/internal/auth"
 )
 
-// agentTokenPrefixLen is how many leading characters of a token are stored
+// connectorTokenPrefixLen is how many leading characters of a token are stored
 // in plaintext for identification in listings.
-const agentTokenPrefixLen = 13
+const connectorTokenPrefixLen = 13
 
 // ClusterStatusPending marks a cluster that has been provisioned (e.g. via an
-// agent token) but whose agent has not yet registered.
+// connector token) but whose connector has not yet registered.
 const ClusterStatusPending = "pending"
 
 // AdminHandlers provides HTTP handlers for admin operations.
 type AdminHandlers struct {
-	store  Store
-	pepper string
-	agents *AgentStore
-	policy *PolicyEngine
-	tokens *UserTokens
+	store      Store
+	pepper     string
+	connectors *ConnectorStore
+	policy     *PolicyEngine
+	tokens     *UserTokens
 }
 
 // SetPolicy gives the users list the RBAC policy; nil leaves roles out.
 func (h *AdminHandlers) SetPolicy(p *PolicyEngine) { h.policy = p }
 
 // NewAdminHandlers creates a new AdminHandlers instance. pepper is the
-// server-side secret used to HMAC agent tokens at rest; agents is the live
-// agent registry a token revocation drops agents from.
-func NewAdminHandlers(store Store, pepper string, agents *AgentStore) *AdminHandlers {
-	return &AdminHandlers{store: store, pepper: pepper, agents: agents, tokens: NewUserTokens(store, pepper)}
+// server-side secret used to HMAC connector tokens at rest; connectors is the live
+// connector registry a token revocation drops connectors from.
+func NewAdminHandlers(store Store, pepper string, connectors *ConnectorStore) *AdminHandlers {
+	return &AdminHandlers{store: store, pepper: pepper, connectors: connectors, tokens: NewUserTokens(store, pepper)}
 }
 
-type createAgentTokenRequest struct {
+type createConnectorTokenRequest struct {
 	ClusterName   string `json:"cluster_name" binding:"required"`
 	Description   string `json:"description,omitempty"`
 	ExpiresInDays int    `json:"expires_in_days,omitempty"`
 }
 
-// agentTokenResponse is the metadata view of a token (never includes the secret).
-type agentTokenResponse struct {
+// connectorTokenResponse is the metadata view of a token (never includes the secret).
+type connectorTokenResponse struct {
 	ID          string     `json:"id"`
 	ClusterName string     `json:"cluster_name"`
 	TokenPrefix string     `json:"token_prefix"`
@@ -61,27 +61,27 @@ type agentTokenResponse struct {
 	CreatedAt   time.Time  `json:"created_at"`
 }
 
-// createAgentTokenResponse includes the plaintext token, shown only once at creation.
-type createAgentTokenResponse struct {
-	agentTokenResponse
+// createConnectorTokenResponse includes the plaintext token, shown only once at creation.
+type createConnectorTokenResponse struct {
+	connectorTokenResponse
 	Token string `json:"token"`
 }
 
-// MaxAgentTokenDays caps an agent token's expiry well below where days in
+// MaxConnectorTokenDays caps a connector token's expiry well below where days in
 // hours overflow a time.Duration.
-const MaxAgentTokenDays = 3650
+const MaxConnectorTokenDays = 3650
 
-// HandleCreateAgentToken generates a new agent token for a cluster, creating
+// HandleCreateConnectorToken generates a new connector token for a cluster, creating
 // the cluster record if it does not yet exist. The plaintext token is returned
 // once and never stored.
-func (h *AdminHandlers) HandleCreateAgentToken(c *gin.Context) {
-	var req createAgentTokenRequest
+func (h *AdminHandlers) HandleCreateConnectorToken(c *gin.Context) {
+	var req createConnectorTokenRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 		return
 	}
-	if req.ExpiresInDays < 0 || req.ExpiresInDays > MaxAgentTokenDays {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("expires_in_days must be between 1 and %d days, or 0 or left out for a token that never expires", MaxAgentTokenDays)})
+	if req.ExpiresInDays < 0 || req.ExpiresInDays > MaxConnectorTokenDays {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("expires_in_days must be between 1 and %d days, or 0 or left out for a token that never expires", MaxConnectorTokenDays)})
 		return
 	}
 
@@ -92,7 +92,7 @@ func (h *AdminHandlers) HandleCreateAgentToken(c *gin.Context) {
 		return
 	}
 
-	plaintext, prefix, err := generateAgentToken()
+	plaintext, prefix, err := generateConnectorToken()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
@@ -104,26 +104,26 @@ func (h *AdminHandlers) HandleCreateAgentToken(c *gin.Context) {
 		expiresAt = &exp
 	}
 
-	token := &AgentToken{
+	token := &ConnectorToken{
 		ClusterID:   cluster.ID,
-		TokenHash:   hashAgentToken(h.pepper, plaintext),
+		TokenHash:   hashConnectorToken(h.pepper, plaintext),
 		TokenPrefix: prefix,
 		Description: req.Description,
 		ExpiresAt:   expiresAt,
 	}
-	if err := h.store.CreateAgentToken(ctx, token); err != nil {
+	if err := h.store.CreateConnectorToken(ctx, token); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
 
-	c.JSON(http.StatusCreated, createAgentTokenResponse{
-		agentTokenResponse: toAgentTokenResponse(token, cluster.Name),
-		Token:              plaintext,
+	c.JSON(http.StatusCreated, createConnectorTokenResponse{
+		connectorTokenResponse: toConnectorTokenResponse(token, cluster.Name),
+		Token:                  plaintext,
 	})
 }
 
-// HandleListAgentTokens lists agent tokens, optionally filtered by ?cluster=<name>.
-func (h *AdminHandlers) HandleListAgentTokens(c *gin.Context) {
+// HandleListConnectorTokens lists connector tokens, optionally filtered by ?cluster=<name>.
+func (h *AdminHandlers) HandleListConnectorTokens(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	if name := c.Query("cluster"); name != "" {
@@ -133,15 +133,15 @@ func (h *AdminHandlers) HandleListAgentTokens(c *gin.Context) {
 			return
 		}
 		if cluster == nil {
-			c.JSON(http.StatusOK, gin.H{"tokens": []agentTokenResponse{}})
+			c.JSON(http.StatusOK, gin.H{"tokens": []connectorTokenResponse{}})
 			return
 		}
-		tokens, err := h.store.ListAgentTokensByCluster(ctx, cluster.ID)
+		tokens, err := h.store.ListConnectorTokensByCluster(ctx, cluster.ID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"tokens": toAgentTokenResponses(tokens, cluster.Name)})
+		c.JSON(http.StatusOK, gin.H{"tokens": toConnectorTokenResponses(tokens, cluster.Name)})
 		return
 	}
 
@@ -150,14 +150,14 @@ func (h *AdminHandlers) HandleListAgentTokens(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
-	out := []agentTokenResponse{}
+	out := []connectorTokenResponse{}
 	for _, cluster := range clusters {
-		tokens, err := h.store.ListAgentTokensByCluster(ctx, cluster.ID)
+		tokens, err := h.store.ListConnectorTokensByCluster(ctx, cluster.ID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 			return
 		}
-		out = append(out, toAgentTokenResponses(tokens, cluster.Name)...)
+		out = append(out, toConnectorTokenResponses(tokens, cluster.Name)...)
 	}
 	c.JSON(http.StatusOK, gin.H{"tokens": out})
 }
@@ -602,12 +602,12 @@ func parseTimeParam(s string) (*time.Time, error) {
 	return &t, nil
 }
 
-// HandleRevokeAgentToken revokes an agent token by ID. Revocation is
+// HandleRevokeConnectorToken revokes a connector token by ID. Revocation is
 // idempotent; an unknown ID is 404 so a mistyped one is not reported revoked.
-func (h *AdminHandlers) HandleRevokeAgentToken(c *gin.Context) {
+func (h *AdminHandlers) HandleRevokeConnectorToken(c *gin.Context) {
 	id := c.Param("id")
-	err := h.store.RevokeAgentToken(c.Request.Context(), id)
-	if errors.Is(err, ErrAgentTokenNotFound) {
+	err := h.store.RevokeConnectorToken(c.Request.Context(), id)
+	if errors.Is(err, ErrConnectorTokenNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "token not found"})
 		return
 	}
@@ -615,8 +615,8 @@ func (h *AdminHandlers) HandleRevokeAgentToken(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
-	dropped := h.agents.DropByToken(id)
-	log.Printf("Agent token %s revoked: %d connected agent(s) dropped", id, len(dropped))
+	dropped := h.connectors.DropByToken(id)
+	log.Printf("Connector token %s revoked: %d connected connector(s) dropped", id, len(dropped))
 	c.JSON(http.StatusOK, gin.H{"message": "token revoked"})
 }
 
@@ -635,18 +635,18 @@ func (h *AdminHandlers) findOrCreateCluster(ctx context.Context, name string) (*
 	return cluster, nil
 }
 
-// generateAgentToken returns a new plaintext token and its display prefix.
-func generateAgentToken() (plaintext, prefix string, err error) {
+// generateConnectorToken returns a new plaintext token and its display prefix.
+func generateConnectorToken() (plaintext, prefix string, err error) {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
 		return "", "", fmt.Errorf("generating token: %w", err)
 	}
-	plaintext = "kbat_" + hex.EncodeToString(b)
-	return plaintext, plaintext[:agentTokenPrefixLen], nil
+	plaintext = "kbc_" + hex.EncodeToString(b)
+	return plaintext, plaintext[:connectorTokenPrefixLen], nil
 }
 
-func toAgentTokenResponse(t *AgentToken, clusterName string) agentTokenResponse {
-	return agentTokenResponse{
+func toConnectorTokenResponse(t *ConnectorToken, clusterName string) connectorTokenResponse {
+	return connectorTokenResponse{
 		ID:          t.ID,
 		ClusterName: clusterName,
 		TokenPrefix: t.TokenPrefix,
@@ -658,10 +658,10 @@ func toAgentTokenResponse(t *AgentToken, clusterName string) agentTokenResponse 
 	}
 }
 
-func toAgentTokenResponses(tokens []*AgentToken, clusterName string) []agentTokenResponse {
-	out := make([]agentTokenResponse, 0, len(tokens))
+func toConnectorTokenResponses(tokens []*ConnectorToken, clusterName string) []connectorTokenResponse {
+	out := make([]connectorTokenResponse, 0, len(tokens))
 	for _, t := range tokens {
-		out = append(out, toAgentTokenResponse(t, clusterName))
+		out = append(out, toConnectorTokenResponse(t, clusterName))
 	}
 	return out
 }

@@ -258,13 +258,13 @@ func TestControlPlaneClient_ExecCommand_ClusterNotFound(t *testing.T) {
 func TestControlPlaneClient_ExecCommand_Disconnected(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte(`{"error":"cluster agent is disconnected"}`))
+		w.Write([]byte(`{"error":"cluster connector is disconnected"}`))
 	}))
 	defer server.Close()
 
 	client := NewControlPlaneClient(server.URL)
 	_, err := client.ExecCommand("prod", []string{"get", "pods"}, "", 30)
-	if err == nil || err.Error() != `cluster "prod": agent is disconnected` {
+	if err == nil || err.Error() != `cluster "prod": connector is disconnected` {
 		t.Fatalf("err = %v, want the disconnected message", err)
 	}
 }
@@ -332,9 +332,9 @@ func TestControlPlaneClient_ExecCommand_WithNamespace(t *testing.T) {
 	}
 }
 
-func TestControlPlaneClient_CreateAgentToken(t *testing.T) {
+func TestControlPlaneClient_CreateConnectorToken(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/admin/agent-tokens" {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/admin/connector-tokens" {
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 		}
 		w.WriteHeader(http.StatusCreated)
@@ -345,7 +345,7 @@ func TestControlPlaneClient_CreateAgentToken(t *testing.T) {
 	}))
 	defer server.Close()
 
-	tok, err := NewControlPlaneClient(server.URL).CreateAgentToken("prod", "ci token", 90)
+	tok, err := NewControlPlaneClient(server.URL).CreateConnectorToken("prod", "ci token", 90)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -354,7 +354,7 @@ func TestControlPlaneClient_CreateAgentToken(t *testing.T) {
 	}
 }
 
-func TestControlPlaneClient_ListAgentTokens(t *testing.T) {
+func TestControlPlaneClient_ListConnectorTokens(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("cluster") != "prod" {
 			t.Errorf("expected cluster filter, got %q", r.URL.RawQuery)
@@ -365,7 +365,7 @@ func TestControlPlaneClient_ListAgentTokens(t *testing.T) {
 	}))
 	defer server.Close()
 
-	tokens, err := NewControlPlaneClient(server.URL).ListAgentTokens("prod")
+	tokens, err := NewControlPlaneClient(server.URL).ListConnectorTokens("prod")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -374,21 +374,21 @@ func TestControlPlaneClient_ListAgentTokens(t *testing.T) {
 	}
 }
 
-func TestControlPlaneClient_RevokeAgentToken(t *testing.T) {
+func TestControlPlaneClient_RevokeConnectorToken(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodDelete || r.URL.Path != "/api/v1/admin/agent-tokens/tok-1" {
+		if r.Method != http.MethodDelete || r.URL.Path != "/api/v1/admin/connector-tokens/tok-1" {
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
 
-	if err := NewControlPlaneClient(server.URL).RevokeAgentToken("tok-1"); err != nil {
+	if err := NewControlPlaneClient(server.URL).RevokeConnectorToken("tok-1"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
-// kb admin agent-tokens revoke <unknown id> prints "Error: token not found".
+// kb admin connector-tokens revoke <unknown id> prints "Error: token not found".
 func TestRunAdminTokensRevoke_NotFound(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)

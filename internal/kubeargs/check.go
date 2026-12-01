@@ -1,4 +1,4 @@
-// Package kubeargs refuses kubectl arguments the agent must not run.
+// Package kubeargs refuses kubectl arguments the connector must not run.
 package kubeargs
 
 import (
@@ -47,17 +47,17 @@ func connErr(flag string) error {
 }
 
 func fileErr(flag string) error {
-	return fmt.Errorf("flag %s is not allowed: the agent does not read local files; build the object locally with 'kubectl create ... --dry-run=client -o yaml' and send it with 'kb apply -f -'", flag)
+	return fmt.Errorf("flag %s is not allowed: the connector does not read local files; build the object locally with 'kubectl create ... --dry-run=client -o yaml' and send it with 'kb apply -f -'", flag)
 }
 
 // outputFileErr refuses -o <kind>-file=... with the inline form that would work.
 func outputFileErr(flag, val string) error {
 	kind, _, _ := strings.Cut(strings.TrimPrefix(val, "="), "=")
-	return fmt.Errorf("flag %s %s is not allowed: the agent does not read local files; write the template inline with -o %s='...'", flag, kind, strings.TrimSuffix(kind, "-file"))
+	return fmt.Errorf("flag %s %s is not allowed: the connector does not read local files; write the template inline with -o %s='...'", flag, kind, strings.TrimSuffix(kind, "-file"))
 }
 
 // Check refuses kubectl arguments that change the connection, read local files,
-// or run verbs that act on the agent's own environment. It never parses manifests.
+// or run verbs that act on the connector's own environment. It never parses manifests.
 // A "--" a flag could take as its value is refused for every verb, since the policy reads the
 // namespace only before a real "--". A real "--" ends the check only for a container-command verb.
 func Check(args []string) error {
@@ -180,7 +180,7 @@ func checkLongFlag(tok, next string) error {
 
 func checkFilename(val string) error {
 	if val != "-" {
-		return fmt.Errorf(`-f only accepts "-" on the agent: the kb CLI uploads local files and URLs`)
+		return fmt.Errorf(`-f only accepts "-" on the connector: the kb CLI uploads local files and URLs`)
 	}
 	return nil
 }

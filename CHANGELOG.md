@@ -42,10 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   allow, from the new `GET /api/v1/me`.
 - **`-o json`** on `kb clusters list`, `kb status`, `kb whoami`,
   `kb admin users list` and `create`, `kb admin users token rotate`,
-  `kb admin agent-tokens list`, `kb admin audit` and `kb admin rbac status`.
+  `kb admin connector-tokens list`, `kb admin audit` and `kb admin rbac status`.
 - **The console manages users and tokens.** The Users screen creates a person
-  or an AI agent, rotates and revokes user tokens and deletes users; the Agent
-  Tokens screen creates and revokes agent tokens. A new token is shown once.
+  or an AI agent, rotates and revokes user tokens and deletes users; the Connector
+  Tokens screen creates and revokes connector tokens. A new token is shown once.
   The token dialog opens as soon as the token is created and stays until the
   admin closes it, also when the list fails to reload or the session ends. A
   user token expiring within 7 days is flagged.
@@ -55,16 +55,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A one-shot command that times out exits 15**, and is audited as
-  `timeout`, whether the agent killed it or never answered. It used to exit 1
+  `timeout`, whether the connector killed it or never answered. It used to exit 1
   and was audited as `failed`. kubectl's output from before the timeout is
   not returned.
-- **A refusal by the agent's loopback proxy is a refusal.** A one-shot command
+- **A refusal by the connector's loopback proxy is a refusal.** A one-shot command
   into a protected namespace, a cluster-wide secrets read, the node proxy or
   `create token` now prints `Error: <reason>` and exits 13; it used to print
   kubectl's `Error from server (Forbidden)` and exit 1. Inside a stream it
   still looks like kubectl's own failure.
 - **A local error in `kb` exits 10**, not 1.
-- **A command whose agent went away mid-command exits 14**
+- **A command whose connector went away mid-command exits 14**
   (`cluster_unavailable`).
 - **`kb edit` needs a terminal**, and says to use `kb apply -f -` without one.
   `kb exec -it` with no terminal on stdin runs as `-i` with a warning, and
@@ -87,9 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **User tokens and agent tokens never cross.** The API, by lookup, refuses an
-  agent token as a sign-in, `kb` refuses one in `KBRIDGE_TOKEN` before
-  sending anything, and an agent's registration refuses a user token; each
+- **User tokens and connector tokens never cross.** The API, by lookup, refuses a
+  connector token as a sign-in, `kb` refuses one in `KBRIDGE_TOKEN` before
+  sending anything, and a connector's registration refuses a user token; each
   refusal says which kind of token it saw. A token user cannot sign in with a
   password, refresh a session, change a password, use the console or
   `/api/v1/admin/*`, or create tokens. Every bad user token gets the same
@@ -101,10 +101,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it sets one: creating a user, `PUT /api/v1/admin/users/{id}` and
   change-password. An empty or shorter one is a `400`. The bootstrap
   `admin_password` still only gets a startup warning below 8 characters.
-- **`POST /api/v1/admin/agent-tokens` refuses a negative `expires_in_days`**,
+- **`POST /api/v1/admin/connector-tokens` refuses a negative `expires_in_days`**,
   which used to mean a token that never expires, and one above 3650, which
   could overflow into a token born expired. `kb` now sends any non-zero
-  `--expires-in-days` (agent-token create, user create, token rotate), so a
+  `--expires-in-days` (connector-token create, user create, token rotate), so a
   negative value is refused instead of silently meaning "never" or the
   default.
 

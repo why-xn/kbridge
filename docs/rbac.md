@@ -5,7 +5,7 @@ and who they apply to. The file is pointed to by `rbac.policy_file` in
 `control-plane.yaml`. A change to the mounted file, or a `SIGHUP`, reloads it in
 place within 10 s of reaching the disk; a change through Helm restarts the
 control plane, and `kb` fails for about a minute while the old pod stops and
-the agent reconnects — see
+the connector reconnects — see
 [Reloading](#reloading) below. When `rbac.policy_file` is empty, enforcement is
 disabled and every authenticated user is allowed.
 
@@ -25,7 +25,7 @@ roles:
         namespaces: ["<pattern>", ...]
         resources:  ["<pattern>", ...]
         verbs:      ["<verb>", ...]   # or ["*"]
-    clusterAccess:                    # optional: what the agent binds in the cluster
+    clusterAccess:                    # optional: what the connector binds in the cluster
       - clusters:    ["<pattern>", ...]
         clusterRole: <ClusterRole name>
         namespaces:  ["<namespace>", ...]   # or clusterWide: true, not both
@@ -143,7 +143,7 @@ here it holds read-only `viewer`, keeps `kb admin`, and loses write access.
 same request again as the user `kbridge:<email>` (see
 [security.md](security.md#two-layer-authorization)), so that user also needs
 Kubernetes RBAC. `clusterAccess` says what that RBAC is, and each cluster's
-agent creates and maintains it.
+connector creates and maintains it.
 
 ```yaml
 roles:
@@ -169,15 +169,15 @@ roles:
 |-------|---------|
 | `clusters` | Patterns (with `*`) for the clusters this entry applies to |
 | `clusterRole` | An existing ClusterRole to bind, such as `view` or `edit`. Required |
-| `namespaces` | Literal namespace names (no patterns). One RoleBinding per namespace. Each must already exist in the target cluster; the agent does not create it |
+| `namespaces` | Literal namespace names (no patterns). One RoleBinding per namespace. Each must already exist in the target cluster; the connector does not create it |
 | `clusterWide` | `true` for one ClusterRoleBinding instead. Exactly one of `namespaces` or `clusterWide` must be set; the policy fails to load otherwise |
 
-What the agent creates:
+What the connector creates:
 
 - **Name:** `kbridge-<role>-<clusterRole>`, e.g. `kbridge-developer-edit` as a
   RoleBinding in `team-a` and `kbridge-viewer-view` as a ClusterRoleBinding.
   The name must be a valid Kubernetes name, so a role name with capitals or
-  underscores, or a ClusterRole such as `system:...`, is refused by the agent
+  underscores, or a ClusterRole such as `system:...`, is refused by the connector
   (`name is not a valid kubernetes name`).
 - **Subjects:** the users `kbridge:<email>` of every active kbridge user who
   holds the role, through a binding or, when no binding matches them,
@@ -185,45 +185,45 @@ What the agent creates:
   users that exist in kbridge; creating, disabling or deleting a user changes
   the binding. Unbound users, who hold the role through `default`, get its
   `clusterAccess` too, so keep the default role's `clusterAccess` narrow.
-- **Label:** `app.kubernetes.io/managed-by=kbridge`. The agent deletes labelled
+- **Label:** `app.kubernetes.io/managed-by=kbridge`. The connector deletes labelled
   `kbridge-` bindings that policy no longer asks for, and never touches a
   binding without the label (an unlabelled one with the same name is reported
   as `exists and is not managed by kbridge`).
 
-What the agent refuses, reported per binding in `kb admin rbac status`:
+What the connector refuses, reported per binding in `kb admin rbac status`:
 
 - a namespace that does not exist in the cluster, reported as
   `binding kbridge-developer-edit: reading namespace "team-a": ... 404 namespaces "team-a" not found`
   for a ClusterRole other than `view`, and as
   `... /namespaces/team-b/rolebindings: 404 namespaces "team-b" not found` for
   `view`. Create it (`kubectl create namespace <ns>`, labelled as below for
-  anything but `view`) and the agent binds on its next sync;
+  anything but `view`) and the connector binds on its next sync;
 - any namespace it protects: its own (release) namespace and the chart's
-  `protectedNamespaces` (`namespace "<ns>" is reserved for the kbridge agent`);
+  `protectedNamespaces` (`namespace "<ns>" is reserved for the kbridge connector`);
 - a name without the `kbridge-` prefix, or a subject that is not a `kbridge:`
   user;
 - anything above the chart's `accessCeiling`: Kubernetes answers `403` for a
-  ClusterRole, namespace or cluster-wide binding the agent's ServiceAccount
+  ClusterRole, namespace or cluster-wide binding the connector's ServiceAccount
   may not grant. A ClusterRole outside `accessCeiling.clusterRoles` is
   reported as `binding <name>: clusterRole <clusterRole> is outside this
-  cluster's accessCeiling (agent chart value accessCeiling.clusterRoles); ask
+  cluster's accessCeiling (connector chart value accessCeiling.clusterRoles); ask
   the cluster owner to raise it`. See [operations.md](operations.md#rbac-sync);
 - any ClusterRole other than `view` in a namespace that does not enforce Pod
   Security `baseline` or `restricted`. A role that can create pods could mount
-  the node's disk with a `hostPath` pod and read the agent's token there. The
-  agent reads the namespace's `pod-security.kubernetes.io/enforce` label before
+  the node's disk with a `hostPath` pod and read the connector's token there. The
+  connector reads the namespace's `pod-security.kubernetes.io/enforce` label before
   it writes the binding; `privileged`, no label, or a level set only on `warn`
   or `audit` is refused with
   `namespace "<ns>" must enforce pod-security baseline or restricted before <clusterRole> can be granted there`.
-  Label the namespace and the agent binds on its next sync (within the chart's
+  Label the namespace and the connector binds on its next sync (within the chart's
   `sync.interval`, 60s by default):
 
   ```bash
   kubectl label ns <ns> pod-security.kubernetes.io/enforce=baseline
   ```
 
-  If a namespace stops enforcing, the agent deletes the binding it made there
-  on its next sync and reports the same refusal. A namespace the agent may not
+  If a namespace stops enforcing, the connector deletes the binding it made there
+  on its next sync and reports the same refusal. A namespace the connector may not
   read (403) or that is gone (404) also loses the binding, reported as the read
   error (`reading namespace "<ns>": ...`). Any other read failure, such as an
   API server outage, leaves the binding as it is and reports the error.
@@ -232,7 +232,7 @@ What the agent refuses, reported per binding in `kb admin rbac status`:
   checked; see [security.md](security.md#known-limits).
 
 A ClusterRoleBinding covers every namespace, including the protected ones. The
-agent's proxy refuses every request whose path names a protected namespace,
+connector's proxy refuses every request whose path names a protected namespace,
 and the cluster-wide Secret list, but a cluster-wide list of other kinds still
 includes their objects: `kb get pods -A` lists the pods in protected
 namespaces too.
@@ -252,7 +252,7 @@ restart:
   and a `helm upgrade` that changes `rbac.policy` restarts the control plane
   (`Recreate`), so the new policy applies once the new pod is ready; `kb`
   fails for about a minute in between (the old pod's shutdown grace, then the
-  agent reconnecting). Keep the other values when you upgrade, because a plain
+  connector reconnecting). Keep the other values when you upgrade, because a plain
   `helm upgrade` resets everything passed with `--set` at install, secrets
   included:
 
@@ -290,5 +290,5 @@ reloads the same way as a file, and the next `helm upgrade` overwrites it.
 - `default` applies only to users no binding matches; a bound user does not
   inherit it. Keep it least-privilege (or omit it to deny unbound users
   entirely).
-- A policy change reaches each cluster within one agent heartbeat (30s) plus a
+- A policy change reaches each cluster within one connector heartbeat (30s) plus a
   reconcile; `kb admin rbac status` shows when it has.

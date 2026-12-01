@@ -20,16 +20,16 @@ const (
 	CommandStatusTimeout   CommandStatus = "timeout"
 )
 
-// PendingCommand represents a command waiting to be executed by an agent.
+// PendingCommand represents a command waiting to be executed by a connector.
 type PendingCommand struct {
 	RequestID      string
-	AgentID        string
+	ConnectorID    string
 	ClusterName    string
 	Command        []string
 	Namespace      string
 	TimeoutSeconds int32
 	Stdin          []byte
-	User           string // email of the requesting user; the agent runs the command as them
+	User           string // email of the requesting user; the connector runs the command as them
 	CreatedAt      time.Time
 	Status         CommandStatus
 
@@ -48,11 +48,11 @@ type CommandResult struct {
 	// TimedOut and RefusedReason say why a command did not run to its own end.
 	TimedOut      bool
 	RefusedReason string
-	// AgentGone is set when the agent went away before answering.
-	AgentGone bool
+	// ConnectorGone is set when the connector went away before answering.
+	ConnectorGone bool
 }
 
-// CommandQueue manages pending commands for agents.
+// CommandQueue manages pending commands for connectors.
 type CommandQueue struct {
 	mu       sync.RWMutex
 	commands map[string]*PendingCommand // keyed by request ID
@@ -66,7 +66,7 @@ func NewCommandQueue() *CommandQueue {
 }
 
 // Enqueue adds a new command to the queue and returns its request ID.
-func (q *CommandQueue) Enqueue(agentID, clusterName, user string, command []string, namespace string, timeoutSeconds int32, stdin []byte) (string, error) {
+func (q *CommandQueue) Enqueue(connectorID, clusterName, user string, command []string, namespace string, timeoutSeconds int32, stdin []byte) (string, error) {
 	requestID, err := generateRequestID()
 	if err != nil {
 		return "", fmt.Errorf("generating request ID: %w", err)
@@ -74,7 +74,7 @@ func (q *CommandQueue) Enqueue(agentID, clusterName, user string, command []stri
 
 	cmd := &PendingCommand{
 		RequestID:      requestID,
-		AgentID:        agentID,
+		ConnectorID:    connectorID,
 		ClusterName:    clusterName,
 		Command:        command,
 		Namespace:      namespace,
@@ -101,30 +101,30 @@ func (q *CommandQueue) Get(requestID string) (*PendingCommand, bool) {
 	return cmd, exists
 }
 
-// GetPendingForAgent returns pending commands for a specific agent.
-func (q *CommandQueue) GetPendingForAgent(agentID string) []*PendingCommand {
+// GetPendingForConnector returns pending commands for a specific connector.
+func (q *CommandQueue) GetPendingForConnector(connectorID string) []*PendingCommand {
 	q.mu.RLock()
 	defer q.mu.RUnlock()
 
 	var pending []*PendingCommand
 	for _, cmd := range q.commands {
-		if cmd.AgentID == agentID && cmd.Status == CommandStatusPending {
+		if cmd.ConnectorID == connectorID && cmd.Status == CommandStatusPending {
 			pending = append(pending, cmd)
 		}
 	}
 	return pending
 }
 
-// Reassign moves commands still waiting for pickup from one agent to another,
-// so requests queued for an agent that was just replaced are not stranded.
-// Commands the old agent already picked up stay with it. Returns how many moved.
-func (q *CommandQueue) Reassign(fromAgentID, toAgentID string) int {
+// Reassign moves commands still waiting for pickup from one connector to another,
+// so requests queued for a connector that was just replaced are not stranded.
+// Commands the old connector already picked up stay with it. Returns how many moved.
+func (q *CommandQueue) Reassign(fromConnectorID, toConnectorID string) int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	moved := 0
 	for _, cmd := range q.commands {
-		if cmd.AgentID == fromAgentID && cmd.Status == CommandStatusPending {
-			cmd.AgentID = toAgentID
+		if cmd.ConnectorID == fromConnectorID && cmd.Status == CommandStatusPending {
+			cmd.ConnectorID = toConnectorID
 			moved++
 		}
 	}
@@ -171,7 +171,7 @@ func (q *CommandQueue) Fail(requestID string, errorMessage string) bool {
 	return q.fail(requestID, errorMessage, false)
 }
 
-func (q *CommandQueue) fail(requestID, errorMessage string, agentGone bool) bool {
+func (q *CommandQueue) fail(requestID, errorMessage string, connectorGone bool) bool {
 	q.mu.Lock()
 	cmd, exists := q.commands[requestID]
 	if !exists {
@@ -183,11 +183,11 @@ func (q *CommandQueue) fail(requestID, errorMessage string, agentGone bool) bool
 	q.mu.Unlock()
 
 	result := &CommandResult{
-		RequestID:    requestID,
-		ErrorMessage: errorMessage,
-		ExitCode:     -1,
-		Completed:    true,
-		AgentGone:    agentGone,
+		RequestID:     requestID,
+		ErrorMessage:  errorMessage,
+		ExitCode:      -1,
+		Completed:     true,
+		ConnectorGone: connectorGone,
 	}
 
 	// Send result to waiting channel (non-blocking)
@@ -199,13 +199,13 @@ func (q *CommandQueue) fail(requestID, errorMessage string, agentGone bool) bool
 	return true
 }
 
-// FailForAgent fails every pending or running command of an agent, so callers
+// FailForConnector fails every pending or running command of a connector, so callers
 // stop waiting for one that is gone. Returns how many it failed.
-func (q *CommandQueue) FailForAgent(agentID, msg string) int {
+func (q *CommandQueue) FailForConnector(connectorID, msg string) int {
 	q.mu.RLock()
 	var ids []string
 	for id, cmd := range q.commands {
-		if cmd.AgentID == agentID && (cmd.Status == CommandStatusPending || cmd.Status == CommandStatusRunning) {
+		if cmd.ConnectorID == connectorID && (cmd.Status == CommandStatusPending || cmd.Status == CommandStatusRunning) {
 			ids = append(ids, id)
 		}
 	}

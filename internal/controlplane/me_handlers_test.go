@@ -19,7 +19,7 @@ func newMeServer(t *testing.T, policy *PolicyEngine) (srv *HTTPServer, alice, bo
 	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
 	ah := NewAdminHandlers(store, testPepper, nil)
 	ah.SetPolicy(policy)
-	srv = NewHTTPServer(NewAgentStore(), NewCommandQueue(), NewAuthHandlers(store, jm, time.Hour), ah, policy, nil, nil, jm)
+	srv = NewHTTPServer(NewConnectorStore(), NewCommandQueue(), NewAuthHandlers(store, jm, time.Hour), ah, policy, nil, nil, jm)
 	a := &User{Email: "alice@corp.com", Name: "Alice", PasswordHash: "h", IsActive: true, SignIn: SignInPassword}
 	b := &User{Email: "bot@dev.corp.com", Name: "Bot", PasswordHash: "h", IsActive: true, SignIn: SignInToken}
 	for _, u := range []*User{a, b} {

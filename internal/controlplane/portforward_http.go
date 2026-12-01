@@ -12,7 +12,7 @@ import (
 )
 
 // runPortForwardBridge relays a port-forward session between the CLI (frames in,
-// frames out) and the agent (via the SessionManager). Transport-agnostic for
+// frames out) and the connector (via the SessionManager). Transport-agnostic for
 // pipe testing. Returns the final session error message ("" on clean end).
 func runPortForwardBridge(ctx context.Context, upstream io.Reader, downstream io.Writer, sess *Session, sm *SessionManager, flush func()) string {
 	go func() {
@@ -96,15 +96,15 @@ func (s *HTTPServer) handlePortForward(c *gin.Context) {
 	}
 
 	req := ExecRequest{Command: []string{"port-forward", pod}, Namespace: namespace}
-	agent, ok := s.connectedAgent(c, clusterName, req)
+	connector, ok := s.connectedConnector(c, clusterName, req)
 	if !ok {
 		return
 	}
-	if !requireImpersonation(c, agent) || !s.authorizeExec(c, clusterName, &req) {
+	if !requireImpersonation(c, connector) || !s.authorizeExec(c, clusterName, &req) {
 		return
 	}
 
-	sess, err := s.sessions.StartPortForward(agent.ID, req.User, pod, namespace, ports)
+	sess, err := s.sessions.StartPortForward(connector.ID, req.User, pod, namespace, ports)
 	if err != nil {
 		if err == ErrTooManyStreams {
 			respondError(c, http.StatusTooManyRequests, KindUnavailable, "too many concurrent streams")

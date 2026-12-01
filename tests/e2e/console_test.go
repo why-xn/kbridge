@@ -13,7 +13,7 @@ import (
 )
 
 // TestConsole covers the admin console and the API calls it makes, against the
-// real control plane and agent.
+// real control plane and connector.
 func TestConsole(t *testing.T) {
 	base := *controlPlaneURL
 
@@ -125,7 +125,7 @@ func TestConsole(t *testing.T) {
 	})
 
 	t.Run("token user: create, rotate, revoke", consoleTokenUser)
-	t.Run("agent token: create and revoke", consoleAgentToken)
+	t.Run("connector token: create and revoke", consoleConnectorToken)
 	t.Run("roles lists the policy", consoleRoles)
 	t.Run("a non-admin cannot use the console", consoleNonAdmin)
 }
@@ -147,7 +147,7 @@ func consoleTokenUser(t *testing.T) {
 		t.Fatalf("create: want a kbu_ token, got %v %s", err, body)
 	}
 	defer doJSON(t, http.MethodDelete, usersURL+"/"+created.ID, authToken, nil)
-	// The cluster grants a new user nothing until the agent's next binding sync.
+	// The cluster grants a new user nothing until the connector's next binding sync.
 	if !poll(syncWait, func() bool { return tokenRunsGetPods(t, created.Token) }) {
 		t.Fatalf("the new token cannot run kb get pods after %s", syncWait)
 	}
@@ -180,9 +180,9 @@ func tokenRunsGetPods(t *testing.T, token string) bool {
 	return code == 0
 }
 
-// consoleAgentToken makes the calls the Agent Tokens screen makes.
-func consoleAgentToken(t *testing.T) {
-	tokensURL := *controlPlaneURL + "/api/v1/admin/agent-tokens"
+// consoleConnectorToken makes the calls the Connector Tokens screen makes.
+func consoleConnectorToken(t *testing.T) {
+	tokensURL := *controlPlaneURL + "/api/v1/admin/connector-tokens"
 	cluster := fmt.Sprintf("e2e-console-%d", time.Now().Unix())
 	body, code := doJSON(t, http.MethodPost, tokensURL, authToken,
 		map[string]any{"cluster_name": cluster, "description": "console e2e", "expires_in_days": 90})
