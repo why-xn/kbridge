@@ -147,8 +147,9 @@ func consoleTokenUser(t *testing.T) {
 		t.Fatalf("create: want a kbu_ token, got %v %s", err, body)
 	}
 	defer doJSON(t, http.MethodDelete, usersURL+"/"+created.ID, authToken, nil)
-	if !tokenRunsGetPods(t, created.Token) {
-		t.Fatal("the new token cannot run kb get pods")
+	// The cluster grants a new user nothing until the agent's next binding sync.
+	if !poll(syncWait, func() bool { return tokenRunsGetPods(t, created.Token) }) {
+		t.Fatalf("the new token cannot run kb get pods after %s", syncWait)
 	}
 	tokenURL := usersURL + "/" + created.ID + "/token"
 	body, code = doJSON(t, http.MethodPost, tokenURL, authToken, map[string]any{"expires_in_days": 30, "grace_hours": 24})
