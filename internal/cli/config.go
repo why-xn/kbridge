@@ -11,10 +11,10 @@ import (
 
 // Config keys
 const (
-	ConfigKeyControlPlaneURL     = "control_plane_url"
-	ConfigKeyCurrentCluster = "current_cluster"
-	ConfigKeyToken          = "token"
-	ConfigKeyRefreshToken   = "refresh_token"
+	ConfigKeyControlPlaneURL = "control_plane_url"
+	ConfigKeyCurrentCluster  = "current_cluster"
+	ConfigKeyToken           = "token"
+	ConfigKeyRefreshToken    = "refresh_token"
 	// ConfigKeyInsecure skips TLS certificate verification (development only).
 	ConfigKeyInsecure = "insecure_skip_verify"
 )
