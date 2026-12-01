@@ -24,7 +24,19 @@ status, whoami, clusters, and admin.
   kb clusters use prod      # management command
   kb admin users list       # management command
 
-Use 'kb kubectl ...' (or 'kb k ...') to force kubectl explicitly.`,
+Use 'kb kubectl ...' (or 'kb k ...') to force kubectl explicitly.
+
+Environment:
+  --cluster <name>        cluster for this command; beats KBRIDGE_CLUSTER
+  KBRIDGE_URL             control plane URL
+  KBRIDGE_TOKEN           user token for an AI agent or CI job: no kb login
+  KBRIDGE_TOKEN_FILE      file that holds the user token
+  KBRIDGE_CLUSTER         cluster for every command in this shell
+  KBRIDGE_CLI_CONFIG      config file, instead of ~/.kbridge/config.yaml
+  KBRIDGE_TIMEOUT         bound for one-shot commands, 1s to 5m
+  KBRIDGE_ERROR_FORMAT    json: a failure is one JSON object on stderr
+
+Running kb unattended: docs/agents.md.`,
 	Version: version.String(),
 	// Execute prints the error once; cobra would print it again with usage.
 	SilenceErrors: true,
