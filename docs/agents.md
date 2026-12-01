@@ -178,7 +178,8 @@ remote command's under `kb exec`.
 | 16 | `unavailable` | the control plane cannot be reached or failed | retry later |
 
 Set `KBRIDGE_ERROR_FORMAT=json` and a failure kbridge produced is one JSON
-object on stderr, and nothing else:
+object, the last line on stderr. Warning lines (a plain-http URL, `-t`
+without a terminal, an unreadable config file) may come before it:
 
 ```bash
 KBRIDGE_ERROR_FORMAT=json kb delete pod x -n default

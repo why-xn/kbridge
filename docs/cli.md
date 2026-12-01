@@ -401,8 +401,9 @@ fails or a manifest file that does not parse, also exits 10: `kb` could not run
 the command locally. Read the message and fix the command; do not retry it
 unchanged.
 
-`KBRIDGE_ERROR_FORMAT=json` prints such a failure as one JSON object on stderr,
-`{"error":{"kind":"denied","message":"...","retryable":false}}`. A remote
+`KBRIDGE_ERROR_FORMAT=json` prints such a failure as one JSON object, the last
+line on stderr, `{"error":{"kind":"denied","message":"...","retryable":false}}`;
+warning lines may come before it. A remote
 command under `kb exec` can exit 10 to 16 on its own, and a refusal inside a
 stream exits 1 like the command's own failure; see
 [agents.md](agents.md#limits-to-know).

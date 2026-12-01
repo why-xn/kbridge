@@ -10,8 +10,8 @@ cluster credential, and you do not need one.
 - Name the cluster on every command with `--cluster <name>`, or set
   `KBRIDGE_CLUSTER`. `kb clusters list` shows the names.
 - Set `KBRIDGE_ERROR_FORMAT=json`, so that when kbridge stops a command you
-  get one JSON object on stderr:
-  `{"error":{"kind":"denied","message":"...","retryable":false}}`
+  get one JSON object as the last line of stderr (warning lines may come
+  before it): `{"error":{"kind":"denied","message":"...","retryable":false}}`
 
 Before you act, find out what you may do:
 
