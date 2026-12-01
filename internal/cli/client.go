@@ -450,8 +450,15 @@ func (c *ControlPlaneClient) ListConnectorTokens(cluster string) ([]ConnectorTok
 // errAdminRequired is the control plane's 403 for a caller who is not an admin.
 var errAdminRequired = &failure{kindDenied, "admin role required"}
 
-// serverError is a response the client has no better words for.
+// serverError is a response the client has no better words for: the API's
+// own message when the body has one, else the status and the raw body.
 func serverError(status int, body []byte) *failure {
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &e) == nil && e.Error != "" {
+		return httpFailure(status, body, e.Error)
+	}
 	return httpFailure(status, body, fmt.Sprintf("server returned %d: %s", status, string(body)))
 }
 
