@@ -182,6 +182,10 @@ func TestErrorKinds(t *testing.T) {
 			return f.result(f.exec(bg, "prod", []string{"get", "pods"}))
 		}, kindResult{code: 403, kind: KindRefused, msg: `namespace "kbridge" is reserved for the kbridge connector`,
 			auditState: AuditStatusDenied, auditMsg: `namespace "kbridge" is reserved for the kbridge connector`}},
+		{"window refused one path, kubectl still succeeded", func(t *testing.T, f *kindFixture) kindResult {
+			f.answer(CommandResult{ExitCode: 0, Stdout: []byte("ok"), RefusedReason: `namespace "kbridge" is reserved for the kbridge connector`})
+			return f.result(f.exec(bg, "prod", []string{"get", "pods"}))
+		}, kindResult{code: 200, auditState: AuditStatusSuccess}},
 		{"connector gone mid-command", func(t *testing.T, f *kindFixture) kindResult {
 			f.connectorGone(`cluster "prod": connector is disconnected`)
 			return f.result(f.exec(bg, "prod", []string{"get", "pods"}))

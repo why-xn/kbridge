@@ -408,7 +408,8 @@ func (s *HTTPServer) respondUnfinished(c *gin.Context, cluster string, req ExecR
 		msg := fmt.Sprintf("command timed out after %s", timeout)
 		s.recordExecAudit(c, cluster, req, AuditStatusTimeout, &exitCode, &durationMs, msg)
 		respondError(c, http.StatusGatewayTimeout, KindTimeout, msg)
-	case result.RefusedReason != "":
+	// A refused path that kubectl got past is not a failed command.
+	case result.RefusedReason != "" && exitCode != 0:
 		s.recordExecAudit(c, cluster, req, AuditStatusDenied, &exitCode, &durationMs, result.RefusedReason)
 		respondError(c, http.StatusForbidden, KindRefused, result.RefusedReason)
 	default:
