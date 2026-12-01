@@ -21,7 +21,7 @@ and OCI charts at `oci://ghcr.io/why-xn/charts`. Nothing is built locally.
 ## Version references
 
 One commit, `release: vX.Y.Z-alpha.N`, changes all of these. Find them with
-`grep -rn 'X.Y.Z-alpha.N' --include='*.md' --include='*.yaml' --include='*.sh' --include=Makefile .`
+`grep -rn 'X.Y.Z-alpha.N' --include='*.md' --include='*.yaml' --include='*.sh' --include='*.js' --include='*.py' --include=Makefile .`
 using the previous version without its `v`, so `Chart.yaml` `version` is caught too:
 
 - `CHANGELOG.md`: rename `[Unreleased]` to `[X.Y.Z-alpha.N] - YYYY-MM-DD`,
@@ -33,6 +33,10 @@ using the previous version without its `v`, so `Chart.yaml` `version` is caught 
   old images.
 - `README.md` status line, `install.sh` example, `Makefile` comment,
   `docs/installation.md`, `docs/operations.md`, `docs/production-install.md`.
+- `internal/controlplane/console/assets/app.js`, two pins: `DOCS` (the docs
+  link, with `v`) and the `helm install kbridge-connector ... --version` line
+  on the "Waiting for connector" screen (no `v`).
+- `docs/assets/architecture.py`, the version the diagram says it shows.
 
 ## Tag and ship
 
