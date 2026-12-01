@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -299,6 +300,46 @@ func TestExec_RefusesAgentWithoutImpersonation(t *testing.T) {
 			}
 			if len(queue.commands) != 0 || len(sm.sessions) != 0 {
 				t.Errorf("nothing may be routed: %d queued, %d sessions", len(queue.commands), len(sm.sessions))
+			}
+		})
+	}
+}
+
+func TestHTTPServer_UserTokenSignIn(t *testing.T) {
+	store := newTestStore(t)
+	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
+	srv := NewHTTPServer(NewAgentStore(), NewCommandQueue(), NewAuthHandlers(store, jm, time.Hour),
+		NewAdminHandlers(store, testPepper, nil), nil, nil, nil, jm)
+	user := &User{Email: "bot@x.io", Name: "bot", PasswordHash: "x", IsActive: true, SignIn: SignInToken}
+	if err := store.CreateUser(context.Background(), user); err != nil {
+		t.Fatal(err)
+	}
+	valid, _, err := NewUserTokens(store, testPepper).Issue(context.Background(), user.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedClusterToken(t, store, "prod", "kbat_0123456789abcdef", nil)
+	const invalid = `{"error":"invalid or expired token"}`
+	tests := []struct {
+		name     string
+		token    string
+		wantCode int
+		wantBody string
+	}{
+		{"valid user token", valid, http.StatusOK, ""},
+		{"unknown user token", "kbu_unknown", http.StatusUnauthorized, invalid},
+		{"bad jwt", "invalid.jwt.token", http.StatusUnauthorized, invalid},
+		{"connector token", "kbat_0123456789abcdef", http.StatusUnauthorized,
+			`{"error":"this is a connector token: it connects a cluster and cannot be used to sign in"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/clusters", nil)
+			req.Header.Set("Authorization", "Bearer "+tt.token)
+			w := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, req)
+			if w.Code != tt.wantCode || (tt.wantBody != "" && w.Body.String() != tt.wantBody) {
+				t.Fatalf("got %d %s, want %d %s", w.Code, w.Body.String(), tt.wantCode, tt.wantBody)
 			}
 		})
 	}

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log"
 	"time"
+
+	"github.com/why-xn/kbridge/internal/auth"
 )
 
 // User token limits.
@@ -149,6 +151,20 @@ func (t *UserTokens) Authenticate(ctx context.Context, plaintext string) (*User,
 	// Best-effort: a failed touch must not deny an otherwise valid token.
 	_ = t.store.TouchUserToken(ctx, tok.ID, t.now().UTC())
 	return user, nil
+}
+
+// AuthenticateToken signs in a user token for the HTTP middleware. A
+// connector token is marked so its message reaches the caller; every other
+// rejection stays the one generic error.
+func (t *UserTokens) AuthenticateToken(ctx context.Context, token string) (*auth.UserClaims, error) {
+	user, err := t.Authenticate(ctx, token)
+	if errors.Is(err, ErrConnectorTokenAsUser) {
+		return nil, &auth.WrongTokenKindError{Err: err}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &auth.UserClaims{UserID: user.ID, Email: user.Email, Name: user.Name, IsAdmin: user.IsAdmin, TokenOnly: true}, nil
 }
 
 // tokenUser checks the token and its user, returning the reason it is refused.

@@ -1,16 +1,33 @@
 package auth
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 const userContextKey = "user"
 
-// AuthMiddleware validates the JWT Bearer token from the Authorization header.
-func AuthMiddleware(jm *JWTManager) gin.HandlerFunc {
+// TokenAuthenticator signs in a user by a token that is not a JWT. It lives
+// here, not with the store, so auth does not import the control plane.
+type TokenAuthenticator interface {
+	AuthenticateToken(ctx context.Context, token string) (*UserClaims, error)
+}
+
+// WrongTokenKindError is a real token of a kind that cannot sign in. Its
+// message is shown to the caller, so it names the kind and nothing more.
+type WrongTokenKindError struct{ Err error }
+
+func (e *WrongTokenKindError) Error() string { return e.Err.Error() }
+func (e *WrongTokenKindError) Unwrap() error { return e.Err }
+
+// AuthMiddleware signs in the Bearer token from the Authorization header: a
+// JWT, or, when ta is set, any value that is not a JWT, such as a user token.
+func AuthMiddleware(jm *JWTManager, ta TokenAuthenticator) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		header := c.GetHeader("Authorization")
 		if header == "" {
@@ -24,8 +41,14 @@ func AuthMiddleware(jm *JWTManager) gin.HandlerFunc {
 			return
 		}
 
-		claims, err := jm.ValidateAccessToken(token)
+		claims, err := authenticate(c.Request.Context(), jm, ta, token)
+		var wrongKind *WrongTokenKindError
+		if errors.As(err, &wrongKind) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": wrongKind.Error()})
+			return
+		}
 		if err != nil {
+			// One body for every other reason, so a caller cannot tell why.
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token"})
 			return
 		}
@@ -33,6 +56,16 @@ func AuthMiddleware(jm *JWTManager) gin.HandlerFunc {
 		c.Set(userContextKey, claims)
 		c.Next()
 	}
+}
+
+// authenticate tries the token as a JWT, then offers a value that does not
+// parse as one to ta. An expired or forged JWT is never offered.
+func authenticate(ctx context.Context, jm *JWTManager, ta TokenAuthenticator, token string) (*UserClaims, error) {
+	claims, err := jm.ValidateAccessToken(token)
+	if err == nil || ta == nil || !errors.Is(err, jwt.ErrTokenMalformed) {
+		return claims, err
+	}
+	return ta.AuthenticateToken(ctx, token)
 }
 
 // AdminRequired checks that the authenticated user has the admin flag set.

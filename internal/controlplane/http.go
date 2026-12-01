@@ -84,6 +84,15 @@ func NewHTTPServer(agentStore *AgentStore, cmdQueue *CommandQueue, ah *AuthHandl
 	return s
 }
 
+// userTokens is the user token sign-in, or nil when the server has no store.
+// It returns the interface, not *UserTokens, so nil stays a nil interface.
+func (s *HTTPServer) userTokens() auth.TokenAuthenticator {
+	if s.adminHandlers == nil {
+		return nil
+	}
+	return NewUserTokens(s.adminHandlers.store, s.adminHandlers.pepper)
+}
+
 // Handler returns the HTTP handler for the server.
 func (s *HTTPServer) Handler() http.Handler {
 	return s.router
@@ -106,7 +115,7 @@ func (s *HTTPServer) setupRoutes() {
 	// Protected API routes
 	api := s.router.Group("/api/v1")
 	if s.jwtManager != nil {
-		api.Use(auth.AuthMiddleware(s.jwtManager))
+		api.Use(auth.AuthMiddleware(s.jwtManager, s.userTokens()))
 	}
 	{
 		api.GET("/clusters", s.handleListClusters)
