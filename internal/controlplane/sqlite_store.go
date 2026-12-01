@@ -511,10 +511,6 @@ func listUserTokens(ctx context.Context, c sqlConn, userID string) ([]*UserToken
 	return tokens, rows.Err()
 }
 
-func (s *SQLiteStore) SetUserTokenExpiry(ctx context.Context, id string, at time.Time) error {
-	return setUserTokenExpiry(ctx, s.db, id, at)
-}
-
 func setUserTokenExpiry(ctx context.Context, c sqlConn, id string, at time.Time) error {
 	_, err := c.ExecContext(ctx,
 		`UPDATE user_tokens SET expires_at = ? WHERE id = ?`, at.UTC().Format(timeFormat), id)

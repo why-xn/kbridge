@@ -763,7 +763,7 @@ func TestUserTokenStore(t *testing.T) {
 		{"set expiry and touch", func(t *testing.T) {
 			tok, _ := store.GetUserTokenByHash(ctx, "h1")
 			later := exp.Add(time.Hour)
-			if err := store.SetUserTokenExpiry(ctx, tok.ID, later); err != nil {
+			if err := setUserTokenExpiry(ctx, store.db, tok.ID, later); err != nil {
 				t.Fatal(err)
 			}
 			if err := store.TouchUserToken(ctx, tok.ID, exp); err != nil {

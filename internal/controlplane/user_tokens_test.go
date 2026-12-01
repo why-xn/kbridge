@@ -140,7 +140,7 @@ func TestRotate(t *testing.T) {
 		{"never outlives its own expiry", func(t *testing.T, f *tokenFixture) {
 			old := f.issue(t)
 			tok, _ := f.store.GetUserTokenByHash(ctx, hashConnectorToken(testPepper, old))
-			_ = f.store.SetUserTokenExpiry(ctx, tok.ID, f.clock.Add(time.Hour))
+			_ = setUserTokenExpiry(ctx, f.store.db, tok.ID, f.clock.Add(time.Hour))
 			start := f.clock
 			f.rotate(t, grace)
 			f.clock = start.Add(time.Hour + time.Second)
