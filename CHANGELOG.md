@@ -54,6 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The in-cluster component is now the connector.** The binary, image and
+  chart are `kbridge-connector`, the command is `kb admin connector-tokens`,
+  the API is `/api/v1/admin/connector-tokens`, and the console screen is
+  Connector Tokens. New connector tokens start with `kbc_`. The control plane
+  renames its token table on first start and keeps every token. Upgrading
+  lists every old name.
 - **A one-shot command that times out exits 15**, and is audited as
   `timeout`, whether the connector killed it or never answered. It used to exit 1
   and was audited as `failed`. kubectl's output from before the timeout is
@@ -111,6 +117,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrading from 0.3.1-alpha.1
 
 To be completed before the release. So far:
+
+- **The agent is now the connector; upgrade both sides together.** A v0.3.1
+  agent cannot talk to this control plane, and there are no aliases for the
+  old names. Upgrade the control plane, then in each cluster run
+  `helm uninstall kbridge-agent -n kbridge` and install the
+  `kbridge-connector` chart (see [docs/installation.md](docs/installation.md)).
+  Existing tokens keep working, `kbat_` ones included, or create one with
+  `kb admin connector-tokens create`. Renamed: `kb admin agent-tokens` to
+  `kb admin connector-tokens`, `/api/v1/admin/agent-tokens` to
+  `/api/v1/admin/connector-tokens`, `KBRIDGE_AGENT_TOKEN[_FILE]` to
+  `KBRIDGE_CONNECTOR_TOKEN[_FILE]`, `bootstrap.agent_token` and
+  `agent_cluster` to `bootstrap.connector_token` and `connector_cluster`
+  (chart values `bootstrap.agentToken` and `agentCluster` to
+  `connectorToken` and `connectorCluster`), `configs/agent.yaml` to
+  `configs/connector.yaml`, and the image `ghcr.io/why-xn/kbridge-agent` to
+  `ghcr.io/why-xn/kbridge-connector`.
 
 - **Scripts that test for exit code 1** when kbridge refuses a command, times
   it out or cannot reach a cluster now get 10 to 16; see

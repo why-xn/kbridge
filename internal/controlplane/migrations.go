@@ -91,6 +91,10 @@ CREATE INDEX IF NOT EXISTS idx_refresh_tokens_token_hash ON refresh_tokens(token
 `
 
 func createSchema(db *sql.DB) error {
+	// Before schemaSQL, or a v0.3.1 database gains an empty second token table.
+	if err := migrateConnectorRename(db); err != nil {
+		return err
+	}
 	if _, err := db.Exec(schemaSQL); err != nil {
 		return fmt.Errorf("create schema: %w", err)
 	}
@@ -122,6 +126,60 @@ func addSignInColumn(db *sql.DB) error {
 	_, err := db.Exec(`ALTER TABLE users ADD COLUMN sign_in TEXT NOT NULL DEFAULT 'password'`)
 	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		return fmt.Errorf("add sign_in column: %w", err)
+	}
+	return nil
+}
+
+// migrateConnectorRename carries a v0.3.1 database over the rename of the
+// in-cluster component to connector, keeping its tokens and cluster rows.
+// Lines marked pre-rename keep the old names through the rename script.
+func migrateConnectorRename(db *sql.DB) error {
+	if err := renameConnectorTokensTable(db); err != nil {
+		return err
+	}
+	return renameConnectorIDColumn(db)
+}
+
+// renameConnectorTokensTable renames the old table only while the new one does
+// not exist, so a database never holds both.
+func renameConnectorTokensTable(db *sql.DB) error {
+	oldTable, err := countRows(db, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'agent_tokens'`) // pre-rename
+	if err != nil {
+		return err
+	}
+	newTable, err := countRows(db, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'connector_tokens'`)
+	if err != nil || oldTable == 0 || newTable == 1 {
+		return err
+	}
+	// schemaSQL recreates the indexes under their new names.
+	return execAll(db, "rename connector token table",
+		`ALTER TABLE agent_tokens RENAME TO connector_tokens`, // pre-rename
+		`DROP INDEX IF EXISTS idx_agent_tokens_cluster_id`,    // pre-rename
+		`DROP INDEX IF EXISTS idx_agent_tokens_token_hash`)    // pre-rename
+}
+
+func renameConnectorIDColumn(db *sql.DB) error {
+	oldColumn, err := countRows(db, `SELECT COUNT(*) FROM pragma_table_info('clusters') WHERE name = 'agent_id'`) // pre-rename
+	if err != nil || oldColumn == 0 {
+		return err
+	}
+	return execAll(db, "rename connector id column",
+		`ALTER TABLE clusters RENAME COLUMN agent_id TO connector_id`) // pre-rename
+}
+
+func countRows(db *sql.DB, query string) (int, error) {
+	var n int
+	if err := db.QueryRow(query).Scan(&n); err != nil {
+		return 0, fmt.Errorf("inspect schema: %w", err)
+	}
+	return n, nil
+}
+
+func execAll(db *sql.DB, what string, stmts ...string) error {
+	for _, q := range stmts {
+		if _, err := db.Exec(q); err != nil {
+			return fmt.Errorf("%s: %w", what, err)
+		}
 	}
 	return nil
 }
