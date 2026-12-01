@@ -395,11 +395,21 @@ func (s *SQLiteStore) TouchAgentToken(ctx context.Context, id string, usedAt tim
 const userTokenCols = `id, user_id, token_hash, token_prefix, expires_at, created_at, last_used_at, revoked_at`
 
 func (s *SQLiteStore) CreateUserToken(ctx context.Context, t *UserToken) error {
+	return insertUserToken(ctx, s.db, t)
+}
+
+// sqlConn is what a statement needs: the database or one connection of it.
+type sqlConn interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func insertUserToken(ctx context.Context, c sqlConn, t *UserToken) error {
 	if t.ID == "" {
 		t.ID = uuid.New().String()
 	}
 	now := time.Now().UTC().Format(timeFormat)
-	_, err := s.db.ExecContext(ctx,
+	_, err := c.ExecContext(ctx,
 		`INSERT INTO user_tokens (`+userTokenCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.UserID, t.TokenHash, t.TokenPrefix, t.ExpiresAt.UTC().Format(timeFormat), now,
 		formatNullableTime(t.LastUsedAt), formatNullableTime(t.RevokedAt),
@@ -408,6 +418,45 @@ func (s *SQLiteStore) CreateUserToken(ctx context.Context, t *UserToken) error {
 		return fmt.Errorf("create user token: %w", err)
 	}
 	t.CreatedAt, _ = time.Parse(timeFormat, now)
+	return nil
+}
+
+// RotateUserToken lists the user's tokens, inserts t and applies the expiries
+// ends returns for the listed ones, all in one BEGIN IMMEDIATE transaction, so
+// a failure changes nothing and concurrent rotations run one after the other.
+func (s *SQLiteStore) RotateUserToken(ctx context.Context, t *UserToken, ends func([]*UserToken) map[string]time.Time) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("rotate user token: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fmt.Errorf("rotate user token: %w", err)
+	}
+	if err := rotateUserToken(ctx, conn, t, ends); err != nil {
+		_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		return fmt.Errorf("rotate user token: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		return fmt.Errorf("rotate user token: %w", err)
+	}
+	return nil
+}
+
+func rotateUserToken(ctx context.Context, c sqlConn, t *UserToken, ends func([]*UserToken) map[string]time.Time) error {
+	existing, err := listUserTokens(ctx, c, t.UserID)
+	if err != nil {
+		return err
+	}
+	if err := insertUserToken(ctx, c, t); err != nil {
+		return err
+	}
+	for id, at := range ends(existing) {
+		if err := setUserTokenExpiry(ctx, c, id, at); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -441,7 +490,11 @@ func (s *SQLiteStore) GetUserTokenByHash(ctx context.Context, hash string) (*Use
 
 // ListUserTokens returns the user's tokens, newest first.
 func (s *SQLiteStore) ListUserTokens(ctx context.Context, userID string) ([]*UserToken, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return listUserTokens(ctx, s.db, userID)
+}
+
+func listUserTokens(ctx context.Context, c sqlConn, userID string) ([]*UserToken, error) {
+	rows, err := c.QueryContext(ctx,
 		`SELECT `+userTokenCols+` FROM user_tokens WHERE user_id = ? ORDER BY created_at DESC, rowid DESC`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list user tokens: %w", err)
@@ -459,7 +512,11 @@ func (s *SQLiteStore) ListUserTokens(ctx context.Context, userID string) ([]*Use
 }
 
 func (s *SQLiteStore) SetUserTokenExpiry(ctx context.Context, id string, at time.Time) error {
-	_, err := s.db.ExecContext(ctx,
+	return setUserTokenExpiry(ctx, s.db, id, at)
+}
+
+func setUserTokenExpiry(ctx context.Context, c sqlConn, id string, at time.Time) error {
+	_, err := c.ExecContext(ctx,
 		`UPDATE user_tokens SET expires_at = ? WHERE id = ?`, at.UTC().Format(timeFormat), id)
 	if err != nil {
 		return fmt.Errorf("set user token expiry: %w", err)

@@ -51,6 +51,18 @@ func NewUserTokens(store Store, pepper string) *UserTokens {
 
 // Issue creates a token for the user that expires in days (0 means the default).
 func (t *UserTokens) Issue(ctx context.Context, userID string, days int) (string, *UserToken, error) {
+	plaintext, tok, err := t.newToken(ctx, userID, days)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := t.store.CreateUserToken(ctx, tok); err != nil {
+		return "", nil, fmt.Errorf("issuing user token: %w", err)
+	}
+	return plaintext, tok, nil
+}
+
+// newToken checks the request and builds a token that is not yet stored.
+func (t *UserTokens) newToken(ctx context.Context, userID string, days int) (string, *UserToken, error) {
 	days, err := tokenDays(days)
 	if err != nil {
 		return "", nil, err
@@ -62,42 +74,36 @@ func (t *UserTokens) Issue(ctx context.Context, userID string, days int) (string
 	if err != nil {
 		return "", nil, err
 	}
-	tok := &UserToken{
+	return plaintext, &UserToken{
 		UserID:      userID,
 		TokenHash:   hashAgentToken(t.pepper, plaintext),
 		TokenPrefix: plaintext[:userTokenPrefixLen],
 		ExpiresAt:   t.now().UTC().AddDate(0, 0, days),
-	}
-	if err := t.store.CreateUserToken(ctx, tok); err != nil {
-		return "", nil, fmt.Errorf("issuing user token: %w", err)
-	}
-	return plaintext, tok, nil
+	}, nil
 }
 
 // Rotate issues a new token and keeps the current one valid for grace, never
 // past its own expiry. Any older retiring token ends at once, so at most one
-// token is retiring.
+// token is retiring. The store does it in one transaction.
 func (t *UserTokens) Rotate(ctx context.Context, userID string, days int, grace time.Duration) (string, *UserToken, error) {
 	if grace < 0 || grace > MaxRotationGrace {
 		return "", nil, fmt.Errorf("%w: rotation grace must be between 0 and %d hours, got %s", ErrUserTokenRequest, int(MaxRotationGrace/time.Hour), grace)
 	}
-	live, err := t.liveTokens(ctx, userID)
+	plaintext, tok, err := t.newToken(ctx, userID, days)
 	if err != nil {
 		return "", nil, err
 	}
-	plaintext, tok, err := t.Issue(ctx, userID, days)
-	if err != nil {
-		return "", nil, err
-	}
-	if err := t.retire(ctx, live, grace); err != nil {
-		return "", nil, err
+	ends := func(all []*UserToken) map[string]time.Time { return t.retire(t.live(all), grace) }
+	if err := t.store.RotateUserToken(ctx, tok, ends); err != nil {
+		return "", nil, fmt.Errorf("rotating user token: %w", err)
 	}
 	return plaintext, tok, nil
 }
 
-// retire shortens the newest live token to the grace and ends the rest now.
-func (t *UserTokens) retire(ctx context.Context, live []*UserToken, grace time.Duration) error {
+// retire gives the newest live token the grace and ends the rest now.
+func (t *UserTokens) retire(live []*UserToken, grace time.Duration) map[string]time.Time {
 	now := t.now().UTC()
+	ends := map[string]time.Time{}
 	for i, old := range live {
 		end := now
 		if i == 0 {
@@ -106,11 +112,9 @@ func (t *UserTokens) retire(ctx context.Context, live []*UserToken, grace time.D
 			}
 			end = now.Add(grace)
 		}
-		if err := t.store.SetUserTokenExpiry(ctx, old.ID, end); err != nil {
-			return fmt.Errorf("retiring user token: %w", err)
-		}
+		ends[old.ID] = end
 	}
-	return nil
+	return ends
 }
 
 // Revoke ends every token of the user at once.
@@ -241,13 +245,18 @@ func (t *UserTokens) liveTokens(ctx context.Context, userID string) ([]*UserToke
 	if err != nil {
 		return nil, fmt.Errorf("listing user tokens: %w", err)
 	}
+	return t.live(all), nil
+}
+
+// live keeps the tokens that are unexpired and unrevoked, in order.
+func (t *UserTokens) live(all []*UserToken) []*UserToken {
 	var live []*UserToken
 	for _, tok := range all {
 		if t.isLive(tok) {
 			live = append(live, tok)
 		}
 	}
-	return live, nil
+	return live
 }
 
 // isLive is true until the expiry instant: a token is dead at ExpiresAt.

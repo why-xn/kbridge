@@ -293,3 +293,88 @@ func TestAuthenticate(t *testing.T) {
 		})
 	}
 }
+
+// liveCount counts the user's tokens that would sign in now.
+func (f *tokenFixture) liveCount(t *testing.T) int {
+	t.Helper()
+	all, err := f.store.ListUserTokens(context.Background(), f.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, tok := range all {
+		if f.ut.isLive(tok) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestRotate_FailureLeavesTokensUntouched(t *testing.T) {
+	ctx := context.Background()
+	f := newTokenFixture(t)
+	held := f.issue(t)
+	// Fail every expiry update, so the rotation fails after its insert.
+	if _, err := f.store.db.Exec(`CREATE TRIGGER fail_retire BEFORE UPDATE OF expires_at ON user_tokens
+		BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.ut.Rotate(ctx, f.user.ID, 0, 24*time.Hour); err == nil {
+		t.Fatal("want the injected failure")
+	}
+	if all, _ := f.store.ListUserTokens(ctx, f.user.ID); len(all) != 1 {
+		t.Fatalf("failed rotation left %d tokens, want the 1 held", len(all))
+	}
+	if _, err := f.store.db.Exec(`DROP TRIGGER fail_retire`); err != nil {
+		t.Fatal(err)
+	}
+	nw := f.rotate(t, 24*time.Hour)
+	f.clock = f.clock.Add(time.Hour)
+	if !f.valid(held) || !f.valid(nw) {
+		t.Fatal("retry must keep the held token for its grace, like a first rotation")
+	}
+	if n := f.liveCount(t); n != 2 {
+		t.Fatalf("%d live tokens, want 2", n)
+	}
+}
+
+// barrierStore makes the first two token listings wait for each other after reading,
+// so two rotations that read outside one transaction read the same tokens.
+type barrierStore struct {
+	*SQLiteStore
+	arrived chan struct{}
+}
+
+func (b *barrierStore) ListUserTokens(ctx context.Context, userID string) ([]*UserToken, error) {
+	tokens, err := b.SQLiteStore.ListUserTokens(ctx, userID)
+	select {
+	case b.arrived <- struct{}{}:
+		for len(b.arrived) < cap(b.arrived) {
+			time.Sleep(time.Millisecond)
+		}
+	default:
+	}
+	return tokens, err
+}
+
+func TestRotate_ConcurrentLeavesAtMostTwoLive(t *testing.T) {
+	ctx := context.Background()
+	f := newTokenFixture(t)
+	f.issue(t)
+	f.ut.store = &barrierStore{SQLiteStore: f.store, arrived: make(chan struct{}, 2)}
+	errs := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			_, _, err := f.ut.Rotate(ctx, f.user.ID, 0, 24*time.Hour)
+			errs <- err
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := f.liveCount(t); n > 2 {
+		t.Fatalf("%d live tokens after two rotations, want at most 2", n)
+	}
+}

@@ -28,6 +28,7 @@ type Store interface {
 	GetUserTokenByHash(ctx context.Context, hash string) (*UserToken, error)
 	ListUserTokens(ctx context.Context, userID string) ([]*UserToken, error)
 	SetUserTokenExpiry(ctx context.Context, id string, at time.Time) error
+	RotateUserToken(ctx context.Context, t *UserToken, ends func([]*UserToken) map[string]time.Time) error
 	RevokeUserTokens(ctx context.Context, userID string, at time.Time) error
 	TouchUserToken(ctx context.Context, id string, usedAt time.Time) error
 
