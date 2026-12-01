@@ -47,8 +47,9 @@ func TestAgentRestart_FailsRunningCommand(t *testing.T) {
 		cmd.Process.Kill()
 		t.Fatalf("kb wait still running 90 s after the agent pod was killed")
 	}
-	if code := cmd.ProcessState.ExitCode(); code != 1 {
-		t.Errorf("exit code = %d, want 1; stderr: %s", code, stderr.String())
+	// The agent went away, so the command never got its own exit status.
+	if code := cmd.ProcessState.ExitCode(); code != 14 {
+		t.Errorf("exit code = %d, want 14 (cluster_unavailable); stderr: %s", code, stderr.String())
 	}
 	// The control plane sees the stream close first and fails the command as
 	// disconnected; the retry copy appears only if the replacement registers

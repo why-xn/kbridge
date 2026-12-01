@@ -48,6 +48,8 @@ type CommandResult struct {
 	// TimedOut and RefusedReason say why a command did not run to its own end.
 	TimedOut      bool
 	RefusedReason string
+	// AgentGone is set when the agent went away before answering.
+	AgentGone bool
 }
 
 // CommandQueue manages pending commands for agents.
@@ -166,6 +168,10 @@ func (q *CommandQueue) Complete(requestID string, result *CommandResult) bool {
 
 // Fail marks a command as failed with an error message.
 func (q *CommandQueue) Fail(requestID string, errorMessage string) bool {
+	return q.fail(requestID, errorMessage, false)
+}
+
+func (q *CommandQueue) fail(requestID, errorMessage string, agentGone bool) bool {
 	q.mu.Lock()
 	cmd, exists := q.commands[requestID]
 	if !exists {
@@ -181,6 +187,7 @@ func (q *CommandQueue) Fail(requestID string, errorMessage string) bool {
 		ErrorMessage: errorMessage,
 		ExitCode:     -1,
 		Completed:    true,
+		AgentGone:    agentGone,
 	}
 
 	// Send result to waiting channel (non-blocking)
@@ -205,7 +212,7 @@ func (q *CommandQueue) FailForAgent(agentID, msg string) int {
 	q.mu.RUnlock()
 
 	for _, id := range ids {
-		q.Fail(id, msg)
+		q.fail(id, msg, true)
 	}
 	return len(ids)
 }

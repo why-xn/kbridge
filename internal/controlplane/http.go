@@ -390,6 +390,9 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 	if result.ErrorMessage != "" {
 		response.Error = result.ErrorMessage
 		response.Kind = KindUnavailable
+		if result.AgentGone {
+			response.Kind = KindClusterUnavailable
+		}
 	}
 
 	c.JSON(http.StatusOK, response)

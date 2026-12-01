@@ -72,6 +72,19 @@ func (f *kindFixture) answer(result CommandResult) {
 	}()
 }
 
+// agentGone fails the next command the way a dropped agent does.
+func (f *kindFixture) agentGone(msg string) {
+	go func() {
+		for i := 0; i < 400; i++ {
+			if p := f.queue.GetPendingForAgent("a1"); len(p) > 0 {
+				f.queue.FailForAgent("a1", msg)
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+}
+
 type kindResult struct {
 	code       int
 	kind, msg  string
@@ -169,6 +182,10 @@ func TestErrorKinds(t *testing.T) {
 			return f.result(f.exec(bg, "prod", []string{"get", "pods"}))
 		}, kindResult{code: 403, kind: KindRefused, msg: `namespace "kbridge" is reserved for the kbridge agent`,
 			auditState: AuditStatusDenied, auditMsg: `namespace "kbridge" is reserved for the kbridge agent`}},
+		{"agent gone mid-command", func(t *testing.T, f *kindFixture) kindResult {
+			f.agentGone(`cluster "prod": agent is disconnected`)
+			return f.result(f.exec(bg, "prod", []string{"get", "pods"}))
+		}, kindResult{code: 200, kind: KindClusterUnavailable, msg: `cluster "prod": agent is disconnected`}},
 		{"ran and exited non-zero", func(t *testing.T, f *kindFixture) kindResult {
 			f.answer(CommandResult{ExitCode: 1, Stderr: []byte("not found")})
 			return f.result(f.exec(bg, "prod", []string{"get", "pods"}))
