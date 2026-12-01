@@ -60,7 +60,9 @@ func (h *AuthHandlers) HandleLogin(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
-	if user == nil {
+	// A token-only user answers like a wrong password, so a caller cannot
+	// learn the account exists or how it signs in.
+	if user == nil || user.SignIn == SignInToken {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
 		return
 	}
@@ -80,6 +82,9 @@ func (h *AuthHandlers) HandleLogin(c *gin.Context) {
 
 // HandleRefresh exchanges a refresh token for new access and refresh tokens.
 func (h *AuthHandlers) HandleRefresh(c *gin.Context) {
+	if refuseTokenOnly(c) {
+		return
+	}
 	var req refreshRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
@@ -107,7 +112,7 @@ func (h *AuthHandlers) HandleRefresh(c *gin.Context) {
 	h.store.DeleteRefreshToken(c.Request.Context(), rt.ID)
 
 	user, err := h.store.GetUserByID(c.Request.Context(), rt.UserID)
-	if err != nil || user == nil {
+	if err != nil || user == nil || user.SignIn == SignInToken {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
 		return
 	}
@@ -117,6 +122,9 @@ func (h *AuthHandlers) HandleRefresh(c *gin.Context) {
 
 // HandleLogout invalidates a refresh token.
 func (h *AuthHandlers) HandleLogout(c *gin.Context) {
+	if refuseTokenOnly(c) {
+		return
+	}
 	var req refreshRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
@@ -137,6 +145,9 @@ func (h *AuthHandlers) HandleChangePassword(c *gin.Context) {
 	claims := auth.GetUserFromContext(c)
 	if claims == nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "not authenticated"})
+		return
+	}
+	if refuseTokenOnly(c) {
 		return
 	}
 
@@ -170,6 +181,16 @@ func (h *AuthHandlers) HandleChangePassword(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "password changed"})
+}
+
+// refuseTokenOnly answers 403 when the caller signed in with a user token:
+// it has no password and no refresh token to manage.
+func refuseTokenOnly(c *gin.Context) bool {
+	if claims := auth.GetUserFromContext(c); claims != nil && claims.TokenOnly {
+		c.JSON(http.StatusForbidden, gin.H{"error": "a user token cannot use password or session endpoints"})
+		return true
+	}
+	return false
 }
 
 func (h *AuthHandlers) issueTokens(c *gin.Context, user *User) {

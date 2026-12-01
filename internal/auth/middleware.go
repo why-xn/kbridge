@@ -76,7 +76,8 @@ func AdminRequired() gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "not authenticated"})
 			return
 		}
-		if !claims.IsAdmin {
+		// Belt and braces: a token user is never admin, but never trust that here.
+		if claims.TokenOnly || !claims.IsAdmin {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "admin role required"})
 			return
 		}

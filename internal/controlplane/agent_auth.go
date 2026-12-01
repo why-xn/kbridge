@@ -19,6 +19,8 @@ var (
 	ErrAgentTokenNotFound = errors.New("agent token not found")
 	// ErrUserTokenNotFound is returned when no user token has the hash.
 	ErrUserTokenNotFound = errors.New("user token not found")
+	// ErrUserTokenAsAgent is returned when a user token is presented to connect a cluster.
+	ErrUserTokenAsAgent = errors.New("this is a user token: it signs in a user and cannot connect a cluster")
 )
 
 // AgentAuthenticator validates agent registration tokens against the persistent
@@ -49,12 +51,13 @@ func hashAgentToken(pepper, token string) string {
 // bound to and the token's id. requestedCluster, when non-empty, must match
 // the token's cluster.
 func (a *AgentAuthenticator) Authenticate(ctx context.Context, plaintext, requestedCluster string) (*Cluster, string, error) {
-	token, err := a.store.GetAgentTokenByHash(ctx, hashAgentToken(a.pepper, plaintext))
+	hash := hashAgentToken(a.pepper, plaintext)
+	token, err := a.store.GetAgentTokenByHash(ctx, hash)
 	if err != nil {
 		return nil, "", err
 	}
 	if token == nil {
-		return nil, "", ErrInvalidAgentToken
+		return nil, "", a.notAnAgentToken(ctx, hash)
 	}
 	if token.IsRevoked {
 		return nil, "", ErrRevokedAgentToken
@@ -79,4 +82,13 @@ func (a *AgentAuthenticator) Authenticate(ctx context.Context, plaintext, reques
 	_ = a.store.TouchAgentToken(ctx, token.ID, time.Now().UTC())
 
 	return cluster, token.ID, nil
+}
+
+// notAnAgentToken names the mistake when the value is a user token, so the
+// person who pasted it learns which token they hold; anything else is invalid.
+func (a *AgentAuthenticator) notAnAgentToken(ctx context.Context, hash string) error {
+	if _, err := a.store.GetUserTokenByHash(ctx, hash); err == nil {
+		return ErrUserTokenAsAgent
+	}
+	return ErrInvalidAgentToken
 }

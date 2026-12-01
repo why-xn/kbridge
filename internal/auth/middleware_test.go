@@ -162,12 +162,14 @@ func serveAuth(jm *JWTManager, ta TokenAuthenticator, token string) (int, string
 
 func TestAdminRequired(t *testing.T) {
 	tests := []struct {
-		name     string
-		isAdmin  bool
-		wantCode int
+		name      string
+		isAdmin   bool
+		tokenOnly bool
+		wantCode  int
 	}{
-		{"admin flag true", true, http.StatusOK},
-		{"admin flag false", false, http.StatusForbidden},
+		{"admin flag true", true, false, http.StatusOK},
+		{"token-only even with admin flag", true, true, http.StatusForbidden},
+		{"admin flag false", false, false, http.StatusForbidden},
 	}
 
 	for _, tt := range tests {
@@ -178,7 +180,7 @@ func TestAdminRequired(t *testing.T) {
 			r.Use(func(c *gin.Context) {
 				c.Set(userContextKey, &UserClaims{
 					UserID:  "user-123",
-					IsAdmin: tt.isAdmin,
+					IsAdmin: tt.isAdmin, TokenOnly: tt.tokenOnly,
 				})
 				c.Next()
 			})

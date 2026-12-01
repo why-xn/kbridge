@@ -157,6 +157,8 @@ func registrationErrorMessage(err error) string {
 		return "agent token expired"
 	case errors.Is(err, ErrClusterMismatch):
 		return "token not valid for requested cluster"
+	case errors.Is(err, ErrUserTokenAsAgent):
+		return ErrUserTokenAsAgent.Error()
 	default:
 		return "invalid agent token"
 	}

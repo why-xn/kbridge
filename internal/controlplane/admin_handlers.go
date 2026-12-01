@@ -285,6 +285,10 @@ func (h *AdminHandlers) HandleUpdateUser(c *gin.Context) {
 	if req.IsActive != nil {
 		user.IsActive = *req.IsActive
 	}
+	if req.Password != nil && user.SignIn == SignInToken {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "a token-only user has no password; delete and recreate the user to change how it signs in"})
+		return
+	}
 	if req.Password != nil {
 		hash, err := auth.HashPassword(*req.Password)
 		if err != nil {
