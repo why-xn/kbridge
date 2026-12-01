@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
@@ -36,6 +37,7 @@ type ExecResponse struct {
 	Output   string `json:"output"`
 	ExitCode int32  `json:"exit_code"`
 	Error    string `json:"error,omitempty"`
+	Kind     string `json:"kind,omitempty"` // set only when the command did not run to its own end
 }
 
 // DefaultExecTimeout is the default timeout for command execution.
@@ -179,7 +181,7 @@ func (s *HTTPServer) handleListClusters(c *gin.Context) {
 	statuses, err := s.clusterStatuses(c.Request.Context())
 	if err != nil {
 		log.Printf("listing clusters: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	clusters := make([]ClusterResponse, 0, len(statuses))
@@ -276,17 +278,17 @@ func (s *HTTPServer) connectedAgent(c *gin.Context, clusterName string, req Exec
 		statuses, err := s.clusterStatuses(c.Request.Context())
 		if err != nil {
 			log.Printf("looking up cluster %s: %v", clusterName, err)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 			return nil, false
 		}
 		if _, known := statuses[clusterName]; !known {
-			c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+			respondError(c, http.StatusNotFound, KindClusterUnavailable, "cluster not found")
 			return nil, false
 		}
 	}
 	if !exists || agent.Status != AgentStatusConnected {
 		s.recordExecAudit(c, clusterName, req, AuditStatusFailed, nil, nil, "agent is disconnected")
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "cluster agent is disconnected"})
+		respondError(c, http.StatusServiceUnavailable, KindClusterUnavailable, "cluster agent is disconnected")
 		return nil, false
 	}
 	return agent, true
@@ -299,17 +301,13 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 	// Parse request body
 	var req ExecRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "invalid request: " + err.Error(),
-		})
+		respondError(c, http.StatusBadRequest, KindUsage, "invalid request: "+err.Error())
 		return
 	}
 
 	// Validate command
 	if len(req.Command) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "command is required",
-		})
+		respondError(c, http.StatusBadRequest, KindUsage, "command is required")
 		return
 	}
 
@@ -344,9 +342,7 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 	)
 	if err != nil {
 		log.Printf("Failed to queue command: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "failed to queue command",
-		})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "failed to queue command")
 		return
 	}
 
@@ -366,12 +362,13 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 		log.Printf("Command %s timed out or failed: %v", requestID, err)
 		dur := time.Since(start).Milliseconds()
 		s.recordExecAudit(c, clusterName, req, AuditStatusTimeout, nil, &dur, "command execution timed out")
-		c.JSON(http.StatusGatewayTimeout, gin.H{
-			"error": "command execution timed out",
-		})
+		respondError(c, http.StatusGatewayTimeout, KindTimeout, "command execution timed out")
 		return
 	}
 
+	if s.respondUnfinished(c, clusterName, req, result, timeout, time.Since(start).Milliseconds()) {
+		return
+	}
 	s.recordExecResult(c, clusterName, req, result, time.Since(start).Milliseconds())
 
 	// Build response
@@ -392,9 +389,29 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 
 	if result.ErrorMessage != "" {
 		response.Error = result.ErrorMessage
+		response.Kind = KindUnavailable
 	}
 
 	c.JSON(http.StatusOK, response)
+}
+
+// respondUnfinished answers and audits a command the agent killed at its
+// timeout (504) or whose request the window refused (403), and reports
+// whether it did. Neither is a 200: a CLI that knows no kind still fails.
+func (s *HTTPServer) respondUnfinished(c *gin.Context, cluster string, req ExecRequest, result *CommandResult, timeout time.Duration, durationMs int64) bool {
+	exitCode := result.ExitCode
+	switch {
+	case result.TimedOut:
+		msg := fmt.Sprintf("command timed out after %s", timeout)
+		s.recordExecAudit(c, cluster, req, AuditStatusTimeout, &exitCode, &durationMs, msg)
+		respondError(c, http.StatusGatewayTimeout, KindTimeout, msg)
+	case result.RefusedReason != "":
+		s.recordExecAudit(c, cluster, req, AuditStatusDenied, &exitCode, &durationMs, result.RefusedReason)
+		respondError(c, http.StatusForbidden, KindRefused, result.RefusedReason)
+	default:
+		return false
+	}
+	return true
 }
 
 // authorizeExec checks the requesting user's RBAC permissions for the command.
@@ -405,7 +422,7 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 func (s *HTTPServer) authorizeExec(c *gin.Context, clusterName string, req *ExecRequest) bool {
 	if err := kubeargs.Check(req.Command); err != nil {
 		s.recordExecAudit(c, clusterName, *req, AuditStatusDenied, nil, nil, err.Error())
-		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		respondError(c, http.StatusForbidden, KindRefused, err.Error())
 		return false
 	}
 	claims := auth.GetUserFromContext(c)
@@ -422,7 +439,7 @@ func (s *HTTPServer) authorizeExec(c *gin.Context, clusterName string, req *Exec
 // 401/403 response and the denied audit entry when it refuses.
 func (s *HTTPServer) policyAllows(c *gin.Context, clusterName string, req ExecRequest, claims *auth.UserClaims) bool {
 	if claims == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "not authenticated"})
+		respondError(c, http.StatusUnauthorized, KindUnauthenticated, "not authenticated")
 		return false
 	}
 	for _, access := range accessRequests(clusterName, req) {
@@ -433,7 +450,7 @@ func (s *HTTPServer) policyAllows(c *gin.Context, clusterName string, req ExecRe
 			claims.Email, clusterName, access.Verb, access.Resource, access.Namespace)
 		msg := access.DenialMessage(claims.Email)
 		s.recordExecAudit(c, clusterName, req, AuditStatusDenied, nil, nil, msg)
-		c.JSON(http.StatusForbidden, gin.H{"error": msg})
+		respondError(c, http.StatusForbidden, KindDenied, msg)
 		return false
 	}
 	return true
@@ -479,11 +496,11 @@ func (s *HTTPServer) handleStreamCommand(c *gin.Context) {
 	clusterName := c.Param("name")
 	var req ExecRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request: " + err.Error()})
+		respondError(c, http.StatusBadRequest, KindUsage, "invalid request: "+err.Error())
 		return
 	}
 	if len(req.Command) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "command is required"})
+		respondError(c, http.StatusBadRequest, KindUsage, "command is required")
 		return
 	}
 	agent, ok := s.connectedAgent(c, clusterName, req)
@@ -497,15 +514,15 @@ func (s *HTTPServer) handleStreamCommand(c *gin.Context) {
 	sess, err := s.sessions.Start(agent.ID, req.User, req.Command, req.Namespace)
 	if err != nil {
 		if err == ErrTooManyStreams {
-			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many concurrent streams"})
+			respondError(c, http.StatusTooManyRequests, KindUnavailable, "too many concurrent streams")
 			return
 		}
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "streaming unavailable for this cluster"})
+		respondError(c, http.StatusServiceUnavailable, KindClusterUnavailable, "streaming unavailable for this cluster")
 		return
 	}
 
 	c.Header("Content-Type", "text/plain; charset=utf-8")
-	c.Header("Trailer", exitCodeTrailer+", "+errorTrailer)
+	c.Header("Trailer", exitCodeTrailer+", "+errorTrailer+", "+errorKindTrailer)
 	c.Status(http.StatusOK)
 	flusher, _ := c.Writer.(http.Flusher)
 	start := time.Now()
@@ -516,6 +533,7 @@ func (s *HTTPServer) handleStreamCommand(c *gin.Context) {
 	c.Writer.Header().Set(exitCodeTrailer, strconv.Itoa(int(exitCode)))
 	if errMsg != "" {
 		c.Writer.Header().Set(errorTrailer, errMsg)
+		c.Writer.Header().Set(errorKindTrailer, streamErrorKind(errMsg))
 	}
 	status := AuditStatusSuccess
 	if c.Request.Context().Err() != nil {
@@ -534,6 +552,14 @@ const exitCodeTrailer = "X-Kbridge-Exit-Code"
 // errorTrailer reports why a stream ended without a result (e.g. the agent
 // went away), so the CLI can say so; older CLIs ignore it.
 const errorTrailer = "X-Kbridge-Error"
+
+// streamErrorKind classifies why a stream ended without a result.
+func streamErrorKind(errMsg string) string {
+	if errMsg == errAgentDisconnected {
+		return KindClusterUnavailable
+	}
+	return KindUnavailable
+}
 
 // streamSessionToClient copies session output to the response until the session
 // ends or the client disconnects (which cancels the session).

@@ -14,6 +14,9 @@ var (
 	ErrTooManyStreams = errors.New("too many concurrent streams")
 )
 
+// errAgentDisconnected ends every session of an agent whose stream went away.
+const errAgentDisconnected = "agent disconnected"
+
 // sessionOutputBuffer bounds how many chunks may queue for a slow client.
 const sessionOutputBuffer = 64
 
@@ -149,7 +152,7 @@ func (m *SessionManager) dropAgent(agentID string, match func(*agentConn) bool) 
 	}
 	m.mu.Unlock()
 	for _, sess := range dead {
-		sess.close(-1, "agent disconnected")
+		sess.close(-1, errAgentDisconnected)
 	}
 	return true
 }

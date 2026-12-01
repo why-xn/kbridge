@@ -12,6 +12,12 @@ import (
 
 const userContextKey = "user"
 
+// abort answers status with the control plane's error shape. The kind values
+// match the control plane's; auth cannot import it.
+func abort(c *gin.Context, status int, kind, msg string) {
+	c.AbortWithStatusJSON(status, gin.H{"error": msg, "kind": kind})
+}
+
 // TokenAuthenticator signs in a user by a token that is not a JWT. It lives
 // here, not with the store, so auth does not import the control plane.
 type TokenAuthenticator interface {
@@ -31,25 +37,25 @@ func AuthMiddleware(jm *JWTManager, ta TokenAuthenticator) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		header := c.GetHeader("Authorization")
 		if header == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "missing authorization header"})
+			abort(c, http.StatusUnauthorized, "unauthenticated", "missing authorization header")
 			return
 		}
 
 		token := strings.TrimPrefix(header, "Bearer ")
 		if token == header {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid authorization format"})
+			abort(c, http.StatusUnauthorized, "unauthenticated", "invalid authorization format")
 			return
 		}
 
 		claims, err := authenticate(c.Request.Context(), jm, ta, token)
 		var wrongKind *WrongTokenKindError
 		if errors.As(err, &wrongKind) {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": wrongKind.Error()})
+			abort(c, http.StatusUnauthorized, "unauthenticated", wrongKind.Error())
 			return
 		}
 		if err != nil {
 			// One body for every other reason, so a caller cannot tell why.
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token"})
+			abort(c, http.StatusUnauthorized, "unauthenticated", "invalid or expired token")
 			return
 		}
 
@@ -73,12 +79,12 @@ func AdminRequired() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		claims := GetUserFromContext(c)
 		if claims == nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "not authenticated"})
+			abort(c, http.StatusUnauthorized, "unauthenticated", "not authenticated")
 			return
 		}
 		// Belt and braces: a token user is never admin, but never trust that here.
 		if claims.TokenOnly || !claims.IsAdmin {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "admin role required"})
+			abort(c, http.StatusForbidden, "denied", "admin role required")
 			return
 		}
 		c.Next()

@@ -100,13 +100,13 @@ func (s *HTTPServer) handleExecAttach(c *gin.Context) {
 	clusterName := c.Param("name")
 	pod := c.Query("pod")
 	if pod == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "pod is required"})
+		respondError(c, http.StatusBadRequest, KindUsage, "pod is required")
 		return
 	}
 	container := c.Query("container")
 	command := c.QueryArray("command")
 	if len(command) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "command is required"})
+		respondError(c, http.StatusBadRequest, KindUsage, "command is required")
 		return
 	}
 	tty := c.Query("tty") == "true"
@@ -133,10 +133,10 @@ func (s *HTTPServer) handleExecAttach(c *gin.Context) {
 	}
 	if err != nil {
 		if err == ErrTooManyStreams {
-			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many concurrent streams"})
+			respondError(c, http.StatusTooManyRequests, KindUnavailable, "too many concurrent streams")
 			return
 		}
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "exec unavailable for this cluster"})
+		respondError(c, http.StatusServiceUnavailable, KindClusterUnavailable, "exec unavailable for this cluster")
 		return
 	}
 

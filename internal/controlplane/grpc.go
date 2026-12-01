@@ -243,8 +243,10 @@ func (s *GRPCServer) SubmitCommandResult(ctx context.Context, req *agentpb.Submi
 		RequestID:    requestID,
 		Stdout:       req.GetStdout(),
 		Stderr:       req.GetStderr(),
-		ExitCode:     req.GetExitCode(),
-		ErrorMessage: req.GetErrorMessage(),
+		ExitCode:      req.GetExitCode(),
+		ErrorMessage:  req.GetErrorMessage(),
+		TimedOut:      req.GetTimedOut(),
+		RefusedReason: req.GetRefusedReason(),
 	}
 
 	if req.GetErrorMessage() != "" {

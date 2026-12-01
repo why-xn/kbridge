@@ -36,8 +36,7 @@ func requireImpersonation(c *gin.Context, a *AgentInfo) bool {
 	if agentSupports(a, capImpersonation) {
 		return true
 	}
-	c.JSON(http.StatusServiceUnavailable, gin.H{
-		"error": "agent does not support impersonation: upgrade the agent for cluster " + a.ClusterName,
-	})
+	respondError(c, http.StatusServiceUnavailable, KindClusterUnavailable,
+		"agent does not support impersonation: upgrade the agent for cluster "+a.ClusterName)
 	return false
 }

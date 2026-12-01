@@ -494,3 +494,22 @@ func TestExecutor_ReleasesNonce(t *testing.T) {
 		})
 	}
 }
+
+func TestExecuteTimedOut(t *testing.T) {
+	tests := []struct {
+		name, prog string
+		args       []string
+		want       bool
+	}{
+		{"killed at its timeout", "sleep", []string{"10"}, true},
+		{"exits non-zero on its own", "false", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := windowedExecutor(t, tt.prog).Execute(context.Background(), testID, tt.args, "", 200*time.Millisecond)
+			if r.TimedOut != tt.want || r.Error != nil {
+				t.Errorf("TimedOut = %v, Error = %v, want TimedOut %v and no error", r.TimedOut, r.Error, tt.want)
+			}
+		})
+	}
+}

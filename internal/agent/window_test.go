@@ -367,3 +367,26 @@ func TestWindow_KubectlArgs(t *testing.T) {
 		t.Fatalf("KubectlArgs = %v", args)
 	}
 }
+
+func TestWindowRecordsRefusal(t *testing.T) {
+	w, c, _ := windowFixture(t)
+	nonce, release := w.Register(Identity{User: "kbridge:a@x"})
+	defer release()
+	base := serverOf(t, w, nonce)
+	want := `namespace "kbridge" is reserved for the kbridge agent`
+	do(t, c, "GET", base+"/api/v1/namespaces/default/pods", nonce, nil)
+	do(t, c, "GET", base+"/api/v1/namespaces/kbridge/secrets", nonce, nil)
+	do(t, c, "GET", base+"/api/v1/nodes/n1/proxy/x", nonce, nil) // a later refusal does not replace the first
+	tests := []struct {
+		name, nonce, want string
+	}{
+		{"first refusal", nonce, want},
+		{"cleared on read", nonce, ""},
+		{"unknown nonce", "nope", ""},
+	}
+	for _, tt := range tests {
+		if got := w.TakeRefusal(tt.nonce); got != tt.want {
+			t.Errorf("%s: TakeRefusal = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}

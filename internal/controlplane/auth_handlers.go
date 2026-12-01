@@ -51,29 +51,29 @@ type changePasswordRequest struct {
 func (h *AuthHandlers) HandleLogin(c *gin.Context) {
 	var req loginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		respondError(c, http.StatusBadRequest, KindUsage, "invalid request")
 		return
 	}
 
 	user, err := h.store.GetUserByEmail(c.Request.Context(), req.Email)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	// A token-only user answers like a wrong password, so a caller cannot
 	// learn the account exists or how it signs in.
 	if user == nil || user.SignIn == SignInToken {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
+		respondError(c, http.StatusUnauthorized, KindUnauthenticated, "invalid credentials")
 		return
 	}
 
 	if !auth.CheckPassword(req.Password, user.PasswordHash) {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
+		respondError(c, http.StatusUnauthorized, KindUnauthenticated, "invalid credentials")
 		return
 	}
 
 	if !user.IsActive {
-		c.JSON(http.StatusForbidden, gin.H{"error": "account is disabled"})
+		respondError(c, http.StatusForbidden, KindDenied, "account is disabled")
 		return
 	}
 
@@ -87,24 +87,24 @@ func (h *AuthHandlers) HandleRefresh(c *gin.Context) {
 	}
 	var req refreshRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		respondError(c, http.StatusBadRequest, KindUsage, "invalid request")
 		return
 	}
 
 	hash := hashToken(req.RefreshToken)
 	rt, err := h.store.GetRefreshTokenByHash(c.Request.Context(), hash)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	if rt == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid refresh token"})
+		respondError(c, http.StatusUnauthorized, KindUnauthenticated, "invalid refresh token")
 		return
 	}
 
 	if time.Now().After(rt.ExpiresAt) {
 		h.store.DeleteRefreshToken(c.Request.Context(), rt.ID)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "refresh token expired"})
+		respondError(c, http.StatusUnauthorized, KindUnauthenticated, "refresh token expired")
 		return
 	}
 
@@ -113,7 +113,7 @@ func (h *AuthHandlers) HandleRefresh(c *gin.Context) {
 
 	user, err := h.store.GetUserByID(c.Request.Context(), rt.UserID)
 	if err != nil || user == nil || user.SignIn == SignInToken {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		respondError(c, http.StatusUnauthorized, KindUnauthenticated, "user not found")
 		return
 	}
 

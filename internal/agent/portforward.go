@@ -160,7 +160,7 @@ func (e *KubectlExecutor) startKubectlPortForward(ctx context.Context, id Identi
 	for _, p := range ports {
 		args = append(args, fmt.Sprintf(":%d", p))
 	}
-	cmd, release, err := e.command(ctx, id, args...)
+	cmd, _, release, err := e.command(ctx, id, args...)
 	if err != nil {
 		return nil, nil, nil, err
 	}

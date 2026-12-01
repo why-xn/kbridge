@@ -104,7 +104,7 @@ func TestAuthMiddleware_UserToken(t *testing.T) {
 	expired, _ := NewJWTManager("test-secret-at-least-32-chars!!", -time.Hour).GenerateAccessToken(&UserClaims{UserID: "old"})
 	tokenUser := &UserClaims{UserID: "bot", TokenOnly: true}
 	connector := &WrongTokenKindError{Err: errors.New("this is a connector token: it connects a cluster and cannot be used to sign in")}
-	const invalid = `{"error":"invalid or expired token"}`
+	const invalid = `{"error":"invalid or expired token","kind":"unauthenticated"}`
 
 	tests := []struct {
 		name        string
@@ -118,7 +118,7 @@ func TestAuthMiddleware_UserToken(t *testing.T) {
 		{"valid jwt", jwtToken, &fakeTokens{}, http.StatusOK, "", "jwt-user", false},
 		{"user token", "kbu_abc", &fakeTokens{claims: tokenUser}, http.StatusOK, "", "bot", true},
 		{"connector token reaches lookup", "kbat_abc", &fakeTokens{err: connector}, http.StatusUnauthorized,
-			`{"error":"this is a connector token: it connects a cluster and cannot be used to sign in"}`, "", true},
+			`{"error":"this is a connector token: it connects a cluster and cannot be used to sign in","kind":"unauthenticated"}`, "", true},
 		{"rejected user token", "kbu_abc", &fakeTokens{err: errors.New("invalid user token")}, http.StatusUnauthorized, invalid, "", true},
 		{"expired jwt not offered", expired, &fakeTokens{claims: tokenUser}, http.StatusUnauthorized, invalid, "", false},
 		{"bad jwt", "invalid.jwt.token", &fakeTokens{err: errors.New("invalid user token")}, http.StatusUnauthorized, invalid, "", true},

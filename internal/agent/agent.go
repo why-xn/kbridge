@@ -661,10 +661,12 @@ func (a *Agent) executeAndSubmit(ctx context.Context, cmd *agentpb.CommandReques
 
 	// Build result request
 	submitReq := &agentpb.SubmitCommandResultRequest{
-		RequestId: cmd.RequestId,
-		Stdout:    result.Stdout,
-		Stderr:    result.Stderr,
-		ExitCode:  int32(result.ExitCode),
+		RequestId:     cmd.RequestId,
+		Stdout:        result.Stdout,
+		Stderr:        result.Stderr,
+		ExitCode:      int32(result.ExitCode),
+		TimedOut:      result.TimedOut,
+		RefusedReason: result.Refused,
 	}
 	if result.Error != nil {
 		submitReq.ErrorMessage = result.Error.Error()

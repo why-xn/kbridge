@@ -188,6 +188,13 @@ message SubmitCommandResultRequest {
 
   // error_message contains error details if the command failed to execute.
   string error_message = 5;
+
+  // timed_out is set when the agent killed the command at its timeout.
+  bool timed_out = 6;
+
+  // refused_reason is the window's refusal of one of the command's requests,
+  // e.g. one into a protected namespace; kubectl then exits like any failure.
+  string refused_reason = 7;
 }
 
 // SubmitCommandResultResponse confirms the result was received.

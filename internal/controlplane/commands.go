@@ -45,6 +45,9 @@ type CommandResult struct {
 	ExitCode     int32
 	ErrorMessage string
 	Completed    bool
+	// TimedOut and RefusedReason say why a command did not run to its own end.
+	TimedOut      bool
+	RefusedReason string
 }
 
 // CommandQueue manages pending commands for agents.

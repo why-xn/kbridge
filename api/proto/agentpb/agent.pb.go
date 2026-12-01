@@ -719,7 +719,12 @@ type SubmitCommandResultRequest struct {
 	// exit_code is the command's exit code.
 	ExitCode int32 `protobuf:"varint,4,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
 	// error_message contains error details if the command failed to execute.
-	ErrorMessage  string `protobuf:"bytes,5,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	ErrorMessage string `protobuf:"bytes,5,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	// timed_out is set when the agent killed the command at its timeout.
+	TimedOut bool `protobuf:"varint,6,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
+	// refused_reason is the window's refusal of one of the command's requests,
+	// e.g. one into a protected namespace; kubectl then exits like any failure.
+	RefusedReason string `protobuf:"bytes,7,opt,name=refused_reason,json=refusedReason,proto3" json:"refused_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -785,6 +790,20 @@ func (x *SubmitCommandResultRequest) GetExitCode() int32 {
 func (x *SubmitCommandResultRequest) GetErrorMessage() string {
 	if x != nil {
 		return x.ErrorMessage
+	}
+	return ""
+}
+
+func (x *SubmitCommandResultRequest) GetTimedOut() bool {
+	if x != nil {
+		return x.TimedOut
+	}
+	return false
+}
+
+func (x *SubmitCommandResultRequest) GetRefusedReason() string {
+	if x != nil {
+		return x.RefusedReason
 	}
 	return ""
 }
@@ -2328,14 +2347,16 @@ const file_agent_proto_rawDesc = "" +
 	"\x19GetPendingCommandsRequest\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\"Z\n" +
 	"\x1aGetPendingCommandsResponse\x12<\n" +
-	"\bcommands\x18\x01 \x03(\v2 .kbridge.agent.v1.CommandRequestR\bcommands\"\xad\x01\n" +
+	"\bcommands\x18\x01 \x03(\v2 .kbridge.agent.v1.CommandRequestR\bcommands\"\xf1\x01\n" +
 	"\x1aSubmitCommandResultRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x16\n" +
 	"\x06stdout\x18\x02 \x01(\fR\x06stdout\x12\x16\n" +
 	"\x06stderr\x18\x03 \x01(\fR\x06stderr\x12\x1b\n" +
 	"\texit_code\x18\x04 \x01(\x05R\bexitCode\x12#\n" +
-	"\rerror_message\x18\x05 \x01(\tR\ferrorMessage\"7\n" +
+	"\rerror_message\x18\x05 \x01(\tR\ferrorMessage\x12\x1b\n" +
+	"\ttimed_out\x18\x06 \x01(\bR\btimedOut\x12%\n" +
+	"\x0erefused_reason\x18\a \x01(\tR\rrefusedReason\"7\n" +
 	"\x1bSubmitCommandResultResponse\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\"\xdf\x03\n" +
 	"\x19ControlPlaneStreamMessage\x125\n" +

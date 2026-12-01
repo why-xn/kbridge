@@ -23,6 +23,8 @@ type CommandResult struct {
 	Stderr   []byte
 	ExitCode int
 	Error    error
+	TimedOut bool   // killed at its timeout rather than exiting on its own
+	Refused  string // the window's first refusal of one of its requests, or ""
 }
 
 // KubectlExecutor executes kubectl commands on the local cluster, always
@@ -42,19 +44,19 @@ var errNoIdentity = errors.New("command has no identity: refusing to run as the 
 // command registers a nonce for id, refuses unsafe args, and builds the kubectl
 // process with the window's leading args and a scrubbed environment. release
 // must be called when the process has exited.
-func (e *KubectlExecutor) command(ctx context.Context, id Identity, args ...string) (*exec.Cmd, func(), error) {
+func (e *KubectlExecutor) command(ctx context.Context, id Identity, args ...string) (*exec.Cmd, string, func(), error) {
 	if id.User == "" {
-		return nil, nil, errNoIdentity
+		return nil, "", nil, errNoIdentity
 	}
 	if err := kubeargs.Check(args); err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
 	if e.window == nil {
-		return nil, nil, errors.New("kubectl window is not open")
+		return nil, "", nil, errors.New("kubectl window is not open")
 	}
 	home, err := scratchHome()
 	if err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
 	nonce, releaseNonce := e.window.Register(id)
 	cmd := exec.CommandContext(ctx, e.kubectlPath, append(e.window.KubectlArgs(nonce), args...)...)
@@ -63,7 +65,7 @@ func (e *KubectlExecutor) command(ctx context.Context, id Identity, args ...stri
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "KUBECONFIG=" + filepath.Join(home, "empty")}
 	var once sync.Once
 	release := func() { once.Do(func() { releaseNonce(); _ = os.RemoveAll(home) }) }
-	return cmd, release, nil
+	return cmd, nonce, release, nil
 }
 
 // scratchHome creates a per-command HOME holding an empty kubeconfig.
@@ -102,7 +104,7 @@ func (e *KubectlExecutor) ExecuteWithStdin(ctx context.Context, id Identity, arg
 		defer cancel()
 	}
 
-	cmd, release, err := e.command(ctx, id, cmdArgs...)
+	cmd, nonce, release, err := e.command(ctx, id, cmdArgs...)
 	if err != nil {
 		return &CommandResult{ExitCode: 1, Error: err}
 	}
@@ -124,6 +126,8 @@ func (e *KubectlExecutor) ExecuteWithStdin(ctx context.Context, id Identity, arg
 
 	result.Stdout = stdout.Bytes()
 	result.Stderr = stderr.Bytes()
+	result.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
+	result.Refused = e.window.TakeRefusal(nonce)
 
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
@@ -153,7 +157,7 @@ func (e *KubectlExecutor) ExecuteStream(ctx context.Context, id Identity, args [
 	if namespace != "" {
 		cmdArgs = append([]string{"-n", namespace}, args...)
 	}
-	cmd, release, err := e.command(ctx, id, cmdArgs...)
+	cmd, _, release, err := e.command(ctx, id, cmdArgs...)
 	if err != nil {
 		return 1, err
 	}
@@ -268,7 +272,7 @@ func (e *KubectlExecutor) ExecuteStreaming(ctx context.Context, id Identity, arg
 		defer cancel()
 	}
 
-	cmd, release, err := e.command(ctx, id, cmdArgs...)
+	cmd, _, release, err := e.command(ctx, id, cmdArgs...)
 	if err != nil {
 		return &CommandResult{ExitCode: 1, Error: err}
 	}
@@ -370,7 +374,7 @@ func (e *KubectlExecutor) ExecuteInteractiveNoTTY(ctx context.Context, id Identi
 	if namespace != "" {
 		cmdArgs = append([]string{"-n", namespace}, args...)
 	}
-	cmd, release, err := e.command(ctx, id, cmdArgs...)
+	cmd, _, release, err := e.command(ctx, id, cmdArgs...)
 	if err != nil {
 		return 1, err
 	}
@@ -453,7 +457,7 @@ func (e *KubectlExecutor) ExecuteInteractive(ctx context.Context, id Identity, a
 	if namespace != "" {
 		cmdArgs = append([]string{"-n", namespace}, args...)
 	}
-	cmd, release, err := e.command(ctx, id, cmdArgs...)
+	cmd, _, release, err := e.command(ctx, id, cmdArgs...)
 	if err != nil {
 		return 1, err
 	}

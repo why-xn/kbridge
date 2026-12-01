@@ -286,7 +286,7 @@ func TestExec_RefusesAgentWithoutImpersonation(t *testing.T) {
 		{"exec attach", "/api/v1/clusters/prod/exec/attach?pod=web&command=sh", nil},
 		{"port-forward", "/api/v1/clusters/prod/port-forward?pod=web&port=5432", nil},
 	}
-	const want = `{"error":"agent does not support impersonation: upgrade the agent for cluster prod"}`
+	const want = `{"error":"agent does not support impersonation: upgrade the agent for cluster prod","kind":"cluster_unavailable"}`
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, queue, sm, token := newCapabilityTestServer(t, nil)
@@ -319,7 +319,7 @@ func TestHTTPServer_UserTokenSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedClusterToken(t, store, "prod", "kbat_0123456789abcdef", nil)
-	const invalid = `{"error":"invalid or expired token"}`
+	const invalid = `{"error":"invalid or expired token","kind":"unauthenticated"}`
 	tests := []struct {
 		name     string
 		token    string
@@ -330,7 +330,7 @@ func TestHTTPServer_UserTokenSignIn(t *testing.T) {
 		{"unknown user token", "kbu_unknown", http.StatusUnauthorized, invalid},
 		{"bad jwt", "invalid.jwt.token", http.StatusUnauthorized, invalid},
 		{"connector token", "kbat_0123456789abcdef", http.StatusUnauthorized,
-			`{"error":"this is a connector token: it connects a cluster and cannot be used to sign in"}`},
+			`{"error":"this is a connector token: it connects a cluster and cannot be used to sign in","kind":"unauthenticated"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

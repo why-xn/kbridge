@@ -56,7 +56,7 @@ func loginRateLimitMiddleware(l *loginLimiter) gin.HandlerFunc {
 		email := peekEmail(c)
 		key := c.ClientIP() + "|" + email
 		if !l.allow(key) {
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "too many attempts, slow down"})
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "too many attempts, slow down", "kind": KindUnavailable})
 			return
 		}
 		c.Next()
