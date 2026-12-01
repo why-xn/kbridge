@@ -925,17 +925,27 @@ func TestAdminActionsAreLogged(t *testing.T) {
 	call(ah.HandleDeleteUser, "DELETE", "/u/:id", "/u/"+pw["id"].(string), nil)
 	ct := call(ah.HandleCreateConnectorToken, "POST", "/t", "/t", map[string]any{"cluster_name": "prod"})
 	call(ah.HandleRevokeConnectorToken, "DELETE", "/t/:id", "/t/"+ct["id"].(string), nil)
+	forged := "\nuser token revoked: user=x by=y"
+	evil := call(ah.HandleCreateConnectorToken, "POST", "/t", "/t", map[string]any{"cluster_name": "prod" + forged})
+	call(ah.HandleDeleteUser, "DELETE", "/u/:id", "/u/nobody%0Auser%20token%20revoked:%20user=x%20by=y", nil)
 
 	got := buf.String()
+	for _, line := range strings.Split(got, "\n") {
+		if strings.HasPrefix(line, "user token revoked: user=x") {
+			t.Errorf("admin-supplied text forged a log line: %q", line)
+		}
+	}
 	for _, want := range []string{
-		"user created: user=bot@x.io sign_in=token by=root@x.io",
-		"user token created: user=bot@x.io prefix=" + bot["token_prefix"].(string),
-		"user created: user=p@x.io sign_in=password by=root@x.io",
-		"user token rotated: user=bot@x.io prefix=" + rot["token_prefix"].(string) + " retiring=" + rot["retiring_token_prefix"].(string) + " retiring_ends=",
-		"user token revoked: user=bot@x.io by=root@x.io",
-		"user deleted: user=p@x.io by=root@x.io",
-		"connector token created: cluster=prod prefix=" + ct["token_prefix"].(string) + " by=root@x.io",
-		"connector token revoked: cluster=prod prefix=" + ct["token_prefix"].(string) + " by=root@x.io",
+		`user created: user="bot@x.io" sign_in=token by="root@x.io"`,
+		`user token created: user="bot@x.io" prefix=` + bot["token_prefix"].(string),
+		`user created: user="p@x.io" sign_in=password by="root@x.io"`,
+		`user token rotated: user="bot@x.io" prefix=` + rot["token_prefix"].(string) + " retiring=" + rot["retiring_token_prefix"].(string) + " retiring_ends=",
+		`user token revoked: user="bot@x.io" by="root@x.io"`,
+		`user deleted: user="p@x.io" by="root@x.io"`,
+		`connector token created: cluster="prod" prefix=` + ct["token_prefix"].(string) + ` by="root@x.io"`,
+		`connector token revoked: cluster="prod" prefix=` + ct["token_prefix"].(string) + ` by="root@x.io"`,
+		`connector token created: cluster="prod\nuser token revoked: user=x by=y" prefix=` + evil["token_prefix"].(string),
+		`user deleted: user="nobody\nuser token revoked: user=x by=y" by="root@x.io"`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("log lacks %q:\n%s", want, got)

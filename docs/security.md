@@ -491,9 +491,10 @@ An AI agent or a CI job signs in as a token user; see
 - **Admin actions are in the server log.** Creating or deleting a user,
   creating, rotating or revoking a user token, and creating or revoking a
   connector token each log one line with the admin's email, the action and
-  its target, for example `user token rotated: user=bot@example.com
-  prefix=kbu_aXdN retiring=kbu_A_Hw retiring_ends=… by=admin@example.com`.
-  A token appears only as its stored prefix.
+  its target, for example `user token rotated: user="bot@example.com"
+  prefix=kbu_aXdN retiring=kbu_A_Hw retiring_ends=… by="admin@example.com"`.
+  Emails, cluster names and ids are quoted, so a newline in one cannot forge
+  a line. A token appears only as its stored prefix.
 - **A token costs a database lookup.** A bearer that is not a JWT is looked
   up in the database, so a flood of bad tokens slows other requests (it does
   not stop them); a valid token writes its `last_used_at` at most once a

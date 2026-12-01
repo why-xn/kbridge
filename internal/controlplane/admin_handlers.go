@@ -116,7 +116,7 @@ func (h *AdminHandlers) HandleCreateConnectorToken(c *gin.Context) {
 		return
 	}
 
-	log.Printf("connector token created: cluster=%s prefix=%s by=%s", cluster.Name, prefix, actor(c))
+	log.Printf("connector token created: cluster=%q prefix=%s by=%q", cluster.Name, prefix, actor(c))
 	c.JSON(http.StatusCreated, createConnectorTokenResponse{
 		connectorTokenResponse: toConnectorTokenResponse(token, cluster.Name),
 		Token:                  plaintext,
@@ -343,7 +343,7 @@ func (h *AdminHandlers) HandleCreateUser(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
-	log.Printf("user created: user=%s sign_in=%s by=%s", user.Email, user.SignIn, actor(c))
+	log.Printf("user created: user=%q sign_in=%s by=%q", user.Email, user.SignIn, actor(c))
 	if !req.Token {
 		c.JSON(http.StatusCreated, user)
 		return
@@ -383,7 +383,7 @@ func (h *AdminHandlers) issueFirstToken(c *gin.Context, user *User, days int) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
-	log.Printf("user token created: user=%s prefix=%s by=%s", user.Email, tok.TokenPrefix, actor(c))
+	log.Printf("user token created: user=%q prefix=%s by=%q", user.Email, tok.TokenPrefix, actor(c))
 	c.JSON(http.StatusCreated, createdTokenUser{User: user, Token: plaintext, TokenPrefix: tok.TokenPrefix, TokenExpiresAt: tok.ExpiresAt})
 }
 
@@ -445,10 +445,11 @@ func logRotated(c *gin.Context, user string, tok, retiring *UserToken) {
 	if retiring != nil {
 		old = fmt.Sprintf("retiring=%s retiring_ends=%s", retiring.TokenPrefix, retiring.ExpiresAt.UTC().Format(time.RFC3339))
 	}
-	log.Printf("user token rotated: user=%s prefix=%s %s by=%s", user, tok.TokenPrefix, old, actor(c))
+	log.Printf("user token rotated: user=%q prefix=%s %s by=%q", user, tok.TokenPrefix, old, actor(c))
 }
 
-// actor is the signed-in admin's email for the action log.
+// actor is the signed-in admin's email for the action log. Every value an
+// admin supplies goes into a log line with %q, so a newline cannot forge one.
 func actor(c *gin.Context) string {
 	if claims := auth.GetUserFromContext(c); claims != nil {
 		return claims.Email
@@ -480,7 +481,7 @@ func (h *AdminHandlers) HandleRevokeUserToken(c *gin.Context) {
 		tokenRefusal(c, err)
 		return
 	}
-	log.Printf("user token revoked: user=%s by=%s", h.userLabel(ctx, c.Param("id")), actor(c))
+	log.Printf("user token revoked: user=%q by=%q", h.userLabel(ctx, c.Param("id")), actor(c))
 	c.Status(http.StatusNoContent)
 }
 
@@ -559,7 +560,7 @@ func (h *AdminHandlers) HandleDeleteUser(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
-	log.Printf("user deleted: user=%s by=%s", user, actor(c))
+	log.Printf("user deleted: user=%q by=%q", user, actor(c))
 	c.JSON(http.StatusOK, gin.H{"message": "user deleted"})
 }
 
@@ -652,7 +653,7 @@ func (h *AdminHandlers) HandleRevokeConnectorToken(c *gin.Context) {
 		return
 	}
 	dropped := h.connectors.DropByToken(id)
-	log.Printf("connector token revoked: %s by=%s, %d connected connector(s) dropped", what, actor(c), len(dropped))
+	log.Printf("connector token revoked: %s by=%q, %d connected connector(s) dropped", what, actor(c), len(dropped))
 	c.JSON(http.StatusOK, gin.H{"message": "token revoked"})
 }
 
@@ -666,11 +667,11 @@ func (h *AdminHandlers) connectorTokenLabel(ctx context.Context, id string) stri
 		tokens, _ := h.store.ListConnectorTokensByCluster(ctx, cl.ID)
 		for _, t := range tokens {
 			if t.ID == id {
-				return fmt.Sprintf("cluster=%s prefix=%s", cl.Name, t.TokenPrefix)
+				return fmt.Sprintf("cluster=%q prefix=%s", cl.Name, t.TokenPrefix)
 			}
 		}
 	}
-	return "id=" + id
+	return fmt.Sprintf("id=%q", id)
 }
 
 func (h *AdminHandlers) findOrCreateCluster(ctx context.Context, name string) (*Cluster, error) {
