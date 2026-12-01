@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"fmt"
 	"io"
 	"os"
 
@@ -44,8 +43,8 @@ func Execute() {
 func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	s, rest, err := loadSettings(args, getenv)
 	if err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", err)
-		return 1
+		active = settings{JSONErrors: getenv("KBRIDGE_ERROR_FORMAT") == "json"}
+		return report(err, stderr)
 	}
 	active = s
 	return execute(rewriteArgs(rest), stderr)
@@ -54,11 +53,7 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 // execute runs the root command with args and returns the process exit code.
 func execute(args []string, stderr io.Writer) int {
 	rootCmd.SetArgs(args)
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", err)
-		return 1
-	}
-	return 0
+	return report(rootCmd.Execute(), stderr)
 }
 
 func init() {

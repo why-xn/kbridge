@@ -81,17 +81,17 @@ func httpStatusError(resp *http.Response) error {
 	body, _ := io.ReadAll(resp.Body)
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
-		return fmt.Errorf("authentication required, run kb login")
+		return notSignedIn("authentication required, run kb login")
 	case http.StatusForbidden:
-		return forbiddenError(body)
+		return httpFailure(resp.StatusCode, body, forbiddenError(body).Error())
 	case http.StatusNotFound:
-		return fmt.Errorf("cluster not found")
+		return httpFailure(resp.StatusCode, body, "cluster not found")
 	case http.StatusServiceUnavailable:
-		return fmt.Errorf("cluster agent is disconnected")
+		return httpFailure(resp.StatusCode, body, "cluster agent is disconnected")
 	case http.StatusTooManyRequests:
-		return fmt.Errorf("too many concurrent sessions")
+		return httpFailure(resp.StatusCode, body, "too many concurrent sessions")
 	default:
-		return fmt.Errorf("exec failed: %s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return httpFailure(resp.StatusCode, body, fmt.Sprintf("exec failed: %s: %s", resp.Status, strings.TrimSpace(string(body))))
 	}
 }
 
@@ -257,7 +257,7 @@ func runExecInteractive(controlPlaneURL, cluster, token string, tgt execTarget, 
 				fmt.Fprintln(os.Stderr, msg)
 			}
 			if code != 0 {
-				os.Exit(int(code))
+				return exitCode(code)
 			}
 			return nil
 		}

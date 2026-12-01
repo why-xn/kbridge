@@ -65,7 +65,9 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Store tokens in config
+	// The session belongs to the control plane that issued it, so its URL is
+	// stored with it; KBRIDGE_URL naming another one then withholds the session.
+	viper.Set(ConfigKeyControlPlaneURL, controlPlaneURL)
 	viper.Set(ConfigKeyToken, resp.AccessToken)
 	viper.Set(ConfigKeyRefreshToken, resp.RefreshToken)
 	if err := saveConfig(); err != nil {

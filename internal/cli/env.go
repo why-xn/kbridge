@@ -145,16 +145,27 @@ func currentToken() string {
 	if active.FromEnvToken {
 		return active.Token
 	}
+	if sessionWithheld() {
+		return ""
+	}
 	return viper.GetString(ConfigKeyToken)
 }
 
 // storedRefreshToken is empty with a token from the environment: that token is
 // never refreshed, so nothing is ever written back.
 func storedRefreshToken() string {
-	if active.FromEnvToken {
+	if active.FromEnvToken || sessionWithheld() {
 		return ""
 	}
 	return viper.GetString(ConfigKeyRefreshToken)
+}
+
+// sessionWithheld reports that KBRIDGE_URL names another control plane than
+// the one the stored session was issued by. A session is a credential for one
+// control plane, and an environment variable must not redirect it elsewhere.
+func sessionWithheld() bool {
+	stored := strings.TrimSuffix(viper.GetString(ConfigKeyControlPlaneURL), "/")
+	return !active.FromEnvToken && active.URL != "" && strings.TrimSuffix(active.URL, "/") != stored
 }
 
 // commandTimeout bounds a one-shot command: KBRIDGE_TIMEOUT, else the control plane's maximum.

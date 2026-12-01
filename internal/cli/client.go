@@ -125,7 +125,7 @@ func (c *ControlPlaneClient) doRequest(req *http.Request) (*http.Response, error
 	if resp.StatusCode == http.StatusUnauthorized && c.refreshToken != "" {
 		resp.Body.Close()
 		if rerr := c.Refresh(); rerr != nil {
-			return nil, fmt.Errorf("authentication required: run 'kb login' first")
+			return nil, notSignedIn("authentication required: run 'kb login' first")
 		}
 		req2 := req.Clone(req.Context())
 		if req.GetBody != nil {
@@ -140,7 +140,7 @@ func (c *ControlPlaneClient) doRequest(req *http.Request) (*http.Response, error
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		resp.Body.Close()
-		return nil, fmt.Errorf("authentication required: run 'kb login' first")
+		return nil, notSignedIn("authentication required: run 'kb login' first")
 	}
 	return resp, nil
 }
@@ -165,14 +165,14 @@ func (c *ControlPlaneClient) Login(email, password string) (*LoginResponse, erro
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, fmt.Errorf("invalid email or password")
+		return nil, &failure{kindUnauthenticated, "invalid email or password"}
 	}
 	if resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("account is disabled")
+		return nil, &failure{kindDenied, "account is disabled"}
 	}
 	if resp.StatusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("login failed: %s", string(respBody))
+		return nil, httpFailure(resp.StatusCode, respBody, fmt.Sprintf("login failed: %s", string(respBody)))
 	}
 
 	var loginResp LoginResponse
@@ -232,7 +232,7 @@ func (c *ControlPlaneClient) ListClusters() ([]ClusterInfo, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("server returned %d: %s", resp.StatusCode, string(body))
+		return nil, serverError(resp.StatusCode, body)
 	}
 
 	var clustersResp ClustersResponse
@@ -282,11 +282,11 @@ func (c *ControlPlaneClient) ListUsers() ([]UserInfo, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("admin role required")
+		return nil, errAdminRequired
 	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("server returned %d: %s", resp.StatusCode, string(body))
+		return nil, serverError(resp.StatusCode, body)
 	}
 
 	var out struct {
@@ -322,12 +322,12 @@ func (c *ControlPlaneClient) CreateUser(email, name, password string) (*UserInfo
 		}
 		return &u, nil
 	case http.StatusConflict:
-		return nil, fmt.Errorf("a user with email %q already exists", email)
+		return nil, &failure{kindUsage, fmt.Sprintf("a user with email %q already exists", email)}
 	case http.StatusForbidden:
-		return nil, fmt.Errorf("admin role required")
+		return nil, errAdminRequired
 	default:
 		b, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("server returned %d: %s", resp.StatusCode, string(b))
+		return nil, serverError(resp.StatusCode, b)
 	}
 }
 
@@ -367,11 +367,11 @@ func (c *ControlPlaneClient) ListAuditLogs(filters map[string]string) ([]AuditLo
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusForbidden {
-		return nil, 0, fmt.Errorf("admin role required")
+		return nil, 0, errAdminRequired
 	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, 0, fmt.Errorf("server returned %d: %s", resp.StatusCode, string(body))
+		return nil, 0, serverError(resp.StatusCode, body)
 	}
 
 	var out struct {
@@ -427,10 +427,10 @@ func (c *ControlPlaneClient) CreateAgentToken(cluster, description string, expir
 		}
 		return &tok, nil
 	case http.StatusForbidden:
-		return nil, fmt.Errorf("admin role required")
+		return nil, errAdminRequired
 	default:
 		b, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("server returned %d: %s", resp.StatusCode, string(b))
+		return nil, serverError(resp.StatusCode, b)
 	}
 }
 
@@ -451,11 +451,11 @@ func (c *ControlPlaneClient) ListAgentTokens(cluster string) ([]AgentTokenInfo, 
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("admin role required")
+		return nil, errAdminRequired
 	}
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("server returned %d: %s", resp.StatusCode, string(b))
+		return nil, serverError(resp.StatusCode, b)
 	}
 	var out struct {
 		Tokens []AgentTokenInfo `json:"tokens"`
@@ -464,6 +464,14 @@ func (c *ControlPlaneClient) ListAgentTokens(cluster string) ([]AgentTokenInfo, 
 		return nil, fmt.Errorf("decoding response: %w", err)
 	}
 	return out.Tokens, nil
+}
+
+// errAdminRequired is the control plane's 403 for a caller who is not an admin.
+var errAdminRequired = &failure{kindDenied, "admin role required"}
+
+// serverError is a response the client has no better words for.
+func serverError(status int, body []byte) *failure {
+	return httpFailure(status, body, fmt.Sprintf("server returned %d: %s", status, string(body)))
 }
 
 // errTokenNotFound is the control plane's 404 for revoking an unknown token id.
@@ -482,14 +490,14 @@ func (c *ControlPlaneClient) RevokeAgentToken(id string) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusForbidden {
-		return fmt.Errorf("admin role required")
+		return errAdminRequired
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return errTokenNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("server returned %d: %s", resp.StatusCode, string(b))
+		return serverError(resp.StatusCode, b)
 	}
 	return nil
 }
@@ -505,7 +513,7 @@ func (c *ControlPlaneClient) CheckHealth() error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("health check returned status %d", resp.StatusCode)
+		return httpFailure(resp.StatusCode, nil, fmt.Sprintf("health check returned status %d", resp.StatusCode))
 	}
 
 	return nil
@@ -523,6 +531,7 @@ type ExecResponse struct {
 	Output   string `json:"output"`
 	ExitCode int32  `json:"exit_code"`
 	Error    string `json:"error,omitempty"`
+	Kind     string `json:"kind,omitempty"` // set only when the command did not run to its own end
 }
 
 // ExecCommand executes a kubectl command on the specified cluster.
@@ -637,6 +646,9 @@ const exitCodeTrailer = "X-Kbridge-Exit-Code"
 // the agent went away.
 const errorTrailer = "X-Kbridge-Error"
 
+// errorKindTrailer carries the kind of a failure that ended a stream after its 200.
+const errorKindTrailer = "X-Kbridge-Error-Kind"
+
 // StreamCommand runs a streaming kubectl command, copying the chunked response
 // body to out until the stream ends or ctx is cancelled. It returns the remote
 // exit code (0 when the user cancels or the server does not report one). A
@@ -656,16 +668,20 @@ func (c *ControlPlaneClient) StreamCommand(ctx context.Context, clusterName stri
 		return 0, nil
 	}
 	if err != nil {
-		return 0, err
+		return 0, &failure{kindUnavailable, err.Error()}
 	}
 	code, _ := strconv.Atoi(resp.Trailer.Get(exitCodeTrailer))
+	msg := resp.Trailer.Get(errorTrailer)
+	if kind := resp.Trailer.Get(errorKindTrailer); kind != "" && msg != "" {
+		return code, &failure{kindOr(kind, kindUnavailable), msg}
+	}
 	if code >= 0 {
 		return code, nil
 	}
-	if msg := resp.Trailer.Get(errorTrailer); msg != "" {
-		return code, errors.New(msg)
+	if msg != "" {
+		return code, &failure{kindUnavailable, msg}
 	}
-	return code, errors.New("stream ended before the command finished; run it again")
+	return code, &failure{kindUnavailable, "stream ended before the command finished; run it again"}
 }
 
 // openStream starts the stream request, refreshing the access token once on
@@ -700,7 +716,7 @@ func (c *ControlPlaneClient) openStream(ctx context.Context, clusterName string,
 	if resp.StatusCode == http.StatusUnauthorized && c.refreshToken != "" {
 		resp.Body.Close()
 		if rerr := c.Refresh(); rerr != nil {
-			return nil, fmt.Errorf("authentication required: run 'kb login' first")
+			return nil, notSignedIn("authentication required: run 'kb login' first")
 		}
 		resp, err = doStream(c.token)
 		if err != nil {
@@ -727,24 +743,23 @@ func forbiddenError(body []byte) error {
 
 // streamStatusError maps a non-200 stream response to a user-facing error.
 func streamStatusError(resp *http.Response, clusterName string) error {
-	switch resp.StatusCode {
-	case http.StatusOK:
+	if resp.StatusCode == http.StatusOK {
 		return nil
-	case http.StatusUnauthorized:
-		return fmt.Errorf("authentication required: run 'kb login' first")
-	case http.StatusForbidden:
-		b, _ := io.ReadAll(resp.Body)
-		return forbiddenError(b)
-	case http.StatusNotFound:
-		return fmt.Errorf("cluster %q not found", clusterName)
-	case http.StatusServiceUnavailable:
-		return fmt.Errorf("cluster %q cannot stream right now", clusterName)
-	case http.StatusTooManyRequests:
-		return fmt.Errorf("too many concurrent streams; try again later")
-	default:
-		b, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("server returned %d: %s", resp.StatusCode, string(b))
 	}
+	b, _ := io.ReadAll(resp.Body)
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
+		return notSignedIn("authentication required: run 'kb login' first")
+	case http.StatusForbidden:
+		return httpFailure(resp.StatusCode, b, forbiddenError(b).Error())
+	case http.StatusNotFound:
+		return httpFailure(resp.StatusCode, b, fmt.Sprintf("cluster %q not found", clusterName))
+	case http.StatusServiceUnavailable:
+		return httpFailure(resp.StatusCode, b, fmt.Sprintf("cluster %q cannot stream right now", clusterName))
+	case http.StatusTooManyRequests:
+		return httpFailure(resp.StatusCode, b, "too many concurrent streams; try again later")
+	}
+	return serverError(resp.StatusCode, b)
 }
 
 func (c *ControlPlaneClient) parseExecResponse(resp *http.Response, clusterName string) (*ExecResponse, error) {
@@ -754,28 +769,32 @@ func (c *ControlPlaneClient) parseExecResponse(resp *http.Response, clusterName 
 	}
 
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("cluster %q not found", clusterName)
+		return nil, httpFailure(resp.StatusCode, body, fmt.Sprintf("cluster %q not found", clusterName))
 	}
 	if resp.StatusCode == http.StatusServiceUnavailable {
-		return nil, fmt.Errorf("cluster %q: agent is disconnected", clusterName)
+		return nil, httpFailure(resp.StatusCode, body, fmt.Sprintf("cluster %q: agent is disconnected", clusterName))
 	}
 	if resp.StatusCode == http.StatusGatewayTimeout {
-		return nil, fmt.Errorf("command execution timed out")
+		return nil, &failure{kindTimeout, "command execution timed out"}
 	}
 
 	var execResp ExecResponse
 	if err := json.Unmarshal(body, &execResp); err != nil {
 		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("server returned %d: %s", resp.StatusCode, string(body))
+			return nil, serverError(resp.StatusCode, body)
 		}
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, &failure{kindUnavailable, fmt.Sprintf("failed to decode response: %v", err)}
 	}
 	// A refusal (403 from the argument check or RBAC) must not look like success.
 	if resp.StatusCode != http.StatusOK && execResp.Error != "" {
-		return nil, errors.New(execResp.Error)
+		return nil, httpFailure(resp.StatusCode, body, execResp.Error)
+	}
+	// The command did not run to its own end, so its output is not the answer.
+	if execResp.Kind != "" {
+		return nil, httpFailure(resp.StatusCode, body, execResp.Error)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("server returned %d: %s", resp.StatusCode, string(body))
+		return nil, serverError(resp.StatusCode, body)
 	}
 
 	return &execResp, nil

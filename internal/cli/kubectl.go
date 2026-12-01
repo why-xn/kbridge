@@ -126,7 +126,7 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 
 	// Exit with the same code as the remote kubectl
 	if resp.ExitCode != 0 {
-		os.Exit(exitStatus(int(resp.ExitCode)))
+		return exitCode(exitStatus(int(resp.ExitCode)))
 	}
 
 	return nil
@@ -145,7 +145,7 @@ func runStreamingKubectl(controlPlaneURL, cluster string, args []string, namespa
 		return err
 	}
 	if code != 0 {
-		os.Exit(exitStatus(code))
+		return exitCode(exitStatus(code))
 	}
 	return nil
 }

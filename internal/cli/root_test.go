@@ -17,8 +17,8 @@ func TestExecute_PrintsErrorOnce(t *testing.T) {
 
 	var stderr bytes.Buffer
 	code := execute([]string{"fail-for-test"}, &stderr)
-	if code != 1 {
-		t.Errorf("exit code = %d, want 1", code)
+	if code != 10 {
+		t.Errorf("exit code = %d, want 10 (usage)", code)
 	}
 	if got := stderr.String(); got != "Error: boom\n" {
 		t.Errorf("stderr = %q, want exactly one Error line", got)

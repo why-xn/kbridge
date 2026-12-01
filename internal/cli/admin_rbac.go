@@ -133,9 +133,9 @@ func adminStatusError(resp *http.Response) error {
 	case http.StatusOK:
 		return nil
 	case http.StatusForbidden:
-		return fmt.Errorf("admin role required")
+		return errAdminRequired
 	default:
 		b, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("server returned %d: %s", resp.StatusCode, string(b))
+		return serverError(resp.StatusCode, b)
 	}
 }
