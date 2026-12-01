@@ -81,7 +81,7 @@ func httpStatusError(resp *http.Response) error {
 	body, _ := io.ReadAll(resp.Body)
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
-		return notSignedIn("authentication required, run kb login")
+		return refusedAuth(body, "authentication required, run kb login")
 	case http.StatusForbidden:
 		return httpFailure(resp.StatusCode, body, forbiddenError(body).Error())
 	case http.StatusNotFound:

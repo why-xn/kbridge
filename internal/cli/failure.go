@@ -131,6 +131,22 @@ func statusKind(status int) string {
 	return kindUnavailable
 }
 
+// refusedAuth is the failure for a 401 whose body is b. 'kb login' cannot fix
+// a token from the environment, so that gets the API's own message instead of
+// msg: it tells a connector token from one that was rejected or has expired.
+func refusedAuth(b []byte, msg string) *failure {
+	if !active.FromEnvToken {
+		return notSignedIn(msg)
+	}
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(b, &e) != nil || e.Error == "" {
+		e.Error = "invalid or expired token"
+	}
+	return &failure{kindUnauthenticated, fmt.Sprintf("the token from the environment was refused: %s; set a new user token in KBRIDGE_TOKEN", e.Error)}
+}
+
 // notSignedIn is the failure for a request the control plane would not
 // authenticate. When the stored session was withheld from KBRIDGE_URL, msg is
 // replaced to say so, since 'kb login' alone is not the only way out.

@@ -70,6 +70,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   session is sent only to that control plane: with `KBRIDGE_URL` set to
   another one, `kb` reports not signed in.
 - **The console is no longer read-only**; see Added.
+- **A refused `KBRIDGE_TOKEN` shows the API's message.** With a token from the
+  environment, a `401` says the token was refused, with the API's reason (a
+  connector token, or an invalid or expired token), and to set a new user
+  token in `KBRIDGE_TOKEN`. It used to say to run `kb login`, which does not
+  apply. Still exit 11, `unauthenticated`.
 
 ### Security
 

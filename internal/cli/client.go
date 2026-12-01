@@ -139,8 +139,9 @@ func (c *ControlPlaneClient) doRequest(req *http.Request) (*http.Response, error
 		}
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
+		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		return nil, notSignedIn("authentication required: run 'kb login' first")
+		return nil, refusedAuth(b, "authentication required: run 'kb login' first")
 	}
 	return resp, nil
 }
@@ -729,7 +730,7 @@ func streamStatusError(resp *http.Response, clusterName string) error {
 	b, _ := io.ReadAll(resp.Body)
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
-		return notSignedIn("authentication required: run 'kb login' first")
+		return refusedAuth(b, "authentication required: run 'kb login' first")
 	case http.StatusForbidden:
 		return httpFailure(resp.StatusCode, b, forbiddenError(b).Error())
 	case http.StatusNotFound:

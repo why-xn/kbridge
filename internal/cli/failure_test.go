@@ -250,3 +250,31 @@ func TestSessionSentToSameURL(t *testing.T) {
 		t.Errorf("requests %q, want the stored session sent to its own control plane", seen)
 	}
 }
+
+func TestEnvTokenRefusedShowsAPIMessage(t *testing.T) {
+	bodies := map[string]string{
+		"connector token": `{"error":"this is a connector token: it connects a cluster and cannot be used to sign in","kind":"unauthenticated"}`,
+		"rejected token":  `{"error":"invalid or expired token","kind":"unauthenticated"}`,
+	}
+	commands := [][]string{{"get", "pods", "x"}, {"clusters", "list"}, {"whoami"}, {"logs", "-f", "x"}}
+	for name, body := range bodies {
+		for _, args := range commands {
+			t.Run(name+"/"+strings.Join(args, " "), func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = io.WriteString(w, body)
+				}))
+				defer srv.Close()
+				var stderr bytes.Buffer
+				var code int
+				captureStdout(t, func() { code = run(args, tokenEnv(t, srv.URL, map[string]string{"KBRIDGE_CLUSTER": "c"}), &stderr) })
+				msg := stderr.String()
+				var e struct{ Error string }
+				_ = json.Unmarshal([]byte(body), &e)
+				if code != 11 || !strings.Contains(msg, e.Error) || !strings.Contains(msg, "set a new user token in KBRIDGE_TOKEN") || strings.Contains(msg, "kb login") {
+					t.Errorf("exit %d stderr %q: want 11, the API's message and KBRIDGE_TOKEN advice, never kb login", code, msg)
+				}
+			})
+		}
+	}
+}

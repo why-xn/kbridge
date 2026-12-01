@@ -202,7 +202,7 @@ Other messages you will see:
 {"error":{"kind":"refused","message":"flag --kubeconfig is not allowed: kbridge manages the cluster connection","retryable":false}}
 {"error":{"kind":"cluster_unavailable","message":"cluster \"nope\" not found","retryable":true}}
 {"error":{"kind":"timeout","message":"command execution timed out","retryable":true}}
-{"error":{"kind":"unauthenticated","message":"authentication required: run 'kb login' first","retryable":false}}
+{"error":{"kind":"unauthenticated","message":"the token from the environment was refused: invalid or expired token; set a new user token in KBRIDGE_TOKEN","retryable":false}}
 ```
 
 ### Limits to know
@@ -285,7 +285,9 @@ cluster agent. Neither works in the other's place:
   anything:
   `Error: this is a connector token: it connects a cluster and cannot be used to sign in`.
 - The API answers an agent token with `401`
-  `{"error":"this is a connector token: it connects a cluster and cannot be used to sign in","kind":"unauthenticated"}`.
+  `{"error":"this is a connector token: it connects a cluster and cannot be used to sign in","kind":"unauthenticated"}`,
+  and `kb` shows that message: with a token from the environment, a `401`
+  always carries the API's own words, never advice to run `kb login`.
 - A cluster agent started with a user token is refused at registration:
   `registration rejected: this is a user token: it signs in a user and cannot connect a cluster`.
 
