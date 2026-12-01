@@ -453,3 +453,28 @@ func TestAuthenticateTouchesAtMostOncePerMinute(t *testing.T) {
 		}
 	}
 }
+
+// TestNewTokenExpiryIsWholeSeconds: the create and rotate responses show the
+// same expiry the store keeps and the list shows, not a nanosecond one.
+func TestNewTokenExpiryIsWholeSeconds(t *testing.T) {
+	f := newTokenFixture(t)
+	f.clock = f.clock.Add(123456789 * time.Nanosecond)
+	ctx := context.Background()
+	_, issued, err := f.ut.Issue(ctx, f.user.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rotated, err := f.ut.Rotate(ctx, f.user.ID, 0, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := f.store.ListUserTokens(ctx, f.user.ID)
+	for name, tok := range map[string]*UserToken{"issued": issued, "rotated": rotated} {
+		if tok.ExpiresAt.Nanosecond() != 0 {
+			t.Errorf("%s ExpiresAt %v has a fraction of a second", name, tok.ExpiresAt)
+		}
+	}
+	if !stored[0].ExpiresAt.Equal(rotated.ExpiresAt) {
+		t.Errorf("stored %v, returned %v", stored[0].ExpiresAt, rotated.ExpiresAt)
+	}
+}

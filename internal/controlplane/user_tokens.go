@@ -79,7 +79,8 @@ func (t *UserTokens) newToken(ctx context.Context, userID string, days int) (str
 		UserID:      userID,
 		TokenHash:   hashConnectorToken(t.pepper, plaintext),
 		TokenPrefix: plaintext[:userTokenPrefixLen],
-		ExpiresAt:   t.now().UTC().AddDate(0, 0, days),
+		// Whole seconds, as the store keeps it, so the response matches the list.
+		ExpiresAt: t.now().UTC().Truncate(time.Second).AddDate(0, 0, days),
 	}, nil
 }
 
