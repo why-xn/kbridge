@@ -33,11 +33,14 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		fmt.Fprintln(cmd.OutOrStdout(), "kb signs in with the token from the environment (KBRIDGE_TOKEN or KBRIDGE_TOKEN_FILE): no login needed")
 		return nil
 	}
-	reader := bufio.NewReader(os.Stdin)
+	reader := bufio.NewReader(cmd.InOrStdin())
 	controlPlaneURL := currentURL()
 	if controlPlaneURL == "" {
 		var err error
 		if controlPlaneURL, err = promptControlPlaneURL(reader, os.Stdout); errors.Is(err, io.EOF) {
+			if !stdinIsTerminal() {
+				return errLoginNoTerminal()
+			}
 			return errNoControlPlaneURL()
 		} else if err != nil {
 			return err
@@ -47,6 +50,9 @@ func runLogin(cmd *cobra.Command, args []string) error {
 
 	fmt.Print("Email: ")
 	email, err := reader.ReadString('\n')
+	if errors.Is(err, io.EOF) && email == "" && !stdinIsTerminal() {
+		return errLoginNoTerminal()
+	}
 	if err != nil {
 		return fmt.Errorf("reading email: %w", err)
 	}
@@ -76,6 +82,11 @@ func runLogin(cmd *cobra.Command, args []string) error {
 
 	fmt.Println("Login successful.")
 	return nil
+}
+
+// errLoginNoTerminal is the end of input at a prompt nobody can answer.
+func errLoginNoTerminal() error {
+	return &failure{kindUsage, "no terminal and no input to sign in with: set KBRIDGE_URL and KBRIDGE_TOKEN for unattended use, or run 'kb login' in a terminal"}
 }
 
 // promptControlPlaneURL asks for the URL on first login so no config file edit is needed.

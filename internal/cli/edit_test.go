@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -351,5 +352,16 @@ func TestOpenEditorArguments(t *testing.T) {
 				t.Errorf("editor argv = %q, want %q", args, tt.want)
 			}
 		})
+	}
+}
+
+func TestEditNoTerminal(t *testing.T) {
+	old := stdinIsTerminal
+	defer func() { stdinIsTerminal = old }()
+	stdinIsTerminal = func() bool { return false }
+	_, err := NewEditHandler([]string{"edit", "deploy/x"})
+	var f *failure
+	if !errors.As(err, &f) || f.Kind != kindUsage || !strings.Contains(f.Message, "kb apply -f -") {
+		t.Fatalf("got %v", err)
 	}
 }

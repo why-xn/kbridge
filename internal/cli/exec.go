@@ -304,6 +304,18 @@ func http2Client(controlPlaneURL string, insecure bool) (*http.Client, error) {
 	}}, nil
 }
 
+// stdinIsTerminal is a variable so tests do not depend on the runner's terminal.
+var stdinIsTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+
+// withoutTTY drops a TTY request that no terminal can serve, keeping -i.
+func withoutTTY(tgt execTarget, warn io.Writer) execTarget {
+	if tgt.tty && !stdinIsTerminal() {
+		tgt.tty = false
+		fmt.Fprintln(warn, "warning: no terminal on stdin, running without -t")
+	}
+	return tgt
+}
+
 // execInteractiveFromConfig reads viper config and delegates to runExecInteractive.
 func execInteractiveFromConfig(tgt execTarget) error {
 	controlPlaneURL := currentURL()
@@ -316,5 +328,5 @@ func execInteractiveFromConfig(tgt execTarget) error {
 	}
 	token := currentToken()
 	insecure := viper.GetBool(ConfigKeyInsecure)
-	return runExecInteractive(controlPlaneURL, selected, token, tgt, insecure)
+	return runExecInteractive(controlPlaneURL, selected, token, withoutTTY(tgt, os.Stderr), insecure)
 }

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"bufio"
 	"encoding/json"
 	"net/http"
@@ -8,6 +9,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 )
 
 func TestControlPlaneClient_Login_Success(t *testing.T) {
@@ -158,5 +162,20 @@ func TestReadPassword_NonTerminal(t *testing.T) {
 	got, err := readPassword(bufio.NewReader(strings.NewReader("secret\n")), int(r.Fd()))
 	if err != nil || got != "secret" {
 		t.Errorf("got %q, %v; want secret", got, err)
+	}
+}
+
+func TestLoginNoTerminal(t *testing.T) {
+	old := stdinIsTerminal
+	defer func() { stdinIsTerminal = old }()
+	stdinIsTerminal = func() bool { return false }
+	defer withSettings(settings{})()
+	viper.Set(ConfigKeyControlPlaneURL, "")
+	cmd := &cobra.Command{}
+	cmd.SetIn(strings.NewReader(""))
+	err := runLogin(cmd, nil)
+	var f *failure
+	if !errors.As(err, &f) || f.Kind != kindUsage || !strings.Contains(f.Message, "KBRIDGE_URL") || !strings.Contains(f.Message, "KBRIDGE_TOKEN") {
+		t.Fatalf("got %v", err)
 	}
 }

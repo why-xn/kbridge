@@ -26,6 +26,9 @@ type EditHandler struct {
 
 // NewEditHandler creates a new edit handler from kubectl edit arguments.
 func NewEditHandler(args []string) (*EditHandler, error) {
+	if !stdinIsTerminal() {
+		return nil, &failure{kindUsage, "kb edit opens an editor and needs a terminal: change the manifest and run 'kb apply -f -' instead"}
+	}
 	controlPlaneURL := currentURL()
 	if controlPlaneURL == "" {
 		return nil, errNoControlPlaneURL()
