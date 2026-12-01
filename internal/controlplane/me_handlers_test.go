@@ -140,3 +140,38 @@ func TestPolicyView_Route(t *testing.T) {
 		})
 	}
 }
+
+// TestMeShowsTheCallersOwnTokenExpiry pins the grace period: a caller still on
+// the retiring token sees when that token ends, not the new one's expiry.
+func TestMeShowsTheCallersOwnTokenExpiry(t *testing.T) {
+	store := newTestStore(t)
+	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
+	ah := NewAdminHandlers(store, testPepper, nil)
+	srv := NewHTTPServer(NewConnectorStore(), NewCommandQueue(), NewAuthHandlers(store, jm, time.Hour), ah, nil, nil, nil, jm)
+	b := &User{Email: "bot@dev.corp.com", Name: "Bot", PasswordHash: "h", IsActive: true, SignIn: SignInToken}
+	if err := store.CreateUser(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+	old, _, _ := ah.tokens.Issue(context.Background(), b.ID, 7)
+	fresh, _, err := ah.tokens.Rotate(context.Background(), b.ID, 30, 2*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, bearer string
+		want         time.Duration
+	}{{"retiring token", old, 2 * time.Hour}, {"new token", fresh, 30 * 24 * time.Hour}} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got struct {
+				TokenExpiresAt *time.Time `json:"token_expires_at"`
+			}
+			json.Unmarshal(getAs(srv, "/api/v1/me", tt.bearer).Body.Bytes(), &got)
+			if got.TokenExpiresAt == nil {
+				t.Fatal("no token_expires_at")
+			}
+			if d := time.Until(*got.TokenExpiresAt) - tt.want; d > time.Minute || d < -time.Minute {
+				t.Errorf("token_expires_at %v, want in about %v", got.TokenExpiresAt, tt.want)
+			}
+		})
+	}
+}

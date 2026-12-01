@@ -149,38 +149,43 @@ func (t *UserTokens) Current(ctx context.Context, userID string) (current, retir
 // ErrUserTokenInvalid, except a connector token, which gets its own message
 // so the person who pasted the wrong token learns which one they hold.
 func (t *UserTokens) Authenticate(ctx context.Context, plaintext string) (*User, error) {
+	user, _, err := t.authenticate(ctx, plaintext)
+	return user, err
+}
+
+func (t *UserTokens) authenticate(ctx context.Context, plaintext string) (*User, *UserToken, error) {
 	hash := hashConnectorToken(t.pepper, plaintext)
 	tok, err := t.store.GetUserTokenByHash(ctx, hash)
 	if errors.Is(err, ErrUserTokenNotFound) {
-		return nil, t.notAUserToken(ctx, hash, plaintext)
+		return nil, nil, t.notAUserToken(ctx, hash, plaintext)
 	}
 	if err != nil {
-		return nil, t.reject(logPrefix(plaintext), err.Error())
+		return nil, nil, t.reject(logPrefix(plaintext), err.Error())
 	}
 	user, reason := t.tokenUser(ctx, tok)
 	if reason != "" {
-		return nil, t.reject(tok.TokenPrefix, reason)
+		return nil, nil, t.reject(tok.TokenPrefix, reason)
 	}
 	// Best-effort: a failed touch must not deny an otherwise valid token. At
 	// most once a minute, so a busy token does not write on every request.
 	if now := t.now().UTC(); tok.LastUsedAt == nil || now.Sub(*tok.LastUsedAt) >= time.Minute {
 		_ = t.store.TouchUserToken(ctx, tok.ID, now)
 	}
-	return user, nil
+	return user, tok, nil
 }
 
 // AuthenticateToken signs in a user token for the HTTP middleware. A
 // connector token is marked so its message reaches the caller; every other
 // rejection stays the one generic error.
 func (t *UserTokens) AuthenticateToken(ctx context.Context, token string) (*auth.UserClaims, error) {
-	user, err := t.Authenticate(ctx, token)
+	user, tok, err := t.authenticate(ctx, token)
 	if errors.Is(err, ErrConnectorTokenAsUser) {
 		return nil, &auth.WrongTokenKindError{Err: err}
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &auth.UserClaims{UserID: user.ID, Email: user.Email, Name: user.Name, IsAdmin: user.IsAdmin, TokenOnly: true}, nil
+	return &auth.UserClaims{UserID: user.ID, Email: user.Email, Name: user.Name, IsAdmin: user.IsAdmin, TokenOnly: true, TokenExpiresAt: tok.ExpiresAt}, nil
 }
 
 // tokenUser checks the token and its user, returning the reason it is refused.

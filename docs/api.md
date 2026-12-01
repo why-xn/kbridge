@@ -71,7 +71,9 @@ account, taken from the credential, never from the request:
 `sign_in` is `password` or `token`. `roles`, `default_role` and `access` mean
 what they do in [`GET /api/v1/admin/users`](#get-apiv1adminusers); `roles` and
 `access` are omitted when RBAC is off. `token_expires_at` is the expiry of the
-user's current token, omitted for a password user or when no token is live.
+token that signed the request in, so during a rotation's grace period a caller
+still on the old token sees when that token ends; it is omitted for a password
+user.
 
 ## Clusters
 

@@ -35,6 +35,11 @@ func (h *AdminHandlers) HandleMe(c *gin.Context) {
 		return
 	}
 	v, err := h.meView(c, user, err)
+	// The token that signed this request in, not the newest: during a
+	// rotation's grace the caller may still hold the retiring one.
+	if !claims.TokenExpiresAt.IsZero() {
+		v.TokenExpiresAt = &claims.TokenExpiresAt
+	}
 	if err != nil {
 		log.Printf("me for user %s: %v", claims.UserID, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
@@ -52,13 +57,5 @@ func (h *AdminHandlers) meView(c *gin.Context, u *User, err error) (meView, erro
 		return meView{}, err
 	}
 	uv := h.userView(u, UserActivity{}, names)
-	v := meView{Email: u.Email, Name: u.Name, SignIn: u.SignIn, Roles: uv.Roles, DefaultRole: uv.DefaultRole, Access: uv.Access}
-	if u.SignIn != SignInToken {
-		return v, nil
-	}
-	current, _, err := h.tokens.Current(c.Request.Context(), u.ID)
-	if current != nil {
-		v.TokenExpiresAt = &current.ExpiresAt
-	}
-	return v, err
+	return meView{Email: u.Email, Name: u.Name, SignIn: u.SignIn, Roles: uv.Roles, DefaultRole: uv.DefaultRole, Access: uv.Access}, nil
 }

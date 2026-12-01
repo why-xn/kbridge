@@ -18,6 +18,9 @@ type UserClaims struct {
 	IsAdmin bool   `json:"is_admin"`
 	// TokenOnly marks a user signed in by a user token rather than a password.
 	TokenOnly bool `json:"token_only,omitempty"`
+	// TokenExpiresAt is when the user token that signed this request in
+	// expires; it never goes into a JWT.
+	TokenExpiresAt time.Time `json:"-"`
 	jwt.RegisteredClaims
 }
 
