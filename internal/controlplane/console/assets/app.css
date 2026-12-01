@@ -99,11 +99,21 @@ code, pre, .mono { font-family:ui-monospace, 'SF Mono', Menlo, monospace; }
 .badge.warn { background:var(--warn-bg); color:var(--warn-fg); }
 .badge.neu { background:var(--neu-bg); color:var(--neu-fg); }
 .badge.admin { background:var(--admin-bg); color:var(--admin-fg); }
+.badge.err { background:var(--err-bg); color:var(--err-fg); }
+.badge.info { background:var(--info-bg); color:var(--info-fg); }
 .btn {
   display:inline-flex; align-items:center; gap:6px; background:var(--field); color:var(--link); border:1px solid var(--field-line);
   border-radius:8px; padding:0 14px; min-height:34px; cursor:pointer; font-weight:500; flex:none;
 }
 .btn:disabled { color:var(--muted); cursor:default; }
+.pbtn {
+  border:0; border-radius:9px; padding:0 18px; min-height:34px; cursor:pointer; font-size:14px; font-weight:600;
+  background:var(--btn); color:#ffffff; flex:none;
+}
+.tbl td.acts { text-align:right; }
+.act { background:transparent; border:0; padding:4px 6px; min-height:28px; cursor:pointer; font-size:13px; color:var(--link); }
+.act.danger { color:var(--red); }
+.act.quiet { color:var(--muted); }
 .banner { border-radius:10px; padding:12px 14px; background:var(--err-bg); color:var(--err-fg); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; }
 .banner-title { font-weight:600; }
 .banner-text { font-size:13px; }
@@ -272,6 +282,13 @@ code, pre, .mono { font-family:ui-monospace, 'SF Mono', Menlo, monospace; }
 .panel { background:var(--surface2); border-radius:12px; padding:14px 18px; font-size:13px; color:var(--text2); }
 .panel strong { color:var(--text); }
 
+.info-banner {
+  display:flex; gap:12px; align-items:flex-start; background:var(--info-bg); color:var(--info-fg); border-radius:12px;
+  padding:12px 16px; font-size:13px;
+}
+.info-banner svg { flex:none; margin-top:1px; }
+.info-banner a { color:inherit; font-weight:600; }
+
 /* Users */
 .user-search { position:relative; display:block; min-width:260px; }
 .user-search svg { position:absolute; left:10px; top:10px; color:var(--muted); }
@@ -300,6 +317,70 @@ code, pre, .mono { font-family:ui-monospace, 'SF Mono', Menlo, monospace; }
 .last-when { color:var(--muted); font-size:12px; }
 .denied { font-size:15px; font-weight:600; font-variant-numeric:tabular-nums; }
 .denied.some { color:var(--orange); }
+.si-pw { color:var(--text2); }
+.si { display:flex; flex-direction:column; gap:3px; min-width:190px; }
+.si-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.si-kind { font-weight:500; }
+.si-prefix { font-size:12.5px; color:var(--text2); }
+.si-line { color:var(--muted); font-size:12px; }
+
+/* Roles */
+.sub2 { margin:6px 0 0; color:var(--muted); font-size:14px; }
+.ver { color:var(--text2); }
+.role-head { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:16px 20px; border-bottom:1px solid var(--line); }
+.role-head h2 { margin:0; font-size:18px; font-weight:700; }
+.role-holders { margin-left:auto; font-size:13px; color:var(--muted); }
+.halves { display:flex; flex-wrap:wrap; }
+.half { flex:1 1 380px; min-width:0; box-sizing:border-box; padding:16px 20px; }
+.half:first-child { flex-basis:460px; border-right:1px solid var(--line2); }
+.half h3 { margin:0 0 2px; font-size:14px; font-weight:600; }
+.half-sub { margin:0 0 10px; font-size:12.5px; color:var(--muted); }
+.tbl.mini th { padding:8px 12px; }
+.tbl.mini td { padding:9px 12px; vertical-align:top; white-space:normal; }
+.tbl.mini td.strong { font-weight:500; }
+.tbl.mini td.mono { font-size:12.5px; }
+.no-access { margin:0; font-size:13px; color:var(--text2); background:var(--warn-bg); border-radius:9px; padding:10px 12px; }
+.held { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:12px 20px; border-top:1px solid var(--line); font-size:13px; }
+.held-who { display:inline-block; padding:2px 9px; border-radius:6px; background:var(--neu-bg); color:var(--neu-fg); text-decoration:none; font-size:12.5px; }
+
+/* Dialogs */
+.dlg {
+  width:calc(100% - 48px); max-width:520px; box-sizing:border-box; margin:96px auto auto; padding:26px;
+  background:var(--surface); color:var(--text); border:1px solid var(--line); border-radius:16px;
+  box-shadow:0 24px 60px rgba(0,0,0,0.45);
+}
+.dlg.wide { max-width:600px; }
+.dlg.narrow { max-width:460px; }
+.dlg::backdrop { background:rgba(0,0,0,0.5); }
+.dlg[open], .dform { display:flex; flex-direction:column; gap:18px; }
+.dform { margin:0; }
+.dlg h2 { margin:0; font-size:20px; font-weight:700; letter-spacing:-0.01em; }
+.dfield { display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:500; color:var(--text2); }
+.dfield .seg button { min-height:32px; padding:0 14px; }
+.dhint { font-weight:400; color:var(--muted); }
+.dinput {
+  font-size:14px; font-weight:400; color:var(--text); padding:0 12px; height:38px; width:100%; box-sizing:border-box;
+  border:1px solid var(--field-line); border-radius:9px; background:var(--field);
+}
+.dtext { margin:0; font-size:14px; color:var(--text2); }
+.dnote { margin:0; font-size:13px; color:var(--muted); }
+.dactions { display:flex; justify-content:flex-end; gap:10px; }
+.dbtn {
+  border:0; border-radius:9px; padding:0 18px; min-height:38px; cursor:pointer; font-size:14px; font-weight:600;
+  background:var(--seg); color:var(--text); flex:none;
+}
+.dbtn.primary { background:var(--btn); color:#ffffff; }
+.dbtn.danger { background:var(--red); color:#ffffff; }
+.dbtn:disabled { opacity:0.6; cursor:default; }
+.once { background:var(--warn-bg); color:var(--warn-fg); border-radius:10px; padding:12px 14px; font-size:13px; font-weight:500; }
+.tok-row { display:flex; gap:8px; align-items:stretch; }
+.tok {
+  flex:1 1 auto; min-width:0; overflow-wrap:anywhere; background:var(--code-bg); color:var(--code-text); border-radius:9px;
+  padding:11px 12px; font-size:12.5px;
+}
+.usage { display:flex; flex-direction:column; gap:6px; }
+.usage-label { font-size:13px; font-weight:500; color:var(--text2); }
+.usage .cmd { line-height:1.6; }
 
 /* Sign-in */
 .login {
@@ -347,6 +428,8 @@ code, pre, .mono { font-family:ui-monospace, 'SF Mono', Menlo, monospace; }
   .side { border-right:0; border-bottom:1px solid var(--line); }
   .issue-wrap { padding-left:20px; }
   .user-search { min-width:0; width:100%; }
+  .dlg { width:calc(100% - 32px); margin-top:48px; }
+  .half:first-child { border-right:0; border-bottom:1px solid var(--line2); }
 }
 @media (prefers-reduced-motion:reduce) {
   .tbl tr.row.fresh { animation:none; }

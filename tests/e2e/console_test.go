@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestConsole covers the admin console and the API calls it makes, against the
@@ -122,4 +123,125 @@ func TestConsole(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("token user: create, rotate, revoke", consoleTokenUser)
+	t.Run("agent token: create and revoke", consoleAgentToken)
+	t.Run("roles lists the policy", consoleRoles)
+	t.Run("a non-admin cannot use the console", consoleNonAdmin)
+}
+
+// consoleTokenUser makes the calls the Users screen makes for a token user.
+func consoleTokenUser(t *testing.T) {
+	usersURL := *controlPlaneURL + "/api/v1/admin/users"
+	email := fmt.Sprintf("console-bot-%d@e2e.test", time.Now().UnixNano())
+	body, code := doJSON(t, http.MethodPost, usersURL, authToken,
+		map[string]any{"email": email, "name": "Console bot", "token": true, "expires_in_days": 7})
+	if code != http.StatusCreated {
+		t.Fatalf("create: want 201, got %d %s", code, body)
+	}
+	var created struct {
+		ID    string `json:"id"`
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(body, &created); err != nil || !strings.HasPrefix(created.Token, "kbu_") {
+		t.Fatalf("create: want a kbu_ token, got %v %s", err, body)
+	}
+	defer doJSON(t, http.MethodDelete, usersURL+"/"+created.ID, authToken, nil)
+	if !tokenRunsGetPods(t, created.Token) {
+		t.Fatal("the new token cannot run kb get pods")
+	}
+	tokenURL := usersURL + "/" + created.ID + "/token"
+	body, code = doJSON(t, http.MethodPost, tokenURL, authToken, map[string]any{"expires_in_days": 30, "grace_hours": 24})
+	var rotated struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(body, &rotated); code != http.StatusOK || err != nil || !strings.HasPrefix(rotated.Token, "kbu_") {
+		t.Fatalf("rotate: want 200 and a kbu_ token, got %d %s", code, body)
+	}
+	if !tokenRunsGetPods(t, created.Token) || !tokenRunsGetPods(t, rotated.Token) {
+		t.Fatal("after rotate both tokens must work")
+	}
+	if body, code = doJSON(t, http.MethodDelete, tokenURL, authToken, nil); code != http.StatusNoContent {
+		t.Fatalf("revoke: want 204, got %d %s", code, body)
+	}
+	if tokenRunsGetPods(t, created.Token) || tokenRunsGetPods(t, rotated.Token) {
+		t.Fatal("after revoke neither token may work")
+	}
+}
+
+// tokenRunsGetPods runs kb get pods with token the way the token dialog
+// tells the user to: from the environment.
+func tokenRunsGetPods(t *testing.T, token string) bool {
+	t.Helper()
+	_, _, code := runCLIWithEnv(t, map[string]string{
+		"KBRIDGE_URL": *controlPlaneURL, "KBRIDGE_TOKEN": token, "KBRIDGE_CLUSTER": *clusterName,
+	}, "get", "pods")
+	return code == 0
+}
+
+// consoleAgentToken makes the calls the Agent Tokens screen makes.
+func consoleAgentToken(t *testing.T) {
+	tokensURL := *controlPlaneURL + "/api/v1/admin/agent-tokens"
+	cluster := fmt.Sprintf("e2e-console-%d", time.Now().Unix())
+	body, code := doJSON(t, http.MethodPost, tokensURL, authToken,
+		map[string]any{"cluster_name": cluster, "description": "console e2e", "expires_in_days": 90})
+	var created struct {
+		ID    string `json:"id"`
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(body, &created); code != http.StatusCreated || err != nil || created.Token == "" {
+		t.Fatalf("create: want 201 and a token, got %d %s", code, body)
+	}
+	if body, code = doJSON(t, http.MethodDelete, tokensURL+"/"+created.ID, authToken, nil); code != http.StatusOK {
+		t.Fatalf("revoke: want 200, got %d %s", code, body)
+	}
+	body, _ = httpGetAuth(t, tokensURL+"?cluster="+cluster, authToken)
+	if !strings.Contains(string(body), `"is_revoked":true`) {
+		t.Errorf("want the token listed as revoked, got %s", body)
+	}
+}
+
+// consoleRoles reads the policy as the Roles screen does.
+func consoleRoles(t *testing.T) {
+	body, code := httpGetAuth(t, *controlPlaneURL+"/api/v1/admin/policy", authToken)
+	if code != http.StatusOK {
+		t.Fatalf("want 200, got %d %s", code, body)
+	}
+	var p struct {
+		Default string `json:"default"`
+		Roles   []struct {
+			Name  string           `json:"name"`
+			Rules []map[string]any `json:"rules"`
+		} `json:"roles"`
+	}
+	if err := json.Unmarshal(body, &p); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	found := map[string]bool{}
+	for _, r := range p.Roles {
+		found[r.Name] = len(r.Rules) > 0
+	}
+	if !found["admin"] || !found["viewer"] || p.Default != "viewer" {
+		t.Errorf("want admin and viewer with rules, default viewer; got %s", body)
+	}
+}
+
+// consoleNonAdmin checks what the sign-in screen relies on: a non-admin's
+// token carries no admin claim, and the admin API refuses it.
+func consoleNonAdmin(t *testing.T) {
+	usersURL := *controlPlaneURL + "/api/v1/admin/users"
+	email := fmt.Sprintf("console-person-%d@e2e.test", time.Now().UnixNano())
+	body, code := doJSON(t, http.MethodPost, usersURL, authToken,
+		map[string]any{"email": email, "name": "Person", "password": "console-password"})
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &created); code != http.StatusCreated || err != nil {
+		t.Fatalf("create: want 201, got %d %s", code, body)
+	}
+	defer doJSON(t, http.MethodDelete, usersURL+"/"+created.ID, authToken, nil)
+	token := loginAs(t, email, "console-password")
+	if _, code = httpGetAuth(t, usersURL, token); code != http.StatusForbidden {
+		t.Errorf("admin API for a non-admin: want 403, got %d", code)
+	}
 }

@@ -30,6 +30,7 @@ const ICONS = {
   clusters: [['rect', { x: 3.5, y: 4, width: 17, height: 6.5, rx: 2 }], ['rect', { x: 3.5, y: 13.5, width: 17, height: 6.5, rx: 2 }], ['path', { d: 'M7.5 7.25h.01M7.5 16.75h.01' }]],
   audit: [['rect', { x: 4, y: 3.5, width: 16, height: 17, rx: 2.5 }], ['path', { d: 'M8 8.5h8M8 12h8M8 15.5h5' }]],
   tokens: [['circle', { cx: 8, cy: 15, r: 4 }], ['path', { d: 'M11 12l8-8M16 7l2.5 2.5M14 9l2 2' }]],
+  roles: [['path', { d: 'M12 3.5l7 2.6v5.4c0 4.3-2.9 7.4-7 9-4.1-1.6-7-4.7-7-9V6.1z' }], ['path', { d: 'M9 12l2.2 2.2L15 10.4' }]],
   users: [['circle', { cx: 9, cy: 8.5, r: 3.5 }], ['path', { d: 'M2.5 19.5c.8-3.3 3.4-5 6.5-5s5.7 1.7 6.5 5' }], ['circle', { cx: 17, cy: 9.5, r: 2.5 }], ['path', { d: 'M16.5 14.6c2.4.2 4.2 1.7 4.9 4.4' }]],
   refresh: [['path', { d: 'M20 11a8 8 0 1 0-2.3 5.7' }], ['path', { d: 'M20 5v6h-6' }]],
   download: [['path', { d: 'M12 15V3' }], ['path', { d: 'm7 10 5 5 5-5' }], ['path', { d: 'M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4' }]],
@@ -240,10 +241,11 @@ function routeHash(name, params) {
 
 function go(name, params) { location.hash = routeHash(name, params); }
 
-const SCREENS = { clusters: clustersScreen, audit: auditScreen, tokens: tokensScreen, users: usersScreen };
+const SCREENS = { clusters: clustersScreen, audit: auditScreen, tokens: tokensScreen, users: usersScreen, roles: rolesScreen };
 let current = { name: '', update: null };
 
 function route() {
+  for (const d of document.querySelectorAll('dialog')) d.dispatchEvent(new Event('cancel'));
   const { name, params } = parseHash();
   if (name === 'login') return showLogin(params);
   if (!session.access) return go('login');
@@ -263,7 +265,10 @@ function mount(node) {
 
 /* ---------- Shell ---------- */
 
-const NAV = [['clusters', 'Clusters'], ['audit', 'Audit Log'], ['tokens', 'Agent Tokens'], ['users', 'Users']];
+const NAV = [['clusters', 'Clusters'], ['audit', 'Audit Log'], ['tokens', 'Agent Tokens'], ['users', 'Users'], ['roles', 'Roles']];
+
+// Documentation links point at this build's release, so they describe what it does.
+const DOCS = 'https://github.com/why-xn/kbridge/blob/v0.3.1-alpha.1/docs/';
 
 function shell(active, content) {
   return h('div', { class: 'shell' },
@@ -332,6 +337,106 @@ function copyButton(text, label) {
   b.addEventListener('click', () => copyText(b, text));
   return b;
 }
+
+/* ---------- Dialogs ---------- */
+
+// openDialog shows a modal <dialog>: the page behind turns inert, Escape
+// closes it, and focus goes back to the button that opened it. close() is
+// synchronous, so a dialog opened right after never races the old one.
+function openDialog(opts, ...kids) {
+  const opener = document.activeElement;
+  const dlg = h('dialog', { class: 'dlg' + (opts.size ? ' ' + opts.size : ''), role: opts.alert ? 'alertdialog' : null,
+    'aria-labelledby': 'dlg-title', 'aria-describedby': opts.alert ? 'dlg-desc' : null },
+    h('h2', { id: 'dlg-title', text: opts.title }), kids);
+  const close = () => {
+    if (!dlg.isConnected) return;
+    if (opts.onClose) opts.onClose();
+    dlg.close();
+    dlg.replaceChildren();
+    dlg.remove();
+    refocus(opener);
+  };
+  dlg.addEventListener('cancel', close);
+  dlg.addEventListener('close', close);
+  document.body.append(dlg);
+  dlg.showModal();
+  return close;
+}
+
+// refocus returns focus to the opener, or to its twin when a reload replaced it.
+function refocus(n) {
+  if (!n || !n.focus) return;
+  if (n.isConnected) return n.focus();
+  const label = n.getAttribute('aria-label');
+  const twin = label && [...document.querySelectorAll('#app button')].find((b) => b.getAttribute('aria-label') === label);
+  if (twin) twin.focus();
+}
+
+// formDialog runs submit(close) from its primary button. The server is the
+// validator: a refusal shows its message here and leaves the dialog open.
+function formDialog(opts, fields, submit) {
+  const err = h('div', { class: 'msg hidden', role: 'alert' });
+  const ok = h('button', { type: 'submit', class: 'dbtn ' + (opts.alert ? 'danger' : 'primary'), text: opts.action });
+  const cancel = h('button', { type: 'button', class: 'dbtn', text: 'Cancel', autofocus: !!opts.alert });
+  const form = h('form', { class: 'dform' }, fields, err, h('div', { class: 'dactions' }, cancel, ok));
+  const close = openDialog({ size: opts.alert ? 'narrow' : '', ...opts }, form);
+  cancel.addEventListener('click', close);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    ok.disabled = true;
+    err.classList.add('hidden');
+    try {
+      await submit(close);
+    } catch (x) {
+      if (x.status !== 401) { err.textContent = x.message; err.classList.remove('hidden'); }
+    } finally {
+      ok.disabled = false;
+    }
+  });
+}
+
+function confirmDialog(title, text, action, run) {
+  formDialog({ title, action, alert: true }, h('p', { id: 'dlg-desc', class: 'dtext', text }), run);
+}
+
+function dfield(label, control, hint) {
+  return h('label', { class: 'dfield' }, label, control, hint ? h('span', { class: 'dhint', text: hint }) : null);
+}
+
+function dinput(attrs) { return h('input', { class: 'dinput', autocomplete: 'off', ...attrs }); }
+
+function dselect(options, selected) {
+  const s = h('select', { class: 'dinput' }, options.map(([v, label]) => h('option', { value: v, text: label })));
+  s.value = String(selected);
+  return s;
+}
+
+// tokenDialog shows a new token once. The value lives only in `secret` and
+// the nodes built from it; closing the dialog clears both.
+function tokenDialog(title, token, usageLabel, usage, note) {
+  let secret = token;
+  const copy = navigator.clipboard ? h('button', { type: 'button', class: 'dbtn', text: 'Copy', 'aria-label': 'Copy the token' }) : null;
+  if (copy) copy.addEventListener('click', () => copyText(copy, secret));
+  const done = h('button', { type: 'button', class: 'dbtn primary', text: 'I Have Copied It' });
+  const close = openDialog({ title, size: 'wide', onClose: () => { secret = ''; } },
+    h('div', { class: 'once', text: 'Copy it now. It is shown only this once and cannot be retrieved later.' }),
+    h('div', { class: 'tok-row' }, h('code', { class: 'tok', text: secret }), copy),
+    h('div', { class: 'usage' }, h('div', { class: 'usage-label', text: usageLabel }), h('pre', { class: 'cmd', text: usage(secret) })),
+    h('p', { class: 'dnote', text: note }),
+    h('div', { class: 'dactions' }, done));
+  done.addEventListener('click', close);
+}
+
+// inWords is the time until iso: minutes, then hours, then days.
+function inWords(iso, now = Date.now()) {
+  const ms = new Date(iso).getTime() - now;
+  const plural = (n, unit) => n + ' ' + unit + (n === 1 ? '' : 's');
+  if (ms < 3600e3) return plural(Math.max(1, Math.ceil(ms / 60e3)), 'minute');
+  if (ms < 2 * DAY) return plural(Math.round(ms / 3600e3), 'hour');
+  return plural(Math.ceil(ms / DAY), 'day');
+}
+
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /* ---------- Clusters ---------- */
 
@@ -512,8 +617,8 @@ function emptyClusters() {
         h('div', { class: 'step-hint', text: 'The token is printed once. The cluster appears here right away, waiting for its agent.' })),
       installStep(name), waitStep()),
     h('div', { class: 'doc-links' },
-      h('a', { href: 'https://github.com/why-xn/kbridge/blob/v0.3.1-alpha.1/docs/installation.md#helm-kubernetes', text: 'Installation Guide ›' }),
-      h('a', { href: 'https://github.com/why-xn/kbridge/blob/v0.3.1-alpha.1/docs/production-install.md', text: 'Production Install ›' })));
+      h('a', { href: DOCS + 'installation.md#helm-kubernetes', text: 'Installation Guide ›' }),
+      h('a', { href: DOCS + 'production-install.md', text: 'Production Install ›' })));
 }
 
 /* ---------- Audit Log ---------- */
@@ -901,17 +1006,63 @@ function tokensScreen(params) {
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Show' }, TOKEN_VIEWS.map(([id, label]) =>
     h('button', { type: 'button', text: label, 'aria-pressed': String(id === view), onclick: () => go('tokens', { view: id === 'active' ? '' : id }) })));
   const body = h('div', { class: 'stack' });
-  const node = mainArea('', pageHead('Agent Tokens', 'One per cluster. Secrets are never shown here.', seg), body, tokensNote());
-  const load = async () => {
+  const add = h('button', { type: 'button', class: 'pbtn', text: 'New Token for a Cluster', onclick: () => createAgentTokenDialog(load) });
+  const node = mainArea('', pageHead('Agent Tokens', 'For clusters, not for people. A cluster\'s agent uses one to join kbridge.',
+    h('div', { class: 'actions' }, seg, add)), tokensBanner(), body, tokensNote());
+  async function load() {
     try {
       const res = await api('/api/v1/admin/agent-tokens');
-      body.replaceChildren(tokensTable((res.tokens || []).filter((t) => tokenInView(t, view))));
+      body.replaceChildren(tokensTable((res.tokens || []).filter((t) => tokenInView(t, view)), load));
     } catch (err) {
       showError(body, err, load);
     }
-  };
+  }
   load();
   return { node };
+}
+
+function tokensBanner() {
+  return h('div', { class: 'info-banner' }, icon('clusters', 18, 1.8),
+    h('span', {}, 'An agent token connects ', h('strong', { text: 'one cluster' }),
+      ' to kbridge. Nobody signs in with it, and kb refuses it. To let a person or an AI agent run commands, create a user on the ',
+      h('a', { href: '#/users', text: 'Users' }), ' screen.'));
+}
+
+const AGENT_EXPIRY = [[0, 'Never'], [90, '90 days'], [365, '365 days']];
+
+function createAgentTokenDialog(reload) {
+  const cluster = dinput({ type: 'text', required: true });
+  const desc = dinput({ type: 'text' });
+  const days = dselect(AGENT_EXPIRY, 0);
+  formDialog({ title: 'New Agent Token for a Cluster', action: 'Create Token' }, [
+    dfield('Cluster', cluster, 'The cluster this token connects. A new name registers a new cluster; users then pick it with kb clusters use.'),
+    dfield('Description', desc),
+    dfield('Expires', days, 'When an agent\'s token expires, its cluster goes offline until a new one is deployed.')],
+  async (close) => {
+    const body = { cluster_name: cluster.value.trim(), description: desc.value.trim(), expires_in_days: Number(days.value) };
+    const res = await api('/api/v1/admin/agent-tokens', { method: 'POST', body });
+    await reload();
+    close();
+    agentTokenDialog(res.cluster_name, res.token, res.expires_at);
+  });
+}
+
+function agentTokenDialog(cluster, token, expiresAt) {
+  const expiry = expiresAt ? 'It expires on ' + dateUTC(new Date(expiresAt)) + '.' : 'It does not expire.';
+  tokenDialog('Agent token for cluster ' + cluster, token, 'Store it as a Secret in the cluster the agent runs in',
+    (s) => 'kubectl -n kbridge create secret generic kbridge-agent-secrets \\\n  --from-literal=token=' + s,
+    'This token is for the cluster\'s agent only: it cannot be used to sign in, and kb refuses it. ' + expiry +
+    ' The cluster shows as connected once its agent starts with it.');
+}
+
+function revokeAgentTokenDialog(t, reload) {
+  confirmDialog('Revoke the token ' + t.token_prefix + '… for ' + t.cluster_name + '?',
+    'An agent connected with it is disconnected at once, and the cluster stays offline until its agent has a new token. This cannot be undone.',
+    'Revoke Token', async (close) => {
+      await api('/api/v1/admin/agent-tokens/' + encodeURIComponent(t.id), { method: 'DELETE' });
+      await reload();
+      close();
+    });
 }
 
 function tokenInView(t, view) {
@@ -932,16 +1083,16 @@ function tokenState(t, now = Date.now()) {
   return ['ok', 'Active'];
 }
 
-function tokensTable(tokens) {
-  const cols = ['Cluster', 'Prefix', 'State', 'Last Used', 'Expires', 'Created'];
+function tokensTable(tokens, reload) {
+  const cols = ['Cluster', 'Prefix', 'State', 'Last Used', 'Expires', 'Created', 'Actions'];
   return h('section', { class: 'card', 'aria-label': 'Agent tokens' },
     h('div', { class: 'scroll' }, h('table', { class: 'tbl edged' },
-      h('thead', {}, h('tr', {}, cols.map((c) => h('th', { scope: 'col', text: c })))),
-      h('tbody', {}, tokens.map(tokenRow)))),
+      h('thead', {}, h('tr', {}, cols.map((c) => h('th', { scope: 'col', class: c === 'Actions' ? 'num' : null, text: c })))),
+      h('tbody', {}, tokens.map((t) => tokenRow(t, reload))))),
     tokens.length ? null : h('p', { class: 'empty-row', text: 'No tokens in this view.' }));
 }
 
-function tokenRow(t) {
+function tokenRow(t, reload) {
   const [cls, state] = tokenState(t);
   return h('tr', {},
     h('td', { class: 'wrap' }, h('div', { class: 'tk-name', text: t.cluster_name }),
@@ -950,14 +1101,20 @@ function tokenRow(t) {
     h('td', {}, h('span', { class: 'badge ' + cls, text: state })),
     h('td', { text: usedWhen(t.last_used_at) }),
     h('td', { text: t.expires_at ? dateUTC(new Date(t.expires_at)) : 'Never' }),
-    h('td', { class: 'dim', text: dateUTC(new Date(t.created_at)) }));
+    h('td', { class: 'dim', text: dateUTC(new Date(t.created_at)) }),
+    h('td', { class: 'acts' }, t.is_revoked ? null : actButton('Revoke', 'Revoke token ' + t.token_prefix + ' for ' + t.cluster_name,
+      'danger', () => revokeAgentTokenDialog(t, reload))));
+}
+
+function actButton(text, label, cls, onclick) {
+  return h('button', { type: 'button', class: 'act' + (cls ? ' ' + cls : ''), text, 'aria-label': label, onclick });
 }
 
 function tokensNote() {
   return h('div', { class: 'panel' },
     h('strong', { text: 'Needs attention' }),
-    ' means never used 7 days after creation, or expiring within 14 days. To rotate, create a token with ',
-    h('code', { text: 'kb admin agent-tokens create' }), ', roll the agent, then revoke the old one.');
+    ' means never used 7 days after creation, or expiring within 14 days. To rotate, create a new token for the cluster, ' +
+    'update the agent\'s Secret and restart it, then revoke the old token here.');
 }
 
 /* ---------- Users ---------- */
@@ -970,26 +1127,29 @@ function usersScreen() {
     oninput: (e) => { st.query = e.target.value.trim().toLowerCase(); renderUsers(st); } });
   st.body = h('div', { class: 'stack' });
   const node = mainArea('',
-    pageHead('Users', 'Accounts that can sign in. What each may run comes from the policy.',
-      h('label', { class: 'user-search' }, h('span', { class: 'vh', text: 'Search users' }), icon('search', 15, 2), search)),
+    pageHead('Users', 'People sign in with a password, AI agents with a token. What each may run comes from the policy.',
+      h('div', { class: 'actions' },
+        h('label', { class: 'user-search' }, h('span', { class: 'vh', text: 'Search users' }), icon('search', 15, 2), search),
+        h('button', { type: 'button', class: 'pbtn', text: 'New User', onclick: () => createUserDialog(st) }))),
     st.body,
-    h('p', { class: 'note' }, 'Console Admin is the seeded account. The policy\'s ', h('code', { text: 'admin' }), ' role only governs kubectl access.'));
-  const load = async () => {
+    h('p', { class: 'note', text: 'A token is shown once, when it is created or rotated. Rotating keeps the old token working for a grace period, ' +
+      'so the AI agent does not stop while you deploy the new one. Console Admin is the seeded account and always signs in with a password.' }));
+  st.reload = async () => {
     try {
       st.users = (await api('/api/v1/admin/users')).users || [];
       renderUsers(st);
     } catch (err) {
-      showError(st.body, err, load);
+      showError(st.body, err, st.reload);
     }
   };
-  load();
+  st.reload();
   return { node };
 }
 
 function renderUsers(st) {
   const q = st.query;
   const users = st.users.filter((u) => !q || u.email.toLowerCase().includes(q) || (u.name || '').toLowerCase().includes(q));
-  const cols = [['User'], ['Roles'], ['Cluster Access'], ['Last Command'], ['Denied, 7 Days', 'num']];
+  const cols = [['User'], ['Roles'], ['Sign-in'], ['Cluster Access'], ['Last Command'], ['Denied, 7 Days', 'num'], ['Actions', 'num']];
   st.body.replaceChildren(h('section', { class: 'card', 'aria-label': 'Users' },
     h('div', { class: 'scroll' }, h('table', { class: 'tbl edged' },
       h('thead', {}, h('tr', {}, cols.map(([c, cls]) => h('th', { scope: 'col', class: cls || null, text: c })))),
@@ -1015,9 +1175,137 @@ function userRow(st, u) {
       h('span', { class: 'avatar ' + tint(u.email), 'aria-hidden': 'true', text: u.email.charAt(0).toUpperCase() }),
       h('div', {}, h('div', { class: 'u-email', text: u.email }), accountBadge(u)))),
     h('td', {}, rolesCell(u)),
+    h('td', { class: 'wrap' }, signInCell(u)),
     h('td', {}, accessCell(st, u)),
     h('td', {}, lastCommandCell(u)),
-    h('td', { class: 'num' }, h('span', { class: 'denied' + (u.denied_7d > 0 ? ' some' : ''), text: String(u.denied_7d || 0) })));
+    h('td', { class: 'num' }, h('span', { class: 'denied' + (u.denied_7d > 0 ? ' some' : ''), text: String(u.denied_7d || 0) })),
+    h('td', { class: 'acts' }, userActions(st, u)));
+}
+
+function signInCell(u) {
+  if (u.sign_in !== 'token') return h('span', { class: 'si-pw', text: 'Password' });
+  const t = userTokenState(u);
+  return h('div', { class: 'si' },
+    h('div', { class: 'si-head' }, h('span', { class: 'si-kind', text: 'Token' }),
+      u.token_prefix ? h('span', { class: 'mono si-prefix', text: u.token_prefix + '…' }) : null,
+      t.badge ? h('span', { class: 'badge ' + t.badge[0], text: t.badge[1] }) : null),
+    h('div', { class: 'si-line', text: t.line }),
+    u.retiring_token_prefix ? h('div', { class: 'si-line' }, 'Old ', h('span', { class: 'mono', text: u.retiring_token_prefix + '…' }),
+      ' ends in ' + inWords(u.retiring_token_ends_at)) : null);
+}
+
+// userTokenState describes the newest token: a badge when it needs a look,
+// and one line on its expiry and use.
+function userTokenState(u, now = Date.now()) {
+  if (!u.token_prefix) return { line: 'No token. Rotate to issue one.' };
+  const lastUsed = u.token_last_used_at ? 'Last used ' + usedWhen(u.token_last_used_at) : 'Never used';
+  if (u.token_revoked) return { badge: ['err', 'Revoked'], line: lastUsed };
+  const exp = new Date(u.token_expires_at).getTime();
+  if (exp <= now) return { badge: ['neu', 'Expired'], line: lastUsed };
+  const used = u.token_last_used_at ? 'used ' + usedWhen(u.token_last_used_at) : 'not used yet';
+  const expires = 'expires in ' + inWords(u.token_expires_at, now);
+  if (u.retiring_token_prefix) return { badge: ['info', 'Rotating'], line: 'New token ' + used + ' · ' + expires };
+  if (exp - now <= 14 * DAY) return { badge: ['warn', cap(expires)], line: cap(used) };
+  return { line: cap(expires + ' · ' + used) };
+}
+
+function userActions(st, u) {
+  const token = u.sign_in === 'token';
+  return [
+    token ? actButton('Rotate', 'Rotate token for ' + u.email, '', () => rotateDialog(st, u)) : null,
+    token && u.token_prefix && !u.token_revoked
+      ? actButton('Revoke', 'Revoke every token for ' + u.email, 'danger', () => revokeUserDialog(st, u)) : null,
+    u.is_admin ? null : actButton('Delete', 'Delete ' + u.email, 'quiet', () => deleteUserDialog(st, u)),
+  ];
+}
+
+const TOKEN_DAYS = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '365 days']];
+const GRACE_HOURS = [[0, 'Do not keep it (stops now)'], [1, '1 hour'], [24, '24 hours'], [168, '7 days']];
+const SIGN_IN_MODES = [['password', 'Password, for a person'], ['token', 'Token, for an AI agent']];
+
+function createUserDialog(st) {
+  const ui = {
+    name: dinput({ type: 'text', required: true }),
+    email: dinput({ type: 'email', required: true }),
+    pw: dinput({ type: 'password', minlength: 12, required: true, placeholder: 'At least 12 characters', autocomplete: 'new-password' }),
+    days: dselect(TOKEN_DAYS, 30),
+  };
+  ui.seg = h('div', { class: 'seg', role: 'group', 'aria-labelledby': 'lbl-signin' }, SIGN_IN_MODES.map(([id, label]) =>
+    h('button', { type: 'button', 'data-mode': id, text: label, onclick: () => pickSignIn(ui, id) })));
+  ui.pwField = dfield('First password', ui.pw, 'Send it privately. They change it after their first login.');
+  ui.daysField = dfield('Token expires in', ui.days, 'A token always expires. Rotate it before then.');
+  pickSignIn(ui, 'token');
+  formDialog({ title: 'New User', action: 'Create User' }, [dfield('Name', ui.name), dfield('Email', ui.email),
+    h('div', { class: 'dfield' }, h('span', { id: 'lbl-signin', text: 'Sign-in' }), ui.seg), ui.pwField, ui.daysField,
+    h('p', { class: 'dnote', text: 'Roles come from the policy. Until a binding names this user, they hold the default role.' })],
+  (close) => createUser(st, ui, close));
+}
+
+// pickSignIn shows the chosen mode's field; the other is disabled so the
+// browser neither validates nor sends it.
+function pickSignIn(ui, mode) {
+  ui.mode = mode;
+  for (const b of ui.seg.children) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+  ui.pw.disabled = mode !== 'password';
+  ui.days.disabled = mode !== 'token';
+  ui.pwField.classList.toggle('hidden', mode !== 'password');
+  ui.daysField.classList.toggle('hidden', mode !== 'token');
+}
+
+async function createUser(st, ui, close) {
+  const body = { email: ui.email.value.trim(), name: ui.name.value.trim() };
+  if (ui.mode === 'token') Object.assign(body, { token: true, expires_in_days: Number(ui.days.value) });
+  else body.password = ui.pw.value;
+  const res = await api('/api/v1/admin/users', { method: 'POST', body });
+  await st.reload();
+  close();
+  if (res.token) userTokenDialog(res.email, res.token, 'It expires in ' + inWords(res.token_expires_at) + '. Rotate it before then.');
+}
+
+function userTokenDialog(email, token, note) {
+  tokenDialog('Token for ' + email, token, 'Set these two environment variables to use it',
+    (s) => 'export KBRIDGE_URL=' + location.origin + '\nexport KBRIDGE_TOKEN=' + s, note);
+}
+
+function rotateDialog(st, u) {
+  const grace = dselect(GRACE_HOURS, 24);
+  const days = dselect(TOKEN_DAYS, 30);
+  formDialog({ title: 'Rotate token for ' + u.email, action: 'Rotate Token' }, [
+    h('p', { class: 'dtext', text: 'A new token is created now. The old one keeps working for the time you choose, so the AI agent does not stop while you deploy the new one.' }),
+    dfield('Keep the old token working for', grace), dfield('New token expires in', days)],
+  async (close) => {
+    const res = await api(userURL(u) + '/token', { method: 'POST', body: { grace_hours: Number(grace.value), expires_in_days: Number(days.value) } });
+    await st.reload();
+    close();
+    userTokenDialog(u.email, res.token, 'It expires in ' + inWords(res.expires_at) + '.' + oldTokenNote(u, res));
+  });
+}
+
+function oldTokenNote(u, res) {
+  if (res.retiring_token_ends_at) return ' The old token keeps working for ' + inWords(res.retiring_token_ends_at) + '.';
+  return u.token_prefix && !u.token_revoked ? ' The old token has stopped working.' : '';
+}
+
+const userURL = (u) => '/api/v1/admin/users/' + encodeURIComponent(u.id);
+
+function revokeUserDialog(st, u) {
+  confirmDialog('Revoke every token for ' + u.email + '?',
+    'The AI agent is refused on its next command. This cannot be undone. The account and its roles stay, and you can rotate later to issue a new token.',
+    'Revoke Tokens', async (close) => {
+      await api(userURL(u) + '/token', { method: 'DELETE' });
+      await st.reload();
+      close();
+    });
+}
+
+function deleteUserDialog(st, u) {
+  const text = u.sign_in === 'token' ? 'Its tokens stop working at once. Its audit entries stay. This cannot be undone.'
+    : 'They cannot sign in again, and a session already open ends when its access token expires. Their audit entries stay. This cannot be undone.';
+  confirmDialog('Delete ' + u.email + '?', text, 'Delete User', async (close) => {
+    await api(userURL(u), { method: 'DELETE' });
+    await st.reload();
+    close();
+  });
 }
 
 function rolesCell(u) {
@@ -1072,6 +1360,108 @@ function lastCommandCell(u) {
     h('a', { class: 'mono last-cmd', href: routeHash('audit', { user: u.email }), text: u.last_command }),
     h('div', { class: 'last-when', text: (u.last_cluster ? u.last_cluster + ' · ' : '') + when }),
   ];
+}
+
+/* ---------- Roles ---------- */
+
+function rolesScreen() {
+  const meta = h('div', { class: 'updated' });
+  const body = h('div', { class: 'stack' });
+  const node = mainArea('', h('div', { class: 'page-head' },
+    h('div', {}, h('h1', { text: 'Roles' }),
+      h('p', { class: 'sub', text: 'What each role may do. Roles come from the policy file and are read-only here.' }),
+      h('p', { class: 'sub2' }, 'To change a role, edit the policy file and reload it. The ',
+        h('a', { href: DOCS + 'rbac.md', text: 'policy file reference' }), ' explains every field, and ',
+        h('a', { href: DOCS + 'rbac.md#reloading', text: 'Reloading' }), ' says how a change takes effect.')),
+    meta), body);
+  const load = async () => {
+    try {
+      const [policy, res] = await Promise.all([api('/api/v1/admin/policy'), api('/api/v1/admin/users')]);
+      renderRoles(body, meta, policy, res.users || []);
+    } catch (err) {
+      showError(body, err, load);
+    }
+  };
+  load();
+  return { node };
+}
+
+function renderRoles(body, meta, p, users) {
+  if (p.version === 'none') {
+    meta.replaceChildren();
+    return body.replaceChildren(noPolicy());
+  }
+  const at = new Date(p.loaded_at);
+  meta.replaceChildren('Policy version ', h('span', { class: 'mono ver', text: p.version }),
+    ' · loaded ' + (sameDayUTC(at, new Date()) ? clockUTC(at).slice(0, 5) : dateUTC(at)));
+  const roles = p.roles || [];
+  const held = (name) => users.filter((u) => (u.roles || []).includes(name)).length;
+  body.replaceChildren(...(roles.length ? roles.map((r) => roleCard(r, r.name === p.default, held(r.name)))
+    : [h('p', { class: 'note', text: 'The policy defines no roles.' })]));
+}
+
+function noPolicy() {
+  return h('section', { class: 'empty', 'aria-labelledby': 'empty-title' },
+    h('div', { class: 'empty-head' },
+      h('div', { class: 'empty-icon' }, icon('roles', 32, 1.6)),
+      h('h2', { id: 'empty-title', text: 'No Policy Loaded' }),
+      h('p', {}, 'RBAC is off because ', h('code', { text: 'rbac.policy_file' }),
+        ' is not set, so every signed-in user may run every command. Point it at a policy file to define roles.')),
+    h('div', { class: 'doc-links' }, h('a', { href: DOCS + 'rbac.md', text: 'Policy File Reference ›' })));
+}
+
+function roleCard(r, isDefault, holders) {
+  return h('section', { class: 'card', 'aria-label': 'Role ' + r.name },
+    h('div', { class: 'role-head' }, h('h2', { text: r.name }),
+      isDefault ? h('span', { class: 'badge info', text: 'Default role' }) : null,
+      h('span', { class: 'role-holders', text: holders + (holders === 1 ? ' user' : ' users') })),
+    h('div', { class: 'halves' }, kbridgeHalf(r.rules || []), clusterHalf(r.cluster_access || [])),
+    heldBy(r.subjects || [], isDefault));
+}
+
+// listOr joins a policy list, naming a bare * in words.
+function listOr(list, all) {
+  if (!list || !list.length) return 'none';
+  return list.includes('*') ? all : list.join(', ');
+}
+
+function miniTable(cols, rows) {
+  return h('div', { class: 'scroll' }, h('table', { class: 'tbl mini' },
+    h('thead', {}, h('tr', {}, cols.map((c) => h('th', { scope: 'col', text: c })))),
+    h('tbody', {}, rows.map((cells) => h('tr', {}, cells.map(([text, cls]) => h('td', { class: cls || null, text })))))));
+}
+
+function kbridgeHalf(rules) {
+  return h('div', { class: 'half' },
+    h('h3', { text: 'What kbridge allows' }),
+    h('p', { class: 'half-sub', text: 'Commands outside these rules are refused before they reach a cluster.' }),
+    rules.length ? miniTable(['Clusters', 'Namespaces', 'Resources', 'Verbs'], rules.map((x) => [
+      [listOr(x.clusters, 'All clusters'), 'strong'], [listOr(x.namespaces, 'All namespaces')],
+      [listOr(x.resources, 'All resources')], [(x.verbs || []).join(', ') || 'none', 'mono']]))
+      : h('p', { class: 'note', text: 'No rules, so this role allows no command.' }));
+}
+
+function clusterHalf(access) {
+  return h('div', { class: 'half' },
+    h('h3', { text: 'What the cluster allows' }),
+    h('p', { class: 'half-sub' }, 'The Kubernetes role each holder is bound to, as ', h('span', { class: 'mono', text: 'kbridge:<email>' }), '.'),
+    access.length ? miniTable(['Clusters', 'ClusterRole', 'Scope'], access.map((a) => [
+      [listOr(a.clusters, 'All clusters'), 'strong'], [a.cluster_role, 'mono'], [accessScope(a)]]))
+      : h('p', { class: 'no-access', text: 'No cluster access is defined, so kbridge binds nothing for this role. Its holders can only do what the cluster already allows them.' }));
+}
+
+function accessScope(a) {
+  if (a.cluster_wide) return 'Cluster-wide';
+  const ns = a.namespaces || [];
+  return (ns.length === 1 ? 'Namespace ' : 'Namespaces ') + ns.join(', ');
+}
+
+function heldBy(subjects, isDefault) {
+  const rest = isDefault ? (subjects.length ? 'and every user no binding names' : 'every user no binding names') : null;
+  return h('div', { class: 'held' }, h('span', { class: 'muted', text: 'Held by' }),
+    subjects.map((s) => h('a', { class: 'held-who', href: '#/users', text: s })),
+    rest ? h('span', { class: 'muted', text: rest }) : null,
+    !subjects.length && !isDefault ? h('span', { class: 'muted', text: 'nobody: no binding names this role' }) : null);
 }
 
 /* ---------- Sign in ---------- */

@@ -1,7 +1,9 @@
 # Admin console
 
-The console is a read-only web view of your kbridge installation. It shows
-cluster health, the audit log, agent tokens, and users. It changes nothing.
+The console is the web view of your kbridge installation for admins. It shows
+cluster health, the audit log, agent tokens, users, and roles, and it creates
+and revokes users and tokens. Roles come from the policy file and are only
+shown here.
 
 Open `https://<control-plane>/`.
 
@@ -36,13 +38,42 @@ default). The console then asks you to sign in again.
   first 10,000.
 - **Agent Tokens**: one row per token with cluster, prefix, state, last use,
   and expiry. It opens on the Active tokens; the Revoked and All tabs show the
-  rest. Secrets are never shown.
-- **Users**: each account with its policy roles, the clusters and namespaces
-  those roles allow, its last command, and its denied commands in the last
-  seven days. A role that lists the `auth` verb shows as `read-write`, because
-  `kubectl auth reconcile` writes RBAC. The default `viewer` lists `auth` for
-  `kb auth whoami`, so it shows `read-write` although the cluster's `view`
-  role refuses every write.
+  rest. An agent token connects one cluster; nobody signs in with it, and `kb`
+  refuses it. **New Token for a Cluster** creates one (a new cluster name
+  registers the cluster) and shows it once, with the `kubectl create secret`
+  command that stores it for the agent chart's `controlPlane.existingSecret`.
+  **Revoke** ends a token at once: an agent connected with it is disconnected.
+- **Users**: each account with its policy roles, how it signs in, the clusters
+  and namespaces those roles allow, its last command, and its denied commands
+  in the last seven days. A role that lists the `auth` verb shows as
+  `read-write`, because `kubectl auth reconcile` writes RBAC. The default
+  `viewer` lists `auth` for `kb auth whoami`, so it shows `read-write`
+  although the cluster's `view` role refuses every write.
+  - The **Sign-in** column says `Password` or `Token`. For a token user it
+    shows the token's prefix, when it expires and was last used, and a badge
+    when it is revoked, expired, expiring within 14 days, or rotating (with
+    the old token's prefix and when it ends).
+  - **New User** creates a person, who signs in with a first password of at
+    least 12 characters, or an AI agent, which gets a user token (`kbu_…`)
+    that expires in 7 to 365 days.
+  - **Rotate** issues a token user a new token; the old one keeps working for
+    the grace you pick (none, 1 hour, 24 hours, or 7 days), so the AI agent
+    does not stop while you deploy the new one. **Revoke** ends every token of
+    the user at once; the account stays, and Rotate issues a new token.
+  - **Delete** removes an account after a confirmation. The seeded admin
+    account cannot be deleted. Audit entries stay.
+- **Roles**: one card per role in the loaded policy: what kbridge allows
+  (clusters, namespaces, resources, verbs), what the agent binds in the
+  cluster (`clusterAccess`), the binding subjects that hold it, and the
+  default role. Change a role in the policy file; see
+  [Reloading](rbac.md#reloading). With RBAC off the screen says no policy is
+  loaded.
+
+A new token is shown once, in a dialog, with the two environment variables
+(`KBRIDGE_URL`, `KBRIDGE_TOKEN`) or the Secret command that use it. Closing
+the dialog removes it from the page; it is never stored in the browser and
+cannot be shown again. Copy is offered when the browser allows clipboard
+access, which needs HTTPS or `localhost`.
 
 The sidebar has a switch between the dark theme (the default) and the light
 one. The choice is kept in the browser.
