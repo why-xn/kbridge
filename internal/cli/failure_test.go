@@ -106,6 +106,7 @@ func TestExecuteClassifies(t *testing.T) {
 		{name: "ran and exited 3", status: 200, body: `{"output":"Error from server (NotFound): pods \"x\" not found\n","exit_code":3}`, wantStdout: "Error from server (NotFound): pods \"x\" not found\n", wantCode: 3},
 		{name: "bad setting", wantKind: "usage", wantCode: 10, env: map[string]string{"KBRIDGE_TIMEOUT": "abc"}},
 		{name: "connector token", wantKind: "unauthenticated", wantCode: 11, env: map[string]string{"KBRIDGE_TOKEN": "kbat_x"}},
+		{name: "token file not a regular file", wantKind: "usage", wantCode: 10, env: map[string]string{"KBRIDGE_TOKEN": "", "KBRIDGE_TOKEN_FILE": os.TempDir()}},
 		{name: "unknown kb flag", wantKind: "usage", wantCode: 10, args: []string{"clusters", "list", "--bogus"}},
 	}
 	for _, tt := range tests {

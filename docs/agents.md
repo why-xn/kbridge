@@ -85,7 +85,8 @@ Install `kb` where the AI agent runs as for anyone else; see
 [CLI installation](installation.md#cli-installation).
 
 - `KBRIDGE_TOKEN_FILE=/path/to/token` reads the token from a file instead, for
-  a mounted Secret. Set one of the two, not both.
+  a mounted Secret. Set one of the two, not both. The file must be a regular
+  file of at most 4 KiB; anything else exits 10 (`usage`).
 - With a token from the environment, `kb` reads and writes no config file and
   does not create `~/.kbridge`. `kb login` and `kb logout` say the token is
   the sign-in and exit 0 without asking anything.

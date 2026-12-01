@@ -26,6 +26,10 @@ func TestLoadSettings(t *testing.T) {
 	if err := os.WriteFile(tokenFile, []byte("kbu_fromfile \n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	bigFile := filepath.Join(dir, "big")
+	if err := os.WriteFile(bigFile, bytes.Repeat([]byte("a"), 4097), 0600); err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		name     string
 		args     []string
@@ -51,6 +55,8 @@ func TestLoadSettings(t *testing.T) {
 		{name: "token file trimmed", env: map[string]string{"KBRIDGE_TOKEN_FILE": tokenFile},
 			want: settings{Token: "kbu_fromfile", FromEnvToken: true}},
 		{name: "token file missing", env: map[string]string{"KBRIDGE_TOKEN_FILE": filepath.Join(dir, "nope")}, wantErr: "reading KBRIDGE_TOKEN_FILE"},
+		{name: "token file over 4 KiB", env: map[string]string{"KBRIDGE_TOKEN_FILE": bigFile}, wantErr: "longer than 4096 bytes"},
+		{name: "token file is a directory", env: map[string]string{"KBRIDGE_TOKEN_FILE": dir}, wantErr: "not a regular file"},
 		{name: "both token variables", env: map[string]string{"KBRIDGE_TOKEN": "kbu_a", "KBRIDGE_TOKEN_FILE": tokenFile}, wantErr: "set only one"},
 		{name: "agent token", env: map[string]string{"KBRIDGE_TOKEN": "kbat_abc"}, wantErr: errConnectorToken.Error()},
 		{name: "connector token", env: map[string]string{"KBRIDGE_TOKEN": "kbc_abc"}, wantErr: errConnectorToken.Error()},
@@ -59,6 +65,16 @@ func TestLoadSettings(t *testing.T) {
 		{name: "timeout over limit", env: map[string]string{"KBRIDGE_TIMEOUT": "6m"}, wantErr: "KBRIDGE_TIMEOUT"},
 		{name: "json errors", env: map[string]string{"KBRIDGE_ERROR_FORMAT": "json"}, want: settings{JSONErrors: true}},
 		{name: "bad error format", env: map[string]string{"KBRIDGE_ERROR_FORMAT": "xml"}, wantErr: "KBRIDGE_ERROR_FORMAT"},
+	}
+	if _, err := os.Stat("/dev/zero"); err == nil {
+		tests = append(tests, struct {
+			name     string
+			args     []string
+			env      map[string]string
+			want     settings
+			wantArgs []string
+			wantErr  string
+		}{name: "token file is a device", env: map[string]string{"KBRIDGE_TOKEN_FILE": "/dev/zero"}, wantErr: "not a regular file"})
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

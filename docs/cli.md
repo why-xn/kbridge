@@ -412,7 +412,7 @@ stream exits 1 like the command's own failure; see
 | Variable | Meaning |
 |---|---|
 | `KBRIDGE_URL` | control plane URL, instead of the config file's |
-| `KBRIDGE_TOKEN` / `KBRIDGE_TOKEN_FILE` | user token, or a file holding it; with either, `kb` reads and writes no config file |
+| `KBRIDGE_TOKEN` / `KBRIDGE_TOKEN_FILE` | user token, or a regular file of at most 4 KiB holding it; with either, `kb` reads and writes no config file |
 | `KBRIDGE_CLUSTER` | cluster for every command; `--cluster` wins |
 | `KBRIDGE_CONFIG` | config file path, instead of `~/.kbridge/config.yaml` |
 | `KBRIDGE_TIMEOUT` | one-shot command timeout, `1s` to `5m` (default `5m`) |

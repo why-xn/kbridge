@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -57,18 +58,44 @@ func envToken(token, file string) (string, error) {
 		return "", errors.New("both KBRIDGE_TOKEN and KBRIDGE_TOKEN_FILE are set: set only one")
 	}
 	if file != "" {
-		b, err := os.ReadFile(file)
-		if err != nil {
-			return "", fmt.Errorf("reading KBRIDGE_TOKEN_FILE: %w", err)
-		}
-		if token = strings.TrimSpace(string(b)); token == "" {
-			return "", fmt.Errorf("KBRIDGE_TOKEN_FILE %s is empty", file)
+		var err error
+		if token, err = readTokenFile(file); err != nil {
+			return "", err
 		}
 	}
 	if strings.HasPrefix(token, "kbat_") || strings.HasPrefix(token, "kbc_") {
 		return "", errConnectorToken
 	}
 	return token, nil
+}
+
+// maxTokenFile bounds KBRIDGE_TOKEN_FILE: a token is 47 bytes.
+const maxTokenFile = 4096
+
+// readTokenFile reads the token from a regular file of at most maxTokenFile
+// bytes. A device or FIFO would hang kb or exhaust its memory, so it is
+// refused before it is opened.
+func readTokenFile(file string) (string, error) {
+	if fi, err := os.Stat(file); err != nil {
+		return "", fmt.Errorf("reading KBRIDGE_TOKEN_FILE: %w", err)
+	} else if !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("KBRIDGE_TOKEN_FILE %s is not a regular file: point it at the file that holds the token", file)
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return "", fmt.Errorf("reading KBRIDGE_TOKEN_FILE: %w", err)
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxTokenFile+1))
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("reading KBRIDGE_TOKEN_FILE: %w", err)
+	case len(b) > maxTokenFile:
+		return "", fmt.Errorf("KBRIDGE_TOKEN_FILE %s is longer than %d bytes: it must hold only the token", file, maxTokenFile)
+	case strings.TrimSpace(string(b)) == "":
+		return "", fmt.Errorf("KBRIDGE_TOKEN_FILE %s is empty", file)
+	}
+	return strings.TrimSpace(string(b)), nil
 }
 
 // envTimeout parses KBRIDGE_TIMEOUT; the control plane allows at most
