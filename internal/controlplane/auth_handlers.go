@@ -82,9 +82,6 @@ func (h *AuthHandlers) HandleLogin(c *gin.Context) {
 
 // HandleRefresh exchanges a refresh token for new access and refresh tokens.
 func (h *AuthHandlers) HandleRefresh(c *gin.Context) {
-	if refuseTokenOnly(c) {
-		return
-	}
 	var req refreshRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		respondError(c, http.StatusBadRequest, KindUsage, "invalid request")
@@ -111,6 +108,8 @@ func (h *AuthHandlers) HandleRefresh(c *gin.Context) {
 	// Delete the used refresh token (rotation)
 	h.store.DeleteRefreshToken(c.Request.Context(), rt.ID)
 
+	// /auth/refresh has no auth middleware, so the refresh token's own user
+	// is the only one to check: refusing a token user here is enough.
 	user, err := h.store.GetUserByID(c.Request.Context(), rt.UserID)
 	if err != nil || user == nil || user.SignIn == SignInToken {
 		respondError(c, http.StatusUnauthorized, KindUnauthenticated, "user not found")

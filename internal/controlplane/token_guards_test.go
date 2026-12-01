@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/why-xn/kbridge/api/proto/agentpb"
@@ -25,6 +26,11 @@ func TestTokenOnlyUser_AuthHandlers(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedTestUser(t, store)
+	// A token user never gets a refresh token; one in the store anyway must not work.
+	rt := &RefreshToken{UserID: bot.ID, TokenHash: hashToken("bot-refresh"), ExpiresAt: time.Now().Add(time.Hour)}
+	if err := store.CreateRefreshToken(context.Background(), rt); err != nil {
+		t.Fatal(err)
+	}
 
 	tests := []struct {
 		name     string
@@ -38,8 +44,8 @@ func TestTokenOnlyUser_AuthHandlers(t *testing.T) {
 			map[string]string{"email": "bot@x.io", "password": "password123"}, nil, http.StatusUnauthorized},
 		{"login, wrong password for a password user", "/login", ah.HandleLogin,
 			map[string]string{"email": "test@example.com", "password": "nope"}, nil, http.StatusUnauthorized},
-		{"refresh with token-only claims", "/refresh", ah.HandleRefresh,
-			map[string]string{"refresh_token": "x"}, tokenOnlyClaims(bot.ID), http.StatusForbidden},
+		{"refresh with a token-only user's stored refresh token", "/refresh", ah.HandleRefresh,
+			map[string]string{"refresh_token": "bot-refresh"}, nil, http.StatusUnauthorized},
 		{"change password with token-only claims", "/change", ah.HandleChangePassword,
 			map[string]string{"current_password": "password123", "new_password": "newpass456"}, tokenOnlyClaims(bot.ID), http.StatusForbidden},
 		{"logout with token-only claims", "/logout", ah.HandleLogout,
