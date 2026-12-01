@@ -39,10 +39,6 @@ func configFile() string {
 
 // initConfig reads in config file and ENV variables if set
 func initConfig() {
-	// Set config file location
-	viper.SetConfigFile(configFile())
-	viper.SetConfigType("yaml")
-
 	// Set defaults
 	viper.SetDefault(ConfigKeyControlPlaneURL, "")
 	viper.SetDefault(ConfigKeyCurrentCluster, "")
@@ -50,10 +46,13 @@ func initConfig() {
 	viper.SetDefault(ConfigKeyRefreshToken, "")
 	viper.SetDefault(ConfigKeyInsecure, false)
 
-	// A token from the environment is the whole session: touch no file.
+	// A token from the environment is the whole session: touch no file, and
+	// look for no home directory, which a minimal container may not have.
 	if active.FromEnvToken {
 		return
 	}
+	viper.SetConfigFile(configFile())
+	viper.SetConfigType("yaml")
 
 	// Create config directory if it doesn't exist
 	if err := os.MkdirAll(filepath.Dir(configFile()), 0700); err != nil {

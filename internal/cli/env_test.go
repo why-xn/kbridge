@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -247,6 +249,37 @@ func TestWarnsBeforeSendingCredentialOverPlainHTTP(t *testing.T) {
 			got := strings.Count(stderr.String(), "warning: ")
 			if (got == 1) != tt.warn || got > 1 {
 				t.Errorf("stderr %q: want warning %v, exactly one line", stderr.String(), tt.warn)
+			}
+		})
+	}
+}
+
+// TestTokenNeedsNoHome runs kb as env -i would: a token, a URL, and no HOME.
+func TestTokenNeedsNoHome(t *testing.T) {
+	tests := []struct {
+		name, status, body, kind string
+		code                     int
+	}{
+		{"reaches the server", "200", `{"email":"bot@x.io","name":"bot","sign_in":"token"}`, "", 0},
+		{"failure is classified", "401", `{"error":"invalid or expired token","kind":"unauthenticated"}`, "unauthenticated", 11},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				code, _ := strconv.Atoi(tt.status)
+				w.WriteHeader(code)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer srv.Close()
+			getenv := tokenEnv(t, srv.URL, map[string]string{"KBRIDGE_ERROR_FORMAT": "json"})
+			os.Unsetenv("HOME")
+			os.Unsetenv("USERPROFILE")
+			var stderr bytes.Buffer
+			if code := run([]string{"whoami"}, getenv, &stderr); code != tt.code {
+				t.Fatalf("exit = %d, want %d; stderr %q", code, tt.code, stderr.String())
+			}
+			if tt.kind != "" && jsonKind(t, stderr.String()) != tt.kind {
+				t.Errorf("stderr %q, want kind %s", stderr.String(), tt.kind)
 			}
 		})
 	}
