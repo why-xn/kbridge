@@ -17,6 +17,8 @@ var (
 	ErrClusterMismatch   = errors.New("token not valid for requested cluster")
 	// ErrAgentTokenNotFound is returned when revoking an id no token has.
 	ErrAgentTokenNotFound = errors.New("agent token not found")
+	// ErrUserTokenNotFound is returned when no user token has the hash.
+	ErrUserTokenNotFound = errors.New("user token not found")
 )
 
 // AgentAuthenticator validates agent registration tokens against the persistent

@@ -75,11 +75,14 @@ func (s *SQLiteStore) CreateUser(ctx context.Context, user *User) error {
 	if user.ID == "" {
 		user.ID = uuid.New().String()
 	}
+	if user.SignIn == "" {
+		user.SignIn = SignInPassword
+	}
 	now := time.Now().UTC().Format(timeFormat)
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO users (id, email, password_hash, name, is_active, is_admin, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		user.ID, user.Email, user.PasswordHash, user.Name, user.IsActive, user.IsAdmin, now, now,
+		`INSERT INTO users (id, email, password_hash, name, is_active, is_admin, sign_in, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		user.ID, user.Email, user.PasswordHash, user.Name, user.IsActive, user.IsAdmin, user.SignIn, now, now,
 	)
 	if err != nil {
 		return fmt.Errorf("create user: %w", err)
@@ -91,13 +94,13 @@ func (s *SQLiteStore) CreateUser(ctx context.Context, user *User) error {
 
 func (s *SQLiteStore) GetUserByID(ctx context.Context, id string) (*User, error) {
 	return s.scanUser(s.db.QueryRowContext(ctx,
-		`SELECT id, email, password_hash, name, is_active, is_admin, created_at, updated_at
+		`SELECT id, email, password_hash, name, is_active, is_admin, sign_in, created_at, updated_at
 		 FROM users WHERE id = ?`, id))
 }
 
 func (s *SQLiteStore) GetUserByEmail(ctx context.Context, email string) (*User, error) {
 	return s.scanUser(s.db.QueryRowContext(ctx,
-		`SELECT id, email, password_hash, name, is_active, is_admin, created_at, updated_at
+		`SELECT id, email, password_hash, name, is_active, is_admin, sign_in, created_at, updated_at
 		 FROM users WHERE email = ?`, email))
 }
 
@@ -105,7 +108,7 @@ func (s *SQLiteStore) scanUser(row *sql.Row) (*User, error) {
 	var u User
 	var isActive, isAdmin int
 	var createdAt, updatedAt string
-	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Name, &isActive, &isAdmin, &createdAt, &updatedAt)
+	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Name, &isActive, &isAdmin, &u.SignIn, &createdAt, &updatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -121,7 +124,7 @@ func (s *SQLiteStore) scanUser(row *sql.Row) (*User, error) {
 
 func (s *SQLiteStore) ListUsers(ctx context.Context) ([]*User, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, email, password_hash, name, is_active, is_admin, created_at, updated_at FROM users`)
+		`SELECT id, email, password_hash, name, is_active, is_admin, sign_in, created_at, updated_at FROM users`)
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
 	}
@@ -135,7 +138,7 @@ func (s *SQLiteStore) scanUsers(rows *sql.Rows) ([]*User, error) {
 		var u User
 		var isActive, isAdmin int
 		var createdAt, updatedAt string
-		err := rows.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Name, &isActive, &isAdmin, &createdAt, &updatedAt)
+		err := rows.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Name, &isActive, &isAdmin, &u.SignIn, &createdAt, &updatedAt)
 		if err != nil {
 			return nil, fmt.Errorf("scan user row: %w", err)
 		}
@@ -383,6 +386,103 @@ func (s *SQLiteStore) TouchAgentToken(ctx context.Context, id string, usedAt tim
 		usedAt.UTC().Format(timeFormat), id)
 	if err != nil {
 		return fmt.Errorf("touch agent token: %w", err)
+	}
+	return nil
+}
+
+// --- User Tokens ---
+
+const userTokenCols = `id, user_id, token_hash, token_prefix, expires_at, created_at, last_used_at, revoked_at`
+
+func (s *SQLiteStore) CreateUserToken(ctx context.Context, t *UserToken) error {
+	if t.ID == "" {
+		t.ID = uuid.New().String()
+	}
+	now := time.Now().UTC().Format(timeFormat)
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO user_tokens (`+userTokenCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.ID, t.UserID, t.TokenHash, t.TokenPrefix, t.ExpiresAt.UTC().Format(timeFormat), now,
+		formatNullableTime(t.LastUsedAt), formatNullableTime(t.RevokedAt),
+	)
+	if err != nil {
+		return fmt.Errorf("create user token: %w", err)
+	}
+	t.CreatedAt, _ = time.Parse(timeFormat, now)
+	return nil
+}
+
+type rowScanner interface{ Scan(dest ...any) error }
+
+func scanUserToken(r rowScanner) (*UserToken, error) {
+	var t UserToken
+	var expiresAt, createdAt string
+	var lastUsed, revoked *string
+	if err := r.Scan(&t.ID, &t.UserID, &t.TokenHash, &t.TokenPrefix, &expiresAt, &createdAt, &lastUsed, &revoked); err != nil {
+		return nil, err
+	}
+	t.ExpiresAt, _ = time.Parse(timeFormat, expiresAt)
+	t.CreatedAt, _ = time.Parse(timeFormat, createdAt)
+	t.LastUsedAt = parseNullableTime(lastUsed)
+	t.RevokedAt = parseNullableTime(revoked)
+	return &t, nil
+}
+
+func (s *SQLiteStore) GetUserTokenByHash(ctx context.Context, hash string) (*UserToken, error) {
+	t, err := scanUserToken(s.db.QueryRowContext(ctx,
+		`SELECT `+userTokenCols+` FROM user_tokens WHERE token_hash = ?`, hash))
+	if err == sql.ErrNoRows {
+		return nil, ErrUserTokenNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get user token: %w", err)
+	}
+	return t, nil
+}
+
+// ListUserTokens returns the user's tokens, newest first.
+func (s *SQLiteStore) ListUserTokens(ctx context.Context, userID string) ([]*UserToken, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+userTokenCols+` FROM user_tokens WHERE user_id = ? ORDER BY created_at DESC, rowid DESC`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list user tokens: %w", err)
+	}
+	defer rows.Close()
+	var tokens []*UserToken
+	for rows.Next() {
+		t, err := scanUserToken(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan user token row: %w", err)
+		}
+		tokens = append(tokens, t)
+	}
+	return tokens, rows.Err()
+}
+
+func (s *SQLiteStore) SetUserTokenExpiry(ctx context.Context, id string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE user_tokens SET expires_at = ? WHERE id = ?`, at.UTC().Format(timeFormat), id)
+	if err != nil {
+		return fmt.Errorf("set user token expiry: %w", err)
+	}
+	return nil
+}
+
+// RevokeUserTokens revokes every token of the user that is not already revoked.
+func (s *SQLiteStore) RevokeUserTokens(ctx context.Context, userID string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE user_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+		at.UTC().Format(timeFormat), userID)
+	if err != nil {
+		return fmt.Errorf("revoke user tokens: %w", err)
+	}
+	return nil
+}
+
+func (s *SQLiteStore) TouchUserToken(ctx context.Context, id string, usedAt time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE user_tokens SET last_used_at = ? WHERE id = ?`, usedAt.UTC().Format(timeFormat), id)
+	if err != nil {
+		return fmt.Errorf("touch user token: %w", err)
 	}
 	return nil
 }

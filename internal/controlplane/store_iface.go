@@ -23,6 +23,14 @@ type Store interface {
 	UpdateCluster(ctx context.Context, cluster *Cluster) error
 	DeleteCluster(ctx context.Context, id string) error
 
+	// User Tokens
+	CreateUserToken(ctx context.Context, t *UserToken) error
+	GetUserTokenByHash(ctx context.Context, hash string) (*UserToken, error)
+	ListUserTokens(ctx context.Context, userID string) ([]*UserToken, error)
+	SetUserTokenExpiry(ctx context.Context, id string, at time.Time) error
+	RevokeUserTokens(ctx context.Context, userID string, at time.Time) error
+	TouchUserToken(ctx context.Context, id string, usedAt time.Time) error
+
 	// Agent Tokens
 	CreateAgentToken(ctx context.Context, token *AgentToken) error
 	GetAgentTokenByHash(ctx context.Context, tokenHash string) (*AgentToken, error)

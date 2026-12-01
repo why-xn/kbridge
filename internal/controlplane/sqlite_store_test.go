@@ -712,3 +712,118 @@ func TestUserActivity(t *testing.T) {
 		t.Error("user without audit rows must have no entry")
 	}
 }
+
+func TestUserTokenStore(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	mk := func(email string) *User {
+		u := &User{Email: email, Name: "n", PasswordHash: "x", IsActive: true, SignIn: SignInToken}
+		if err := store.CreateUser(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	alice, bob := mk("a@x.io"), mk("b@x.io")
+	exp := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	add := func(u *User, hash string) *UserToken {
+		tok := &UserToken{UserID: u.ID, TokenHash: hash, TokenPrefix: "kbu_ab", ExpiresAt: exp}
+		if err := store.CreateUserToken(ctx, tok); err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+
+	tests := []struct {
+		name string
+		fn   func(t *testing.T)
+	}{
+		{"create and get by hash", func(t *testing.T) {
+			tok := add(alice, "h1")
+			got, err := store.GetUserTokenByHash(ctx, "h1")
+			if err != nil || got.ID != tok.ID || got.UserID != alice.ID || !got.ExpiresAt.Equal(exp) || got.RevokedAt != nil {
+				t.Fatalf("got %+v, %v", got, err)
+			}
+			u, _ := store.GetUserByID(ctx, alice.ID)
+			if u.SignIn != SignInToken {
+				t.Errorf("sign_in = %q", u.SignIn)
+			}
+		}},
+		{"unknown hash", func(t *testing.T) {
+			if _, err := store.GetUserTokenByHash(ctx, "nope"); !errors.Is(err, ErrUserTokenNotFound) {
+				t.Fatalf("want ErrUserTokenNotFound, got %v", err)
+			}
+		}},
+		{"list newest first", func(t *testing.T) {
+			second := add(alice, "h2")
+			got, err := store.ListUserTokens(ctx, alice.ID)
+			if err != nil || len(got) != 2 || got[0].ID != second.ID {
+				t.Fatalf("got %v, %v", got, err)
+			}
+		}},
+		{"set expiry and touch", func(t *testing.T) {
+			tok, _ := store.GetUserTokenByHash(ctx, "h1")
+			later := exp.Add(time.Hour)
+			if err := store.SetUserTokenExpiry(ctx, tok.ID, later); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.TouchUserToken(ctx, tok.ID, exp); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := store.GetUserTokenByHash(ctx, "h1")
+			if !got.ExpiresAt.Equal(later) || got.LastUsedAt == nil || !got.LastUsedAt.Equal(exp) {
+				t.Fatalf("got %+v", got)
+			}
+		}},
+		{"revoke only that user", func(t *testing.T) {
+			add(bob, "hb")
+			if err := store.RevokeUserTokens(ctx, alice.ID, exp); err != nil {
+				t.Fatal(err)
+			}
+			for _, h := range []string{"h1", "h2"} {
+				if got, _ := store.GetUserTokenByHash(ctx, h); got.RevokedAt == nil {
+					t.Errorf("%s not revoked", h)
+				}
+			}
+			if got, _ := store.GetUserTokenByHash(ctx, "hb"); got.RevokedAt != nil {
+				t.Error("bob's token was revoked")
+			}
+		}},
+		{"DeleteUser removes the user's tokens", func(t *testing.T) {
+			if err := store.DeleteUser(ctx, alice.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.GetUserTokenByHash(ctx, "h1"); !errors.Is(err, ErrUserTokenNotFound) {
+				t.Fatalf("want ErrUserTokenNotFound, got %v", err)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, tt.fn)
+	}
+}
+
+func TestMigrateAddsSignIn(t *testing.T) {
+	store, err := NewSQLiteStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	// users table as v0.3.1 created it: no sign_in column.
+	_, err = store.db.Exec(`CREATE TABLE users (
+		id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
+		name TEXT NOT NULL, is_active INTEGER NOT NULL DEFAULT 1, is_admin INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00Z', updated_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00Z');
+		INSERT INTO users (id, email, password_hash, name) VALUES ('u1', 'o@x.io', 'h', 'Old')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := store.Migrate(context.Background()); err != nil {
+			t.Fatalf("migrate #%d: %v", i+1, err)
+		}
+	}
+	u, err := store.GetUserByID(context.Background(), "u1")
+	if err != nil || u.SignIn != SignInPassword {
+		t.Fatalf("got %+v, %v", u, err)
+	}
+}

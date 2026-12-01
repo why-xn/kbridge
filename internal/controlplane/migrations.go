@@ -45,6 +45,20 @@ CREATE TABLE IF NOT EXISTS agent_tokens (
 CREATE INDEX IF NOT EXISTS idx_agent_tokens_cluster_id ON agent_tokens(cluster_id);
 CREATE INDEX IF NOT EXISTS idx_agent_tokens_token_hash ON agent_tokens(token_hash);
 
+CREATE TABLE IF NOT EXISTS user_tokens (
+    id           TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL,
+    token_hash   TEXT NOT NULL,
+    token_prefix TEXT NOT NULL,
+    expires_at   TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at   TEXT,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_user_tokens_user_id ON user_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_tokens_token_hash ON user_tokens(token_hash);
+
 CREATE TABLE IF NOT EXISTS audit_logs (
     id            TEXT PRIMARY KEY,
     user_id       TEXT REFERENCES users(id) ON DELETE SET NULL,
@@ -84,6 +98,9 @@ func createSchema(db *sql.DB) error {
 	if err := addIsAdminColumn(db); err != nil {
 		return err
 	}
+	if err := addSignInColumn(db); err != nil {
+		return err
+	}
 	// Drop obsolete tables if they exist (no-op on fresh DBs).
 	for _, tbl := range []string{"user_roles", "permissions", "roles"} {
 		if _, err := db.Exec("DROP TABLE IF EXISTS " + tbl); err != nil {
@@ -97,6 +114,14 @@ func addIsAdminColumn(db *sql.DB) error {
 	_, err := db.Exec(`ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0`)
 	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		return fmt.Errorf("add is_admin column: %w", err)
+	}
+	return nil
+}
+
+func addSignInColumn(db *sql.DB) error {
+	_, err := db.Exec(`ALTER TABLE users ADD COLUMN sign_in TEXT NOT NULL DEFAULT 'password'`)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return fmt.Errorf("add sign_in column: %w", err)
 	}
 	return nil
 }
