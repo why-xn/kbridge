@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -887,5 +889,61 @@ func TestNegativeConnectorTokenExpiry(t *testing.T) {
 				t.Fatalf("want %d, got %d: %s", tt.wantCode, w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+// asAdmin runs h with the signed-in admin's claims set, as AdminRequired does.
+func asAdmin(h gin.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Set("user", &auth.UserClaims{UserID: "a1", Email: "root@x.io", IsAdmin: true})
+		h(c)
+	}
+}
+
+func TestAdminActionsAreLogged(t *testing.T) {
+	ah, _ := newTestAdminHandlers(t)
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	var secrets []string
+	call := func(h gin.HandlerFunc, method, route, path string, body any) map[string]any {
+		w := postJSON(t, asAdmin(h), method, route, path, body)
+		if w.Code >= 300 {
+			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body.String())
+		}
+		m := map[string]any{}
+		_ = json.Unmarshal(w.Body.Bytes(), &m)
+		if tok, ok := m["token"].(string); ok {
+			secrets = append(secrets, tok)
+		}
+		return m
+	}
+	bot := call(ah.HandleCreateUser, "POST", "/u", "/u", map[string]any{"email": "bot@x.io", "name": "bot", "token": true})
+	pw := call(ah.HandleCreateUser, "POST", "/u", "/u", map[string]any{"email": "p@x.io", "name": "p", "password": "long-enough-pass"})
+	rot := call(ah.HandleRotateUserToken, "POST", "/u/:id/token", "/u/"+bot["id"].(string)+"/token", map[string]any{"grace_hours": 2})
+	call(ah.HandleRevokeUserToken, "DELETE", "/u/:id/token", "/u/"+bot["id"].(string)+"/token", nil)
+	call(ah.HandleDeleteUser, "DELETE", "/u/:id", "/u/"+pw["id"].(string), nil)
+	ct := call(ah.HandleCreateConnectorToken, "POST", "/t", "/t", map[string]any{"cluster_name": "prod"})
+	call(ah.HandleRevokeConnectorToken, "DELETE", "/t/:id", "/t/"+ct["id"].(string), nil)
+
+	got := buf.String()
+	for _, want := range []string{
+		"user created: user=bot@x.io sign_in=token by=root@x.io",
+		"user token created: user=bot@x.io prefix=" + bot["token_prefix"].(string),
+		"user created: user=p@x.io sign_in=password by=root@x.io",
+		"user token rotated: user=bot@x.io prefix=" + rot["token_prefix"].(string) + " retiring=" + rot["retiring_token_prefix"].(string) + " retiring_ends=",
+		"user token revoked: user=bot@x.io by=root@x.io",
+		"user deleted: user=p@x.io by=root@x.io",
+		"connector token created: cluster=prod prefix=" + ct["token_prefix"].(string) + " by=root@x.io",
+		"connector token revoked: cluster=prod prefix=" + ct["token_prefix"].(string) + " by=root@x.io",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log lacks %q:\n%s", want, got)
+		}
+	}
+	for _, s := range secrets {
+		if strings.Contains(got, s) {
+			t.Errorf("log contains a token value %q", s)
+		}
 	}
 }

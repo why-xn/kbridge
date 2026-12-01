@@ -116,6 +116,7 @@ func (h *AdminHandlers) HandleCreateConnectorToken(c *gin.Context) {
 		return
 	}
 
+	log.Printf("connector token created: cluster=%s prefix=%s by=%s", cluster.Name, prefix, actor(c))
 	c.JSON(http.StatusCreated, createConnectorTokenResponse{
 		connectorTokenResponse: toConnectorTokenResponse(token, cluster.Name),
 		Token:                  plaintext,
@@ -342,6 +343,7 @@ func (h *AdminHandlers) HandleCreateUser(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
+	log.Printf("user created: user=%s sign_in=%s by=%s", user.Email, user.SignIn, actor(c))
 	if !req.Token {
 		c.JSON(http.StatusCreated, user)
 		return
@@ -381,6 +383,7 @@ func (h *AdminHandlers) issueFirstToken(c *gin.Context, user *User, days int) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
+	log.Printf("user token created: user=%s prefix=%s by=%s", user.Email, tok.TokenPrefix, actor(c))
 	c.JSON(http.StatusCreated, createdTokenUser{User: user, Token: plaintext, TokenPrefix: tok.TokenPrefix, TokenExpiresAt: tok.ExpiresAt})
 }
 
@@ -433,7 +436,33 @@ func (h *AdminHandlers) HandleRotateUserToken(c *gin.Context) {
 		tokenRefusal(c, err)
 		return
 	}
+	logRotated(c, h.userLabel(ctx, c.Param("id")), tok, retiring)
 	c.JSON(http.StatusOK, rotatedResponse(plaintext, tok, retiring))
+}
+
+func logRotated(c *gin.Context, user string, tok, retiring *UserToken) {
+	old := "retiring=none"
+	if retiring != nil {
+		old = fmt.Sprintf("retiring=%s retiring_ends=%s", retiring.TokenPrefix, retiring.ExpiresAt.UTC().Format(time.RFC3339))
+	}
+	log.Printf("user token rotated: user=%s prefix=%s %s by=%s", user, tok.TokenPrefix, old, actor(c))
+}
+
+// actor is the signed-in admin's email for the action log.
+func actor(c *gin.Context) string {
+	if claims := auth.GetUserFromContext(c); claims != nil {
+		return claims.Email
+	}
+	return "unknown"
+}
+
+// userLabel names a user in the action log by email, or by id when the
+// lookup fails.
+func (h *AdminHandlers) userLabel(ctx context.Context, id string) string {
+	if u, err := h.store.GetUserByID(ctx, id); err == nil && u != nil {
+		return u.Email
+	}
+	return id
 }
 
 func rotatedResponse(plaintext string, tok, retiring *UserToken) rotatedUserToken {
@@ -446,10 +475,12 @@ func rotatedResponse(plaintext string, tok, retiring *UserToken) rotatedUserToke
 
 // HandleRevokeUserToken ends every token of a token user at once.
 func (h *AdminHandlers) HandleRevokeUserToken(c *gin.Context) {
-	if err := h.tokens.Revoke(c.Request.Context(), c.Param("id")); err != nil {
+	ctx := c.Request.Context()
+	if err := h.tokens.Revoke(ctx, c.Param("id")); err != nil {
 		tokenRefusal(c, err)
 		return
 	}
+	log.Printf("user token revoked: user=%s by=%s", h.userLabel(ctx, c.Param("id")), actor(c))
 	c.Status(http.StatusNoContent)
 }
 
@@ -522,10 +553,13 @@ func (h *AdminHandlers) HandleUpdateUser(c *gin.Context) {
 
 // HandleDeleteUser deletes a user by ID.
 func (h *AdminHandlers) HandleDeleteUser(c *gin.Context) {
-	if err := h.store.DeleteUser(c.Request.Context(), c.Param("id")); err != nil {
+	ctx := c.Request.Context()
+	user := h.userLabel(ctx, c.Param("id"))
+	if err := h.store.DeleteUser(ctx, c.Param("id")); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
+	log.Printf("user deleted: user=%s by=%s", user, actor(c))
 	c.JSON(http.StatusOK, gin.H{"message": "user deleted"})
 }
 
@@ -606,7 +640,9 @@ func parseTimeParam(s string) (*time.Time, error) {
 // idempotent; an unknown ID is 404 so a mistyped one is not reported revoked.
 func (h *AdminHandlers) HandleRevokeConnectorToken(c *gin.Context) {
 	id := c.Param("id")
-	err := h.store.RevokeConnectorToken(c.Request.Context(), id)
+	ctx := c.Request.Context()
+	what := h.connectorTokenLabel(ctx, id)
+	err := h.store.RevokeConnectorToken(ctx, id)
 	if errors.Is(err, ErrConnectorTokenNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "token not found"})
 		return
@@ -616,8 +652,25 @@ func (h *AdminHandlers) HandleRevokeConnectorToken(c *gin.Context) {
 		return
 	}
 	dropped := h.connectors.DropByToken(id)
-	log.Printf("Connector token %s revoked: %d connected connector(s) dropped", id, len(dropped))
+	log.Printf("connector token revoked: %s by=%s, %d connected connector(s) dropped", what, actor(c), len(dropped))
 	c.JSON(http.StatusOK, gin.H{"message": "token revoked"})
+}
+
+// connectorTokenLabel names a connector token in the action log by cluster
+// and prefix, or by id when it is not found.
+// shortcut: scans every cluster's tokens, fine for an admin action; add a
+// store lookup by id if clusters reach the thousands.
+func (h *AdminHandlers) connectorTokenLabel(ctx context.Context, id string) string {
+	clusters, _ := h.store.ListClusters(ctx)
+	for _, cl := range clusters {
+		tokens, _ := h.store.ListConnectorTokensByCluster(ctx, cl.ID)
+		for _, t := range tokens {
+			if t.ID == id {
+				return fmt.Sprintf("cluster=%s prefix=%s", cl.Name, t.TokenPrefix)
+			}
+		}
+	}
+	return "id=" + id
 }
 
 func (h *AdminHandlers) findOrCreateCluster(ctx context.Context, name string) (*Cluster, error) {

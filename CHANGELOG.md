@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   user token expiring within 7 days is flagged.
   A new **Roles** screen shows each role in the loaded policy, from the new
   `GET /api/v1/admin/policy`. See [docs/console.md](docs/console.md).
+- **Admin actions are logged** by the control plane, with the admin who did
+  them: users created and deleted, user tokens created, rotated and revoked,
+  and connector tokens created and revoked. A token is named only by its
+  prefix. See [docs/security.md](docs/security.md).
 
 ### Changed
 
