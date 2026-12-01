@@ -383,7 +383,7 @@ func (c *ControlPlaneClient) CreateAgentToken(cluster, description string, expir
 	if description != "" {
 		payload["description"] = description
 	}
-	if expiresInDays > 0 {
+	if expiresInDays != 0 { // a negative value goes too, so the server refuses it
 		payload["expires_in_days"] = expiresInDays
 	}
 	body, _ := json.Marshal(payload)

@@ -114,7 +114,7 @@ func init() {
 	adminTokensCmd.AddCommand(adminTokensRevokeCmd)
 	adminTokensCreateCmd.Flags().StringVar(&tokenCluster, "cluster", "", "cluster the token is bound to (required)")
 	adminTokensCreateCmd.Flags().StringVar(&tokenDescription, "description", "", "optional description")
-	adminTokensCreateCmd.Flags().IntVar(&tokenExpiresDays, "expires-in-days", 0, "optional expiry in days (0 = no expiry)")
+	adminTokensCreateCmd.Flags().IntVar(&tokenExpiresDays, "expires-in-days", 0, "optional expiry in days, 1-3650 (0 = no expiry)")
 	adminTokensCreateCmd.MarkFlagRequired("cluster")
 	adminTokensListCmd.Flags().StringVar(&tokenCluster, "cluster", "", "filter by cluster name")
 
@@ -215,7 +215,7 @@ func createUserPayload() (map[string]any, error) {
 			return nil, &failure{kindUsage, "--token and --password cannot be used together: a token user has no password"}
 		}
 		payload["token"] = true
-		if createUserDays > 0 {
+		if createUserDays != 0 { // the server refuses a negative one
 			payload["expires_in_days"] = createUserDays
 		}
 		return payload, nil

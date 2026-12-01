@@ -222,7 +222,8 @@ Body: `{"cluster_name","description?","expires_in_days?"}`. Creates (and, if
 needed, registers) the cluster and returns the token **once**:
 `{id, token, cluster_name, token_prefix, expires_at, created_at}`.
 `expires_in_days` of `0` or omitted means the token never expires
-(`expires_at` is left out); a negative value is a `400`.
+(`expires_at` is left out); otherwise it is 1 to 3650, and a negative or
+larger value is a `400`.
 
 ### `GET /api/v1/admin/agent-tokens[?cluster=<name>]`
 Lists token metadata (never the secret).

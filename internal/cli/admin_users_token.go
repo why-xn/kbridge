@@ -88,7 +88,7 @@ func rotatePayload(cmd *cobra.Command) (map[string]any, error) {
 		return nil, &failure{kindUsage, fmt.Sprintf("--grace %s is not a whole number of hours: use a value such as 24h, or 0h to end the old token now", grace)}
 	}
 	payload := map[string]any{"grace_hours": int(grace / time.Hour)}
-	if days, _ := cmd.Flags().GetInt("expires-in-days"); days > 0 {
+	if days, _ := cmd.Flags().GetInt("expires-in-days"); days != 0 { // the server refuses a negative one
 		payload["expires_in_days"] = days
 	}
 	return payload, nil

@@ -62,6 +62,12 @@ func TestUsersCreateToken(t *testing.T) {
 			t.Errorf("token shown %d times, body %s", strings.Count(out, "kbu_secret"), bodies[0])
 		}
 	})
+	t.Run("negative expiry is sent for the server to refuse", func(t *testing.T) {
+		_, _, _, bodies := kbRun(t, routes, append(create, "--token", "--expires-in-days", "-5")...)
+		if len(bodies) != 1 || !strings.Contains(bodies[0], `"expires_in_days":-5`) {
+			t.Errorf("bodies %q: want expires_in_days -5 sent", bodies)
+		}
+	})
 	t.Run("token with password is a usage error", func(t *testing.T) {
 		code, out, _, bodies := kbRun(t, routes, append(create, "--token", "--password", "x")...)
 		if code != 10 || out != "" || len(bodies) != 0 {
@@ -91,6 +97,7 @@ func TestTokenRotateRevoke(t *testing.T) {
 		{"unknown email", append(rotate, "nobody@corp.com"), 10, nil, ""},
 		{"revoke", []string{"admin", "users", "token", "revoke", "BOT@corp.com"}, 0, []string{"revoked"}, ""},
 		{"json", append(rotate, "bot@corp.com", "-o", "json"), 0, []string{`"token": "kbu_new"`}, ""},
+		{"negative expiry is sent for the server to refuse", append(rotate, "bot@corp.com", "--expires-in-days", "-5"), 0, nil, `"expires_in_days":-5`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -166,3 +173,14 @@ func TestOutputJSON(t *testing.T) {
 }
 
 func mustMarshal(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func TestAgentTokenCreateNegativeExpiry(t *testing.T) {
+	routes := map[string][2]string{"POST /api/v1/admin/agent-tokens": {"400", `{"error":"expires_in_days must be between 1 and 3650 days, or 0 or left out for a token that never expires"}`}}
+	code, _, stderr, bodies := kbRun(t, routes, "admin", "agent-tokens", "create", "--cluster", "prod", "--expires-in-days", "-1")
+	if len(bodies) != 1 || !strings.Contains(bodies[0], `"expires_in_days":-1`) {
+		t.Fatalf("bodies %q: want expires_in_days -1 sent, never dropped to mean never", bodies)
+	}
+	if code == 0 || !strings.Contains(stderr, "between 1 and 3650") {
+		t.Errorf("exit %d stderr %q: want the server's refusal", code, stderr)
+	}
+}

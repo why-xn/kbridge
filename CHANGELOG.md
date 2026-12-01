@@ -86,7 +86,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change-password. An empty or shorter one is a `400`. The bootstrap
   `admin_password` still only gets a startup warning below 8 characters.
 - **`POST /api/v1/admin/agent-tokens` refuses a negative `expires_in_days`**,
-  which used to mean a token that never expires.
+  which used to mean a token that never expires, and one above 3650, which
+  could overflow into a token born expired. `kb` now sends any non-zero
+  `--expires-in-days` (agent-token create, user create, token rotate), so a
+  negative value is refused instead of silently meaning "never" or the
+  default.
 
 ### Upgrading from 0.3.1-alpha.1
 

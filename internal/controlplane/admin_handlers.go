@@ -67,6 +67,10 @@ type createAgentTokenResponse struct {
 	Token string `json:"token"`
 }
 
+// MaxAgentTokenDays caps an agent token's expiry well below where days in
+// hours overflow a time.Duration.
+const MaxAgentTokenDays = 3650
+
 // HandleCreateAgentToken generates a new agent token for a cluster, creating
 // the cluster record if it does not yet exist. The plaintext token is returned
 // once and never stored.
@@ -76,8 +80,8 @@ func (h *AdminHandlers) HandleCreateAgentToken(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 		return
 	}
-	if req.ExpiresInDays < 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "expires_in_days must be a positive number of days, or 0 or left out for a token that never expires"})
+	if req.ExpiresInDays < 0 || req.ExpiresInDays > MaxAgentTokenDays {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("expires_in_days must be between 1 and %d days, or 0 or left out for a token that never expires", MaxAgentTokenDays)})
 		return
 	}
 

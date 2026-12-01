@@ -332,7 +332,7 @@ kb admin agent-tokens revoke <id>
 |---------------|-------------|
 | `--cluster` | Cluster the token is bound to (required) |
 | `--description` | Optional description |
-| `--expires-in-days` | Optional expiry in days (0 = no expiry) |
+| `--expires-in-days` | Optional expiry, 1 to 3650 days (0 = no expiry; a negative value is refused) |
 
 `list` takes `-o json`. An agent token connects a cluster; `kb` refuses it in
 `KBRIDGE_TOKEN`, and a user token cannot register an agent.

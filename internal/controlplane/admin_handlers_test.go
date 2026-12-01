@@ -875,6 +875,9 @@ func TestNegativeAgentTokenExpiry(t *testing.T) {
 		{-1, http.StatusBadRequest},
 		{0, http.StatusCreated},
 		{30, http.StatusCreated},
+		{3650, http.StatusCreated},
+		{3651, http.StatusBadRequest},
+		{300000, http.StatusBadRequest},
 	}
 	for _, tt := range tests {
 		t.Run(strconv.Itoa(tt.days), func(t *testing.T) {
