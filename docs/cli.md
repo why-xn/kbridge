@@ -2,11 +2,13 @@
 
 The `kb` CLI talks to the control plane over REST. Configuration lives in
 `~/.kbridge/config.yaml` (see [configuration](configuration.md)). `make build`
-also creates a `kbridge` symlink to it; the installer installs `kb` only.
+also creates a `kbridge` symlink to it; the installer installs `kb` only. An
+AI agent or a CI job runs `kb` with two environment variables instead of a login;
+see [Using kb from an AI agent or CI](agents.md).
 
 **kubectl by default.** The first argument decides what runs: the management
-commands `login`, `logout`, `status`, `clusters` (alias `cluster`), and `admin`
-run locally; **anything else is sent to kubectl** on the active cluster. So
+commands `login`, `logout`, `status`, `whoami`, `clusters` (alias `cluster`),
+and `admin` run locally; **anything else is sent to kubectl** on the active cluster. So
 `kb get pods` runs kubectl, while `kb admin users list` runs the admin command.
 Use `kb kubectl …` (or `kb k …`) to force kubectl when a name would otherwise
 collide.
@@ -14,12 +16,37 @@ collide.
 ## Authentication
 
 ### `kb login`
-Prompts for the control plane URL (if unset), email, and password; stores the access
-and refresh tokens.
+Prompts for the control plane URL (if unset), email, and password; stores the
+control plane URL with the access and refresh tokens. With no terminal it
+reads the answers from stdin, one per line, and fails at once (exit 10) when
+there are none. With `KBRIDGE_TOKEN` set it says the token is the sign-in and
+exits 0.
 
 ```bash
 kb login
 ```
+
+The stored session is sent only to the control plane it was created for. With
+`KBRIDGE_URL` set to another one, `kb` reports
+`not signed in to <url>: the stored session is for another control plane; run 'kb login' or set KBRIDGE_TOKEN`
+and exits 11.
+
+### `kb whoami`
+Shows the account `kb` is signed in as, how it signs in, its roles, and the
+clusters and namespaces they allow. `-o json` prints the
+[`GET /api/v1/me`](api.md#get-apiv1me) response.
+
+```bash
+kb whoami
+# dev@example.com (Dev)
+# Signs in with: password
+# Roles: viewer (default role)
+# Access: cluster *, namespaces *, read-write
+```
+
+A role that lists the `auth` verb shows as `read-write`, because
+`kubectl auth reconcile` writes RBAC; the default `viewer` lists it for
+`kb auth whoami`. `kb auth whoami` shows the name the cluster sees instead.
 
 ### Change your password
 There is no `kb` command for it yet; call the API with the access token
@@ -42,7 +69,8 @@ Invalidates the refresh token on the server and clears the local token.
 ## Clusters
 
 ### `kb clusters list` (alias `ls`)
-Lists every cluster the control plane knows, sorted by name, and its status.
+Lists every cluster the control plane knows, sorted by name, and its status
+(`-o json` for the API response).
 A cluster with no agent registered (for example right after a control plane
 restart, until its agent reconnects) shows `disconnected`.
 
@@ -56,6 +84,14 @@ Sets the active cluster for subsequent `kubectl` commands.
 ```bash
 kb clusters use dev-cluster
 ```
+
+### `--cluster` and `KBRIDGE_CLUSTER`
+Run one command on another cluster without changing the active one:
+`kb get pods --cluster staging`, or `KBRIDGE_CLUSTER=staging` for every
+command in a shell. `--cluster` wins over `KBRIDGE_CLUSTER`, which wins over
+`kb clusters use`. `kb` reads `--cluster` only before a `--`: in
+`kb exec web -- tool --cluster x` it goes to `tool`. The `kb admin` commands
+keep their own `--cluster` filter and ignore `KBRIDGE_CLUSTER`.
 
 ## Running commands
 
@@ -76,7 +112,8 @@ kb get nodes
 As with kubectl, a value with a quote or backslash is run by `sh`, so shell
 quoting works (`KUBE_EDITOR='sed -i s/replicas:\ 1/replicas:\ 2/'`); any other
 value is split on spaces. On Windows the value is always split on spaces.
-`kb edit` reads the object, opens it, and saves it with `apply`, so the audit
+`kb edit` needs a terminal; without one it exits 10 and points at
+`kb apply -f -`. It reads the object, opens it, and saves it with `apply`, so the audit
 log records it as `apply -f -`, kubectl may warn about a missing
 `last-applied-configuration` annotation the first time, and when something
 else changed the object meanwhile the save fails with a `Conflict`: run
@@ -100,10 +137,11 @@ with plain kubectl. Only kubectl's own `-n`/`--namespace` counts, in any form
 
 **One-shot commands.** A command without a follow/watch flag and without
 `exec -i`/`-it` is one-shot: the agent runs it and `kb` prints the output when
-it ends. It may run for up to 5 minutes; then the agent stops it and `kb`
-exits with status 1, with `Error: command execution timed out` or with no
-message at all (`kb admin audit` shows it as `timeout` or `failed`). A process
-it started in a container may keep running.
+it ends. It may run for up to 5 minutes, or for `KBRIDGE_TIMEOUT` (`1s` to
+`5m`); then the agent stops it and `kb` prints
+`Error: command execution timed out` and exits 15 (`kb admin audit` shows it
+as `timeout`). Output it printed before that is not shown. A process it
+started in a container may keep running.
 The agent runs one-shot commands for a cluster one at a
 time, so while one runs, every other user's one-shot command on that cluster
 waits. Stopping `kb` (Ctrl-C) does not stop the command on the agent. Run
@@ -134,9 +172,8 @@ remote command instead of to `kb` itself. Ctrl-C and Ctrl-D are forwarded to
 the remote shell, not to the CLI. kbridge sets no inactivity timeout on the
 session; a proxy in front of the control plane may (see
 [production install](production-install.md#why-not-an-http-ingress)).
-In a script or a pipe, where stdin is not a terminal, use `-i` alone: with `-it`
-the remote shell does not see the end of stdin, so it stays open until it
-reads `exit`.
+In a script or a pipe, where stdin is not a terminal, `kb exec -it` prints
+`warning: no terminal on stdin, running without -t` and runs as `-i`.
 
 ```bash
 kb exec -it <pod> -- sh                          # interactive shell (full TTY)
@@ -166,9 +203,10 @@ kb port-forward deploy/db 5432:5432 6379:6379    # multiple ports at once
 
 ### `kb status`
 Shows the control plane URL, whether it answers, and the selected cluster with
-its status. It does not show who you are, and after `kb logout` it still
-reports the control plane as reachable; a command that answers
-`authentication required` is the cue to run `kb login`.
+its status (`-o json` for `control_plane`, `cluster`, `connected` and
+`cluster_status`). It does not show who you are (run `kb whoami`), and after
+`kb logout` it still reports the control plane as reachable; a command that
+answers `authentication required` is the cue to run `kb login`.
 
 ## When a command is refused
 
@@ -194,15 +232,18 @@ Your role allows it, but the cluster has no binding that lets
 `kbridge:<your email>` do it there. Ask the admin to add `clusterAccess` for
 that namespace to your role.
 
-**A rule kbridge applies to everyone** also starts with
-`Error from server (Forbidden)`, but says the namespace `is reserved for the
-kbridge agent` or that the request `is not allowed through kbridge`:
+**A rule kbridge applies to everyone** says the namespace `is reserved for
+the kbridge agent`, or that a flag, verb or request `is not allowed` through
+kbridge:
 
 ```text
-Error from server (Forbidden): reading secrets across all namespaces is not allowed through kbridge (get secrets)
+Error: reading secrets across all namespaces is not allowed through kbridge
 ```
 
-No role change unblocks these; see the list below.
+No role change unblocks these; see the list below. On a stream (`logs -f`,
+`exec -i`/`-it`, `port-forward`) the same refusal comes from the cluster as
+`Error from server (Forbidden): namespace "kbridge" is reserved for the kbridge agent ...`
+and exits 1.
 
 Before you ask, check three things:
 
@@ -236,21 +277,40 @@ rule and how to add `clusterAccess`.
 ## Admin (requires the kbridge admin account)
 
 ### `kb admin users list` (alias `ls`)
-Lists all users.
+Lists all users. The `SIGN-IN` column says `password`, or `token` with when
+the token expires, `(revoked)`, and during a rotation's grace when the old
+token ends. `-o json` prints the API response.
 
 ### `kb admin users create`
-Creates a user. Prompts for the password if `--password` is omitted.
+Creates a user. A person gets a first password of at least 12 characters,
+prompted for if `--password` is omitted. An AI agent or a CI job gets a user
+token with `--token`, printed once; see [agents.md](agents.md).
 
 ```bash
 kb admin users create --email dev@corp.com --name "Dev User"
-kb admin users create --email ci@corp.com --name CI --password "$TOKEN"
+kb admin users create --email deploy-bot@corp.com --name "Deploy bot" --token
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--email` | User email (required) |
 | `--name` | Display name (required) |
-| `--password` | Password (prompted if omitted) |
+| `--password` | First password, at least 12 characters (prompted if omitted) |
+| `--token` | Sign in with a user token, not a password; cannot be used with `--password` |
+| `--expires-in-days` | With `--token`: days until the token expires, 1 to 365 (default 30) |
+| `-o json` | Print the API response, which holds the token |
+
+### `kb admin users token rotate <email>` / `revoke <email>`
+`rotate` issues a token user a new token and prints it once. The old token
+keeps working for `--grace` (whole hours, `0h` to `168h`, default `24h`;
+`0h` ends it at once), never past its own expiry. `--expires-in-days` sets the
+new token's expiry (1 to 365, default 30); `-o json` prints the API response.
+`revoke` ends every token of the user at once; the account stays.
+
+```bash
+kb admin users token rotate deploy-bot@corp.com --grace 1h
+kb admin users token revoke deploy-bot@corp.com
+```
 
 ### `kb admin agent-tokens` (alias `tokens`)
 Manage the tokens agents use to register. Subcommands: `create`, `list`, `revoke`.
@@ -274,6 +334,9 @@ kb admin agent-tokens revoke <id>
 | `--description` | Optional description |
 | `--expires-in-days` | Optional expiry in days (0 = no expiry) |
 
+`list` takes `-o json`. An agent token connects a cluster; `kb` refuses it in
+`KBRIDGE_TOKEN`, and a user token cannot register an agent.
+
 ### `kb admin audit`
 Shows the command audit log, newest first.
 
@@ -290,9 +353,10 @@ kb admin audit --cluster prod --limit 100
 | `--status` | `success` / `failed` / `denied` / `timeout` / `canceled` | — |
 | `--limit` | Max entries | 50 |
 
-A command that hits its timeout is recorded as `failed` with exit code `-1`.
-`timeout` means the agent did not answer within the command's timeout plus
-5 s.
+A command that hits its timeout is recorded as `timeout` with exit code `-1`,
+and so is one the agent did not answer within the command's timeout plus 5 s.
+A command refused by a rule kbridge applies to everyone is `denied`. `-o json`
+prints the API response.
 The table shows time, user, cluster, status, exit code and command; the
 namespace, duration and client IP are in the API response only.
 
@@ -301,10 +365,45 @@ Shows, per cluster, whether the RoleBindings the agent manages match the
 policy's `clusterAccess`: columns `CLUSTER`, `VERSION` (hash of the desired
 bindings), `STATE` (`in sync` or `drift`), `ERRORS` and `REPORTED` (when the
 agent last reported). Each error is listed under its row with the command that
-fixes it, for example the Pod Security label a namespace is missing. See
+fixes it, for example the Pod Security label a namespace is missing. `-o json`
+prints the API response. See
 [rbac.md](rbac.md#cluster-bindings-clusteraccess).
 
 ## Global behaviour
 
 - A `401` response means your token expired — run `kb login` again.
 - Permission errors (`403`) come from the RBAC policy; see [When a command is refused](#when-a-command-is-refused).
+
+### Exit codes
+
+`kb` exits with kubectl's, or the remote command's, own exit code when the
+command ran. When kbridge stopped it, the code says why:
+
+| Exit | Kind | Meaning |
+|---|---|---|
+| 10 | `usage` | `kb` was called wrong, or a setting is missing or invalid |
+| 11 | `unauthenticated` | not signed in, or the token is wrong, expired or revoked |
+| 12 | `denied` | the kbridge policy does not allow it |
+| 13 | `refused` | a rule kbridge applies to everyone |
+| 14 | `cluster_unavailable` | unknown cluster, or its agent is not connected |
+| 15 | `timeout` | the command ran out of time |
+| 16 | `unavailable` | the control plane cannot be reached or failed |
+
+`KBRIDGE_ERROR_FORMAT=json` prints such a failure as one JSON object on stderr,
+`{"error":{"kind":"denied","message":"...","retryable":false}}`. A remote
+command under `kb exec` can exit 10 to 16 on its own, and a refusal inside a
+stream exits 1 like the command's own failure; see
+[agents.md](agents.md#limits-to-know).
+
+### Environment variables
+
+| Variable | Meaning |
+|---|---|
+| `KBRIDGE_URL` | control plane URL, instead of the config file's |
+| `KBRIDGE_TOKEN` / `KBRIDGE_TOKEN_FILE` | user token, or a file holding it; with either, `kb` reads and writes no config file |
+| `KBRIDGE_CLUSTER` | cluster for every command; `--cluster` wins |
+| `KBRIDGE_CONFIG` | config file path, instead of `~/.kbridge/config.yaml` |
+| `KBRIDGE_TIMEOUT` | one-shot command timeout, `1s` to `5m` (default `5m`) |
+| `KBRIDGE_ERROR_FORMAT` | `json` for JSON errors; unset for text |
+| `KUBE_EDITOR`, `EDITOR`, `VISUAL` | editor for `kb edit` |
+| `SSL_CERT_FILE` | CA file for a control plane with a private CA (Linux) |

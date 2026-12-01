@@ -11,15 +11,18 @@ These tasks are driven primarily through the `kb admin …` CLI (run
 `kb login` as an admin first); the equivalent HTTP API is shown as a
 secondary option. See the [CLI reference](cli.md) and [API reference](api.md).
 
-Admins can also see clusters, the audit log, agent tokens, and users in the
-read-only [admin console](console.md) at `https://<control-plane>/`.
+Admins can also see clusters, the audit log, agent tokens, users and roles,
+and create and revoke users and tokens, in the
+[admin console](console.md) at `https://<control-plane>/`.
 
 ## Onboard a user
 
 Five steps take a new person from nothing to running commands.
 
-1. **Create the user.** Choose a first password and send it to them
-   privately; step 5 shows how they change it.
+1. **Create the user.** Choose a first password of at least 12 characters
+   and send it to them privately; step 5 shows how they change it. For an
+   AI agent or a CI job, create a token user instead; see
+   [Using kb from an AI agent or CI](agents.md).
 
    ```bash
    kb admin users create --email dev@example.com --name Dev --password <pw>
@@ -75,7 +78,8 @@ Five steps take a new person from nothing to running commands.
 4. **Wait for `in sync`.** A new user's bindings, and a new role's, appear
    on the agent's next sync, within the agent chart's `sync.interval` (60 s
    by default). Until then the API server refuses their requests, even the
-   reads the `default` role allows, and the row shows `drift`:
+   reads the `default` role allows, with kubectl's own
+   `Error from server (Forbidden)` and exit code 1, and the row shows `drift`:
 
    ```bash
    kb admin rbac status
@@ -86,7 +90,9 @@ Five steps take a new person from nothing to running commands.
    An error under the row names the command that fixes it, for example the
    missing Pod Security label.
 
-5. **Send them the control plane URL**, their email and first password, and
+5. **Send them the control plane URL**, their email and first password (for
+   a token user, the URL and the token; tell whoever runs it that access
+   starts within a minute), and
    point them at [You have a kbridge account](../README.md#you-have-a-kbridge-account)
    in the README, which tells them to
    [change their password](cli.md#change-your-password) after the first login.
@@ -111,8 +117,32 @@ curl -X POST https://<control-plane>/api/v1/admin/users \
   -d '{"email":"dev@corp.com","name":"Dev User","password":"..."}'
 ```
 
-Passwords are bcrypt-hashed and never returned. Update name/active/password with
+Passwords are bcrypt-hashed and never returned. A first password needs at
+least 12 characters. Update name/active/password with
 `PUT /api/v1/admin/users/{id}`; remove with `DELETE`.
+
+### Token users
+
+A token user signs in with a user token (`kbu_…`) and has no password: it is
+how an AI agent or a CI job gets an account. Create, rotate and revoke its
+token from the CLI or the console's Users screen:
+
+```bash
+kb admin users create --email deploy-bot@example.com --name "Deploy bot" --token --expires-in-days 30
+kb admin users token rotate deploy-bot@example.com --grace 24h
+kb admin users token revoke deploy-bot@example.com
+```
+
+- A token always expires: 1 to 365 days, 30 by default.
+- Rotate keeps the old token working for the grace period (0 to 168 hours,
+  24 by default), so the job can switch over without a gap.
+- Revoke ends every token of the account at once. The account and its roles
+  stay; rotate to issue a new token.
+- A token user cannot use `kb admin`, the console, or password sign-in, and a
+  password user cannot be given a token.
+
+The whole setup, the environment variables and the exit codes are in
+[agents.md](agents.md).
 
 ## Agent tokens
 
@@ -170,12 +200,14 @@ config (see [configuration](configuration.md)).
 
 Every command attempt is recorded (status `success`, `failed`, `denied`,
 `timeout`, or `canceled`) with user, cluster, command, namespace, exit code, duration, and
-client IP. The namespace is the one kbridge enforced: the command's
+client IP. A token user's commands are recorded under its email, like
+anyone's. The namespace is the one kbridge enforced: the command's
 `-n`/`--namespace`, else `default`, and `*` for `-A`. A command refused because
 the cluster's agent is disconnected is recorded as `failed` with the error
-`agent is disconnected` and no exit code; one that hits its timeout is `failed`
-with exit code `-1`, and one the agent did not answer within its timeout plus
-5 s is `timeout`. The CLI table shows time, user, cluster, status, exit code
+`agent is disconnected` and no exit code; one that hits its timeout, or that
+the agent did not answer within its timeout plus 5 s, is `timeout`. A command
+refused by a rule kbridge applies to everyone (a protected namespace, a
+blocked flag) is `denied`. The CLI table shows time, user, cluster, status, exit code
 and command; the namespace, duration, client IP and error message are in the
 API response only.
 

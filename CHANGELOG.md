@@ -7,6 +7,97 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **AI agents and CI jobs run `kb` with a user token.** A token user is an
+  ordinary kbridge user (same roles, policy check, impersonation and audit)
+  that signs in with a user token (`kbu_…`) instead of a password. With
+  `KBRIDGE_URL` and `KBRIDGE_TOKEN` (or `KBRIDGE_TOKEN_FILE`) set, `kb` needs
+  no `kb login`, asks nothing, and reads and writes no config file. See
+  [docs/agents.md](docs/agents.md), and
+  [kb-agent-instructions.md](docs/assets/kb-agent-instructions.md) for a text
+  to give the AI agent.
+- **Token users and their tokens.** `kb admin users create --token
+  [--expires-in-days N]`, `kb admin users token rotate <email> [--grace 24h]
+  [--expires-in-days N]` and `kb admin users token revoke <email>`. A token
+  expires after 1 to 365 days (30 by default); rotation keeps the old token
+  working for the grace period (0 to 168 hours, 24 by default), never past its
+  own expiry; revoke ends every token of the account at once. `kb admin users
+  list` gains a `SIGN-IN` column. API: `token` and `expires_in_days` on
+  `POST /api/v1/admin/users`, `POST` and `DELETE
+  /api/v1/admin/users/{id}/token`, and `sign_in` and the `token_*` fields on
+  `GET /api/v1/admin/users`. See [docs/api.md](docs/api.md#admin--users).
+- **Exit codes and a JSON error for failures kbridge produced.** 10 `usage`,
+  11 `unauthenticated`, 12 `denied`, 13 `refused`, 14 `cluster_unavailable`,
+  15 `timeout`, 16 `unavailable`. `KBRIDGE_ERROR_FORMAT=json` prints the
+  failure as one JSON object on stderr. A command that ran and failed keeps
+  kubectl's or the remote command's own exit code. API error bodies, and the
+  new `X-Kbridge-Error-Kind` stream trailer, carry the same `kind`. See
+  [docs/cli.md](docs/cli.md#exit-codes).
+- **`--cluster` and `KBRIDGE_CLUSTER`** pick the cluster per command or per
+  shell, so parallel runs need no `kb clusters use`.
+- **`KBRIDGE_TIMEOUT`** (`1s` to `5m`) bounds one-shot commands, and
+  **`KBRIDGE_CONFIG`** points `kb` at another config file.
+- **`kb whoami`** shows the account, how it signs in, its roles and what they
+  allow, from the new `GET /api/v1/me`.
+- **`-o json`** on `kb clusters list`, `kb status`, `kb whoami`,
+  `kb admin users list` and `create`, `kb admin users token rotate`,
+  `kb admin agent-tokens list`, `kb admin audit` and `kb admin rbac status`.
+- **The console manages users and tokens.** The Users screen creates a person
+  or an AI agent, rotates and revokes user tokens and deletes users; the Agent
+  Tokens screen creates and revokes agent tokens. A new token is shown once.
+  A new **Roles** screen shows each role in the loaded policy, from the new
+  `GET /api/v1/admin/policy`. See [docs/console.md](docs/console.md).
+
+### Changed
+
+- **A one-shot command that times out exits 15**, and is audited as
+  `timeout`, whether the agent killed it or never answered. It used to exit 1
+  and was audited as `failed`. kubectl's output from before the timeout is
+  not returned.
+- **A refusal by the agent's loopback proxy is a refusal.** A one-shot command
+  into a protected namespace, a cluster-wide secrets read, the node proxy or
+  `create token` now prints `Error: <reason>` and exits 13; it used to print
+  kubectl's `Error from server (Forbidden)` and exit 1. Inside a stream it
+  still looks like kubectl's own failure.
+- **A local error in `kb` exits 10**, not 1.
+- **A command whose agent went away mid-command exits 14**
+  (`cluster_unavailable`).
+- **`kb edit` needs a terminal**, and says to use `kb apply -f -` without one.
+  `kb exec -it` with no terminal on stdin runs as `-i` with a warning, and
+  `kb login` with no terminal and no input fails at once.
+- **`kb login` stores the control plane URL it signed in to**, and a stored
+  session is sent only to that control plane: with `KBRIDGE_URL` set to
+  another one, `kb` reports not signed in.
+- **The console is no longer read-only**; see Added.
+
+### Security
+
+- **User tokens and agent tokens never cross.** The API, by lookup, refuses an
+  agent token as a sign-in, `kb` refuses one in `KBRIDGE_TOKEN` before
+  sending anything, and an agent's registration refuses a user token; each
+  refusal says which kind of token it saw. A token user cannot sign in with a
+  password, refresh a session, change a password, use the console or
+  `/api/v1/admin/*`, or create tokens. Every bad user token gets the same
+  `401`, and only its prefix is logged. See
+  [docs/security.md](docs/security.md#user-tokens-for-ai-agents-and-ci).
+- **A first password needs at least 12 characters**, enforced by the API for
+  the CLI and the console.
+- **`POST /api/v1/admin/agent-tokens` refuses a negative `expires_in_days`**,
+  which used to mean a token that never expires.
+
+### Upgrading from 0.3.1-alpha.1
+
+To be completed before the release. So far:
+
+- **Scripts that test for exit code 1** when kbridge refuses a command, times
+  it out or cannot reach a cluster now get 10 to 16; see
+  [docs/cli.md](docs/cli.md#exit-codes).
+- **A first password must have at least 12 characters.** Existing passwords
+  keep working.
+- **`kb edit` needs a terminal.** Scripts that drove it through a pipe should
+  use `kb apply -f -`.
+
 ## [0.3.1-alpha.1] - 2026-11-19
 
 ### Added

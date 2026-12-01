@@ -36,7 +36,7 @@ after this change it no longer matches, and restarting does not reset it. See th
 
 ### 2. Set a dedicated `token_pepper`
 
-Agent tokens are stored as HMAC-SHA256 digests. By default the HMAC key falls
+Agent tokens and user tokens are stored as HMAC-SHA256 digests. By default the HMAC key falls
 back to `jwt_secret`; set a separate key so a leak of one secret does not
 compromise the other:
 
@@ -55,8 +55,9 @@ auth:
   tokenPepper: "<separate-generated>"
 ```
 
-> Changing `token_pepper` invalidates all existing agent tokens. Re-issue them
-> with `kb admin agent-tokens create` after rotating.
+> Changing `token_pepper` invalidates all existing agent tokens and user
+> tokens. Re-issue them with `kb admin agent-tokens create` and
+> `kb admin users token rotate` after rotating.
 
 ### 3. Enable TLS on the control plane and the agent
 
@@ -264,7 +265,8 @@ The chart mounts the token as a projected volume at `/var/run/kbridge/sa`
 path.
 
 Two argument checks run before kubectl starts, first on the control plane
-(refusal is a `403` and a `denied` audit row) and again on the agent:
+(refusal is a `403` with kind `refused`, and a `denied` audit row) and again
+on the agent:
 
 - **Connection flags** (`--server`, `--token`, `--kubeconfig`, `--context`,
   `--as`, client certificate and TLS flags and the like) are refused, so a
@@ -457,10 +459,55 @@ token is shown exactly once at creation and never stored. A stolen database
 cannot be used to verify or forge tokens without the pepper. See the
 [admin guide](admin.md#agent-tokens) for rotation procedures.
 
+### User tokens for AI agents and CI
+
+An AI agent or a CI job signs in as a token user; see
+[agents.md](agents.md). The model:
+
+- **A user signs in one way.** A password user has no token; a token user has
+  no password and cannot sign in with one, refresh a session, change a
+  password, use the console or `/api/v1/admin/*`, or create tokens. The
+  kbridge admin account is never a token user. Converting an account is
+  delete and recreate.
+- **The same checks as a password.** A request with a user token goes through
+  the same policy check, impersonation as `kbridge:<email>`, and audit as any
+  other; there is no second authorization path.
+- **A token always expires**, after 1 to 365 days (30 by default). It is
+  `kbu_` and 32 random bytes, stored as an HMAC digest like agent tokens,
+  shown once, and never readable again.
+- **Rotation overlaps, revocation does not.** A rotation keeps the old token
+  working for a grace period (0 to 168 hours, 24 by default) and never past
+  its own expiry; at most two tokens work at a time. Revoke ends every token
+  of the account at once.
+- **Every refusal looks the same.** An unknown, expired or revoked token, or
+  one whose user was deleted, gets the same `401`; the reason goes to the
+  server log with the token's prefix, never the token.
+- **First passwords** need at least 12 characters.
+
+**The two kinds of token never cross.** A user token signs in a user; an agent
+token connects a cluster. Each is refused in the other's place, and the
+refusal says which kind it is:
+
+- `kb` refuses an agent token in `KBRIDGE_TOKEN` before it sends anything
+  (exit code 11);
+- the API refuses one with `401`, by lookup, whatever its prefix:
+  `this is a connector token: it connects a cluster and cannot be used to sign in`;
+- the agent's registration refuses a user token:
+  `this is a user token: it signs in a user and cannot connect a cluster`.
+
+They are kept in separate tables and created by separate commands and console
+screens.
+
+**Where a token can leak.** `kb` takes a token only from the environment or a
+file, never from a flag, so it stays out of process lists and shell history.
+With a token from the environment `kb` writes nothing to disk. A stored
+`kb login` session is sent only to the control plane it was created for, even
+when `KBRIDGE_URL` names another one.
+
 ### Audit log of every command
 
 Every command attempt — allowed, denied, failed, or timed out — is recorded in
-the audit log with: user, cluster, namespace, command, exit code, duration, and
+the audit log, a token user's under its email, with: user, cluster, namespace, command, exit code, duration, and
 client IP (behind a load balancer or proxy, usually the node's or the proxy's
 address). The log is queryable via `kb admin audit` or
 `GET /api/v1/admin/audit`. Denied requests are included (status `denied`), so

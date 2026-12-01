@@ -2,8 +2,8 @@
 
 All components follow the same pattern: `DefaultConfig() → LoadConfig(path) →
 Validate()`. Configs are YAML; the control plane and the agent also honour the
-environment variables listed under each component. The CLI reads only its
-config file and the editor variables (`KUBE_EDITOR`, `EDITOR`, `VISUAL`).
+environment variables listed under each component. The CLI reads its config
+file and the `KBRIDGE_*` variables listed under [CLI](#cli-kbridgeconfigyaml).
 
 ## Control Plane (`control-plane.yaml`)
 
@@ -132,6 +132,33 @@ token: ""                  # set by `kb login`
 refresh_token: ""
 insecure_skip_verify: false   # skip TLS verification for self-signed dev certs
 ```
+
+`kb login` writes `control_plane_url`, `token` and `refresh_token`;
+`kb clusters use` writes `current_cluster`. The stored session is sent only to
+`control_plane_url`: with `KBRIDGE_URL` set to another URL, `kb` reports not
+signed in.
+
+### CLI environment variables
+
+Precedence, highest first: the `--cluster` flag, these variables, the config
+file.
+
+| Variable | Overrides | Default |
+|----------|-----------|---------|
+| `KBRIDGE_URL` | `control_plane_url` | — |
+| `KBRIDGE_TOKEN` | the stored session | — |
+| `KBRIDGE_TOKEN_FILE` | the stored session, read from a file (surrounding whitespace trimmed); set this or `KBRIDGE_TOKEN`, not both | — |
+| `KBRIDGE_CLUSTER` | `current_cluster` (`--cluster` wins) | — |
+| `KBRIDGE_CONFIG` | config file path | `~/.kbridge/config.yaml` |
+| `KBRIDGE_TIMEOUT` | one-shot command timeout, a duration from `1s` to `5m`; streams have none | `5m` |
+| `KBRIDGE_ERROR_FORMAT` | `json`: a failure kbridge produced is one JSON object on stderr | text |
+| `KUBE_EDITOR`, `EDITOR`, `VISUAL` | editor for `kb edit` | `vi` |
+
+With `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE` set, `kb` does not read or write
+the config file at all, so the URL must come from `KBRIDGE_URL` and the
+cluster from `--cluster` or `KBRIDGE_CLUSTER`; `insecure_skip_verify` is not
+read either. An invalid value is a usage error (exit 10) that names the
+variable. See [agents.md](agents.md).
 
 ## TLS
 

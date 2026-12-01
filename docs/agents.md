@@ -1,0 +1,328 @@
+# Using kb from an AI agent or CI
+
+An AI agent, or a CI job, is an ordinary kbridge user. It has an account, the
+policy gives it roles, and every command it runs is checked and recorded under
+its email, the same as for a person. The one difference is how it signs in: a
+person uses a password, an AI agent uses a **user token**.
+
+With two environment variables set, `kb` runs with no `kb login`, no prompt,
+and nothing written to disk. When kbridge stops a command, the exit code and
+an optional JSON error say why, so the AI agent knows what to do next without
+reading prose.
+
+This page is for the admin who sets it up. The short version for the AI agent
+itself is [Give these instructions to your AI agent](#give-these-instructions-to-your-ai-agent).
+
+## Create the account
+
+Pick one email per AI agent or job, so the audit log tells them apart. It
+takes about two minutes, in the CLI or in the console.
+
+### With the CLI
+
+Signed in as the kbridge admin:
+
+```bash
+kb admin users create --email deploy-bot@example.com --name "Deploy bot" --token
+# Created user "deploy-bot@example.com" (a1b4ae77-daa1-43bb-92b5-adcc2ea59930).
+#
+#   kbu_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+#
+# Store it now: it cannot be retrieved again. An AI agent or CI job signs in with:
+#   KBRIDGE_URL=https://kbridge.example.com
+#   KBRIDGE_TOKEN=kbu_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+#
+# The token expires at 2026-12-31 21:18 UTC.
+```
+
+The token is shown once. It expires after 30 days; set 1 to 365 with
+`--expires-in-days`. A token user has no password, and a password user cannot
+be given a token: to change how an account signs in, delete it and create it
+again.
+
+### In the console
+
+Open the [admin console](console.md), go to **Users**, and click **New User**.
+Fill in Name and Email, keep **Token, for an AI agent** selected, pick when the
+token expires (7, 30, 90 or 365 days), and click **Create User**. A dialog
+shows the token once, with the two `export` lines to hand over. Copy them
+before you close it.
+
+### Give it a role
+
+Until a binding names it, the account holds the policy's `default` role
+(`viewer` in the default policy: read-only). Give it the roles it needs the
+same way as for a person; see [Onboard a user](admin.md#onboard-a-user),
+step 2. Give it only what its task needs.
+
+**Access starts within a minute.** The cluster agent binds a new user, and
+applies a policy change, on its next sync (`sync.interval` in the cluster
+agent's chart, 60 s by default). Until then the cluster refuses the account's
+requests, even reads, with kubectl's own error and exit code 1:
+
+```text
+Error from server (Forbidden): pods is forbidden: User "kbridge:deploy-bot@example.com" cannot list resource "pods" in API group "" in the namespace "default"
+```
+
+`kb admin rbac status` shows `in sync` once the bindings are there.
+
+## Hand over two variables
+
+Give the AI agent the control plane URL and the token, as environment
+variables, through your secret store or CI secrets:
+
+```bash
+export KBRIDGE_URL=https://kbridge.example.com
+export KBRIDGE_TOKEN=kbu_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+kb whoami
+# deploy-bot@example.com (Deploy bot)
+# Signs in with: token (expires 2026-12-31 21:18 UTC)
+# Roles: viewer, developer
+# Access: cluster *, namespaces *, read-write
+```
+
+Install `kb` where the AI agent runs as for anyone else; see
+[CLI installation](installation.md#cli-installation).
+
+- `KBRIDGE_TOKEN_FILE=/path/to/token` reads the token from a file instead, for
+  a mounted Secret. Set one of the two, not both.
+- With a token from the environment, `kb` reads and writes no config file and
+  does not create `~/.kbridge`. `kb login` and `kb logout` say the token is
+  the sign-in and exit 0 without asking anything.
+- Never put a token on a command line: it would show in process lists and
+  shell history.
+
+## Pick a cluster on every command
+
+With no config file there is no "current cluster". Name it per command with
+`--cluster`, or for a whole job with `KBRIDGE_CLUSTER`:
+
+```bash
+kb get pods -n team-a --cluster staging
+KBRIDGE_CLUSTER=staging kb get pods -n team-a
+```
+
+`--cluster` wins over `KBRIDGE_CLUSTER`. It can go anywhere before a `--`;
+after it the words belong to the remote command, so
+`kb exec web -- tool --cluster x` passes `--cluster x` to `tool`. Because
+nothing is shared on disk, several AI agents, or one AI agent on several tasks,
+can run `kb` at the same time against different clusters. `kb clusters list`
+shows the cluster names. `kb clusters use` writes the config file, so with a
+token it is refused and tells you to use `--cluster` instead.
+
+## Find out what it may do
+
+```bash
+kb whoami -o json
+```
+
+```json
+{
+  "email": "deploy-bot@example.com",
+  "name": "Deploy bot",
+  "sign_in": "token",
+  "roles": [
+    "viewer",
+    "developer"
+  ],
+  "default_role": false,
+  "access": [
+    {
+      "cluster": "*",
+      "namespaces": [
+        "*"
+      ],
+      "level": "read-write"
+    }
+  ],
+  "token_expires_at": "2026-12-31T21:18:51Z"
+}
+```
+
+`access` is a summary of the kbridge policy. It is coarse: a role that lists
+the `auth` verb counts as `read-write` (the default `viewer` does, for
+`kb auth whoami`), and the namespaces of several roles on one cluster are
+merged. For an exact answer, ask the cluster:
+
+```bash
+kb auth can-i delete pods -n team-a --cluster staging
+# yes
+```
+
+`kb auth can-i` prints `no` and exits 1 when the answer is no. It checks the
+cluster's RBAC only; the kbridge policy can still refuse the command.
+
+`kb clusters list`, `kb status`, `kb whoami`, and the `kb admin` list commands
+take `-o json`. kubectl commands take kubectl's own `-o json`.
+
+## When kbridge stops a command
+
+The exit code says who stopped the command. 0 is success. 10 to 16 mean
+kbridge stopped it. Any other code is the command's own: kubectl's, or the
+remote command's under `kb exec`.
+
+| Exit | `kind` | What happened | What the AI agent should do |
+|---|---|---|---|
+| 10 | `usage` | `kb` itself was called wrong, or a setting is missing or invalid | fix the command or the setting |
+| 11 | `unauthenticated` | no token, or the token is wrong, expired or revoked | stop; a person must give it a new token |
+| 12 | `denied` | the kbridge policy does not allow it | do not retry; report the message to a person |
+| 13 | `refused` | a rule kbridge applies to everyone (protected namespace, blocked flag or verb) | do not retry; no role change unblocks it |
+| 14 | `cluster_unavailable` | the cluster is unknown, or its cluster agent is not connected | retry later, or check the cluster name |
+| 15 | `timeout` | the command ran out of time | retry, or raise `KBRIDGE_TIMEOUT` |
+| 16 | `unavailable` | the control plane cannot be reached or failed | retry later |
+
+Set `KBRIDGE_ERROR_FORMAT=json` and a failure kbridge produced is one JSON
+object on stderr, and nothing else:
+
+```bash
+KBRIDGE_ERROR_FORMAT=json kb delete pod x -n default
+# {"error":{"kind":"denied","message":"permission denied: delete pod in namespace \"default\" on cluster \"staging\" is not allowed for deploy-bot@example.com; ask a kbridge admin to extend your role","retryable":false}}
+echo $?
+# 12
+```
+
+A command that ran and failed prints kubectl's stderr unchanged and no JSON
+object, so a JSON error means kbridge stopped it:
+
+```bash
+KBRIDGE_ERROR_FORMAT=json kb get pod nosuch -n team-a
+# Error from server (NotFound): pods "nosuch" not found
+echo $?
+# 1
+```
+
+Without the variable the same failure is one `Error: <message>` line; the exit
+codes are the same either way. Read `kind`, never the message text: the
+messages are written for people and may change.
+
+Other messages you will see:
+
+```text
+{"error":{"kind":"refused","message":"namespace \"kbridge\" is reserved for the kbridge agent","retryable":false}}
+{"error":{"kind":"refused","message":"flag --kubeconfig is not allowed: kbridge manages the cluster connection","retryable":false}}
+{"error":{"kind":"cluster_unavailable","message":"cluster \"nope\" not found","retryable":true}}
+{"error":{"kind":"timeout","message":"command execution timed out","retryable":true}}
+{"error":{"kind":"unauthenticated","message":"authentication required: run 'kb login' first","retryable":false}}
+```
+
+### Limits to know
+
+- **Kinds are reliable for one-shot commands.** On a stream (`kb logs -f`,
+  `kb get -w`, `kb exec -i`/`-it`, `kb port-forward`), a refusal or timeout
+  that happens in the cluster agent looks like the command's own failure:
+  kubectl's exit code and message, no JSON error. For example
+  `kb logs -f -n kbridge deploy/x` prints
+  `Error from server (Forbidden): namespace "kbridge" is reserved for the kbridge agent ...`
+  and exits 1. Failures the control plane sees itself (not signed in, policy
+  denial, cluster unavailable) are classified on streams too.
+- **Exit codes 10 to 16 can collide** with a remote command's own exit code
+  under `kb exec`: `kb exec web -- sh -c 'exit 12'` exits 12. Use the JSON
+  error as the signal there.
+- **A one-shot command that times out or is refused returns only the error.**
+  Output kubectl printed before that is not returned.
+- **`KBRIDGE_TIMEOUT`** (a duration from `1s` to `5m`, default `5m`) bounds
+  one-shot commands only. Streams have no deadline. One-shot commands on a
+  cluster run one at a time, so a long one delays every other user's; run
+  anything slow with `kb exec -i`.
+
+### No terminal
+
+`kb` never waits for input that cannot arrive:
+
+- `kb edit` needs a terminal. Without one it exits 10: change the manifest and
+  run `kb apply -f -`.
+- `kb exec -it` with no terminal on stdin prints
+  `warning: no terminal on stdin, running without -t` and runs as `kb exec -i`.
+- `kb login` with no terminal and no input fails at once (exit 10) instead of
+  prompting.
+
+## Rotate and revoke
+
+Rotate before the token expires. The old token keeps working for a grace
+period, 24 hours by default, so the AI agent does not stop while you deploy
+the new one:
+
+```bash
+kb admin users token rotate deploy-bot@example.com --grace 1h
+# New token for deploy-bot@example.com.
+#
+#   kbu_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+#
+# Store it now: it cannot be retrieved again. An AI agent or CI job signs in with:
+#   KBRIDGE_URL=https://kbridge.example.com
+#   KBRIDGE_TOKEN=kbu_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+#
+# The token expires at 2026-12-31 21:20 UTC.
+# The old token (kbu__jyn) stops working at 2026-12-01 22:20 UTC.
+```
+
+- `--grace` takes whole hours from `0h` to `168h`; `0h` ends the old token at
+  once. The old token never outlives its own expiry.
+- `--expires-in-days` sets the new token's expiry, 1 to 365, 30 by default.
+- Rotating again during a grace period ends the older token at once: at most
+  two tokens work at a time.
+- `kb admin users list` shows each user's sign-in, and during a grace period
+  when the old token ends:
+  `token (expires 2026-12-31), old token ends 2026-12-01 22:20 UTC`.
+
+Revoke is the emergency stop. It ends every token of the account at once; the
+account and its roles stay, and a rotate issues a new token:
+
+```bash
+kb admin users token revoke deploy-bot@example.com
+# Every token of deploy-bot@example.com is revoked. Issue a new one with 'kb admin users token rotate deploy-bot@example.com'.
+```
+
+The AI agent's next command exits 11. In the console, the same actions are
+**Rotate** and **Revoke** on the user's row in **Users**.
+
+## User tokens and agent tokens
+
+A user token (`kbu_…`) signs in a user. An agent token (`kbat_…`) connects a
+cluster agent. Neither works in the other's place:
+
+- `kb` with an agent token in `KBRIDGE_TOKEN` exits 11 before it sends
+  anything:
+  `Error: this is a connector token: it connects a cluster and cannot be used to sign in`.
+- The API answers an agent token with `401`
+  `{"error":"this is a connector token: it connects a cluster and cannot be used to sign in","kind":"unauthenticated"}`.
+- A cluster agent started with a user token is refused at registration:
+  `registration rejected: this is a user token: it signs in a user and cannot connect a cluster`.
+
+A token user cannot use the admin console or `kb admin`, sign in with a
+password, or create tokens.
+
+## What an AI agent must never do
+
+- Ask for a kubeconfig, or use any cluster credential other than its token.
+  kbridge exists so that it never holds one.
+- Retry a `denied` or `refused` command, or try variations of it to get
+  around the refusal. Report the message to a person instead.
+- Loop on `unauthenticated`: a person must act.
+- Put its token on a command line, in a file others can read, or in its
+  output.
+
+## Give these instructions to your AI agent
+
+[kb-agent-instructions.md](assets/kb-agent-instructions.md) is a short text
+written to the AI agent. Put it in the AI agent's context, with the two
+variables in its environment, and it has what it needs: how to pick a
+cluster, how to find out what it may do, and what to do when kbridge stops a
+command.
+
+## Settings
+
+Every setting `kb` reads from the environment, highest precedence first: the
+`--cluster` flag, then these variables, then the config file.
+
+| Variable | Meaning |
+|---|---|
+| `KBRIDGE_URL` | control plane URL |
+| `KBRIDGE_TOKEN` | user token; with it `kb` reads and writes no config file |
+| `KBRIDGE_TOKEN_FILE` | file holding the user token, instead of `KBRIDGE_TOKEN` |
+| `KBRIDGE_CLUSTER` | cluster for every command; `--cluster` wins |
+| `KBRIDGE_CONFIG` | config file path, instead of `~/.kbridge/config.yaml` |
+| `KBRIDGE_TIMEOUT` | one-shot command timeout, `1s` to `5m` |
+| `KBRIDGE_ERROR_FORMAT` | `json` for the JSON error; unset for text |
+
+See the [CLI reference](cli.md) and [configuration](configuration.md#cli-environment-variables).

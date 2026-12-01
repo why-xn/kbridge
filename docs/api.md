@@ -9,7 +9,20 @@ gets `403` `{"error":"admin role required"}`. Tokens come from `POST /auth/login
 A token user (an AI agent or a CI job) sends its user token (`kbu_…`) in the
 same header instead; it gets `403` from `/api/v1/admin/*` and from
 `/api/v1/auth/logout` and `/api/v1/auth/change-password`, which are for
-password sign-in.
+password sign-in. An agent token in the header is refused with `401`
+`{"error":"this is a connector token: it connects a cluster and cannot be used to sign in","kind":"unauthenticated"}`;
+any other bad token gets `401` `{"error":"invalid or expired token","kind":"unauthenticated"}`,
+whatever the reason.
+
+**Error kinds.** The auth endpoints, the cluster endpoints below and the
+`admin role required` refusal answer an error with
+`{"error":"<message>","kind":"<kind>"}`. `kind` is one of `usage` (400),
+`unauthenticated` (401), `denied` (a policy refusal, 403), `refused` (an
+argument or a protected namespace kbridge refuses for everyone, 403),
+`cluster_unavailable` (unknown cluster 404, or no connected agent 503),
+`timeout` (504) and `unavailable` (429, 500). The HTTP status codes are the
+same as before; read `kind` to tell two 403s or two 503s apart. The other
+admin endpoints and `/api/v1/me` answer `{"error"}` only.
 
 ## Health
 
@@ -71,7 +84,9 @@ Runs a kubectl command. Body:
 { "command": ["get","pods"], "namespace": "default", "timeout": 30, "stdin": "" }
 ```
 
-Returns `{output, exit_code, error}`. The cluster's agent runs these one-shot
+Returns `{output, exit_code, error}`; a `200` whose `error` is set also carries
+`kind` (`unavailable`, or `cluster_unavailable` when the agent went away
+during the command). The cluster's agent runs these one-shot
 commands one at a time, so a long command (for example `exec ... -- sleep 60`)
 delays every other one-shot command on that cluster until it ends; interactive
 exec, `logs -f`, `get -w` and port-forward use the agent's stream and are not
@@ -79,18 +94,23 @@ delayed. Status codes:
 
 | Code | Meaning |
 |------|---------|
-| 200 | Command executed (check `exit_code`). A command that hits `timeout` is killed and returns `exit_code` `-1`, audited as `failed` |
-| 403 | Denied by RBAC policy, or an argument kbridge refuses (see below) |
+| 200 | Command executed (check `exit_code`) |
+| 403 | Denied by RBAC policy (`denied`), or an argument or a protected namespace kbridge refuses (`refused`, see below) |
 | 404 | Cluster not found (a known cluster whose agent is not connected is 503) |
 | 503 | Cluster agent disconnected, or the agent does not support impersonation |
-| 504 | The agent did not answer within `timeout` plus 5 s; audited as `timeout` |
+| 504 | The command hit `timeout` and the agent killed it, or the agent did not answer within `timeout` plus 5 s; audited as `timeout`. kubectl's output is not returned |
+
+`timeout` is capped at 300 seconds. A command the agent's loopback proxy
+refused (a protected namespace, cluster-wide secrets, the node proxy,
+`create token`) answers `403` `{"error":"<reason>","kind":"refused"}` and is
+audited as `denied`; kubectl's output is not returned.
 
 Every call is recorded in the audit log.
 
 **Refused arguments.** Connection and file-reading flags and the verbs `cp`,
 `proxy`, `plugin`, `config`, and `kustomize` are refused with `403` and
-`{"error": "<message>"}`, for example
-`{"error": "flag --kubeconfig is not allowed: kbridge manages the cluster connection"}`
+`{"error": "<message>", "kind": "refused"}`, for example
+`{"error": "flag --kubeconfig is not allowed: kbridge manages the cluster connection", "kind": "refused"}`
 or `{"error": "kubectl cp is not supported through kbridge"}`. The attempt is
 audited as `denied`. The same check, `/stream`, `/exec/attach`, and
 `/port-forward` included, runs before RBAC.
@@ -108,7 +128,11 @@ denied by RBAC or a refused argument (see `/exec`), `404` cluster not found,
 `503` agent disconnected, no open stream, or agent without impersonation
 (`agent does not support impersonation: upgrade the agent for cluster <name>`),
 `429` over `streams.max_concurrent`. The outcome is audited as `success`,
-`failed`, or `canceled`.
+`failed`, or `canceled`. When the stream ends in an error, the
+`X-Kbridge-Error` trailer holds the message and `X-Kbridge-Error-Kind` its
+kind (`cluster_unavailable` when the agent disconnected, else
+`unavailable`). A refusal by the agent's loopback proxy inside a stream is not
+classified: it reaches the client as kubectl's own output and exit code.
 
 ### `POST /api/v1/clusters/{name}/exec/attach`
 Opens an interactive exec session over an HTTP/2 bidirectional stream. This is

@@ -55,7 +55,9 @@ default). The console then asks you to sign in again.
     the old token's prefix and when it ends).
   - **New User** creates a person, who signs in with a first password of at
     least 12 characters, or an AI agent, which gets a user token (`kbu_…`)
-    that expires in 7 to 365 days.
+    that expires in 7, 30, 90 or 365 days. The new user can run commands in
+    a cluster within a minute, once the agent's next binding sync has run;
+    see [agents.md](agents.md).
   - **Rotate** issues a token user a new token; the old one keeps working for
     the grace you pick (none, 1 hour, 24 hours, or 7 days), so the AI agent
     does not stop while you deploy the new one. **Revoke** ends every token of
@@ -65,9 +67,12 @@ default). The console then asks you to sign in again.
 - **Roles**: one card per role in the loaded policy: what kbridge allows
   (clusters, namespaces, resources, verbs), what the agent binds in the
   cluster (`clusterAccess`), the binding subjects that hold it, and the
-  default role. Change a role in the policy file; see
-  [Reloading](rbac.md#reloading). With RBAC off the screen says no policy is
-  loaded.
+  default role. The top right shows `Policy version <hash> · loaded <time>`:
+  a short hash of the policy file the control plane has loaded, which changes
+  when a reload takes your edit. It is not related to the versions
+  `kb admin rbac status` shows, which are per cluster. Change a role in the
+  policy file; see [Reloading](rbac.md#reloading). With RBAC off the screen
+  says no policy is loaded.
 
 A new token is shown once, in a dialog, with the two environment variables
 (`KBRIDGE_URL`, `KBRIDGE_TOKEN`) or the Secret command that use it. Closing

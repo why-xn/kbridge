@@ -41,11 +41,12 @@ A lightweight access gateway that lets you manage multiple Kubernetes clusters f
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/console.gif">
-  <img src="docs/assets/console-light.gif" alt="The read-only admin console at the control plane root: each cluster's connection and RBAC sync state, the audit log of every command attempt with its filters, agent tokens, and users with their roles">
+  <img src="docs/assets/console-light.gif" alt="The admin console at the control plane root: each cluster's connection and RBAC sync state, the audit log of every command attempt with its filters, agent tokens, and users with their roles">
 </picture>
 
-The kbridge admin account also gets a read-only web console at the control
-plane root (`/`); see [docs/console.md](docs/console.md).
+The kbridge admin account also gets a web console at the control plane root
+(`/`) to see clusters, the audit log and roles, and to manage users and
+tokens; see [docs/console.md](docs/console.md).
 
 ## Start here
 
@@ -114,7 +115,9 @@ with every new cluster, team, and environment.
 
 The same applies to automation and AI agents: give one its own kbridge account
 and it holds no cluster credential, and every command it runs is checked
-against its role and recorded under its name.
+against its role and recorded under its name. It signs in with a user token
+from two environment variables, and the exit code says why kbridge stopped a
+command: see [Using kb from an AI agent or CI](docs/agents.md).
 
 ## Solution
 
@@ -157,10 +160,11 @@ on `master` for what is shipped, in progress, and planned.
 | | Guide | Contents |
 |---|---|---|
 | **Use** | [CLI reference](docs/cli.md) | Every command; what to do when one is refused |
-| | [Admin console](docs/console.md) | The read-only web console at the control plane root |
+| | [AI agents and CI](docs/agents.md) | Run `kb` unattended with a user token; exit codes and JSON errors |
+| | [Admin console](docs/console.md) | The web console at the control plane root |
 | **Install** | [Installation](docs/installation.md) | Helm quick start; CLI, Docker, from source |
 | | [Production install](docs/production-install.md) | Secrets, TLS, and agents in other clusters |
-| **Operate** | [Admin guide](docs/admin.md) | Onboard a user, agent tokens, audit logs |
+| **Operate** | [Admin guide](docs/admin.md) | Onboard a user, token users, agent tokens, audit logs |
 | | [RBAC](docs/rbac.md) | Policy file format, cluster bindings, reloading |
 | | [Security hardening](docs/security.md) | Hardening checklist, two-layer authorization, limits |
 | | [Operations](docs/operations.md) | Backup, upgrades, token rotation, troubleshooting |

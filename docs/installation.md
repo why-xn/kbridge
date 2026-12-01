@@ -122,6 +122,8 @@ default role, `viewer`, which may read but not change anything:
 kb admin users create --email dev@example.com --name Dev --password <pw>
 ```
 
+The password needs at least 12 characters.
+
 Log in as them and try to delete a pod:
 
 ```bash
