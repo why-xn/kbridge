@@ -307,8 +307,16 @@ bindings:
     roles: ["developer"]
 ```
 
-A request denied by this layer is rejected at the control plane with `403` and recorded in
-the audit log with status `denied` — the connector never sees it.
+Layer 1 checks every resource and namespace a command names, read the way
+kubectl reads the command, and for manifests what kubectl receives is what
+was checked: the control plane parses the manifest, checks each object's
+namespace, and sends kubectl its own copy of exactly those objects, never the
+bytes the client sent. A manifest that could be read two ways is refused.
+[rbac.md](rbac.md#how-a-kubectl-command-maps-to-a-request) has the rules.
+
+A request denied by this layer is rejected at the control plane with `403`
+(kind `denied`) and recorded in the audit log with status `denied` — the
+connector never sees it.
 
 See [rbac.md](rbac.md) for the full policy reference including wildcards,
 hot-reload, and the `default` role.
@@ -351,8 +359,8 @@ valid until that command ends. The window:
   reaches every pod on a node without a namespace in the path;
 - refuses `/api/v1/namespaces/<ns>/serviceaccounts/<name>/token`
   (`kb create token`), so the token API never hands a user a ServiceAccount
-  token. An `edit` user can still read one from a token Secret; see
-  [Known limits](#known-limits).
+  token. A user allowed to create Secrets can still read one from a token
+  Secret; see [Known limits](#known-limits).
 
 The chart mounts the token as a projected volume at `/var/run/kbridge/sa`
 (default 10 minute expiry) and leaves nothing at the default ServiceAccount
@@ -371,6 +379,11 @@ on the connector:
   never reads a file on the connector. The `kb` CLI reads local files and fetches
   `-f <URL>` itself and sends the content on stdin. The verbs `cp`, `proxy`,
   `plugin`, `config` and `kustomize` are refused outright.
+- **Commands that act past the policy or on the connector** are refused:
+  `--raw` on any verb (any API path), `create token` (a service account
+  token), the `edit` verb, `apply edit-last-applied` and `--edit` (an editor
+  on the connector), and `cluster-info dump --output-directory` (files on the
+  connector). See [rbac.md](rbac.md#refused-for-everyone).
 
 **Limit: kubectl runs as the connector's uid.** It can read the token file the
 same way the connector does. The window keeps the token out of kubectl's
@@ -473,10 +486,31 @@ match it to the Kubernetes audit event by email, cluster and time.
   credential reaches every binding whose subject is a `User`, `kbridge:` or
   not. Bind people outside kbridge by group.
 - **`edit` lets users run pods as that namespace's ServiceAccounts**, and so
-  use whatever those ServiceAccounts may do. They can also create a
-  `kubernetes.io/service-account-token` Secret and read it, which the window
-  does not refuse. Grant `edit` only where the namespace's ServiceAccounts
-  hold no more than the user should.
+  use whatever those ServiceAccounts may do. Grant `edit` only where the
+  namespace's ServiceAccounts hold no more than the user should.
+- **A role allowed to create Secrets can mint a long-lived credential.** A
+  user whose role and cluster binding allow creating Secrets can create a
+  `kubernetes.io/service-account-token` Secret and read back the token
+  Kubernetes puts in it. kbridge refuses `create token`, but its policy does
+  not look inside a Secret, and the window does not refuse it: the cluster's
+  RBAC decides. `edit` allows it.
+- **`logs`, `exec`, `attach` and `port-forward` are checked as pods**,
+  whatever their argument names. With `TYPE/NAME` kubectl reads the named
+  object to find its pods, so a user allowed pods learns whether that object
+  exists, not its content: `kb logs secret/db` answers
+  `secrets "db" not found` when there is none.
+- **A custom resource whose short name is also a built-in's** is checked as
+  the built-in: with a CRD that declares `cm`, `kb get cm` is checked as
+  configmaps. kubectl resolves the short name to the built-in too, and warns
+  that it could also match the custom resource. Name a custom resource by its
+  plural or `plural.group`, which the policy matches as written.
+- **Upper-case short names** (`kb get PO`) are checked as the resource, but
+  kubectl refuses them (`the server doesn't have a resource type "PO"`), so
+  they only fail later.
+- **kbridge's lists of kubectl's flags were compared with kubectl v1.30**,
+  while the connector ships kubectl v1.31.0. A flag kbridge does not know
+  fails closed (see [rbac.md](rbac.md#flags)); a flag whose arity changed in
+  v1.31 was not looked for.
 - **Cluster-wide `edit` or `admin` bindings are not checked for Pod
   Security.** The connector refuses a namespaced binding to a role that can create
   pods unless the namespace enforces `baseline` or `restricted`, but a
@@ -514,6 +548,15 @@ match it to the Kubernetes audit event by email, cluster and time.
 
 These controls are built into kbridge and are not configurable away. They
 provide a hardened baseline regardless of how the deployment is configured.
+
+#### Every resource a command names is checked
+
+Each resource and namespace a command names, and each object of a manifest,
+is checked against the policy, under kubectl's own resource names. Flags
+before the verb count, words after a real `--` are resources and not flags,
+and a command that would reach past the policy (`--raw`, `create token`) or
+act on the connector (an editor, files) is refused for everyone. See
+[rbac.md](rbac.md#how-a-kubectl-command-maps-to-a-request).
 
 #### Strong-secret enforcement (fail-closed)
 
