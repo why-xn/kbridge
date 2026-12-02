@@ -45,10 +45,16 @@ var errNoIdentity = errors.New("command has no identity: refusing to run as the 
 // process with the window's leading args and a scrubbed environment. release
 // must be called when the process has exited.
 func (e *KubectlExecutor) command(ctx context.Context, id Identity, args ...string) (*exec.Cmd, string, func(), error) {
+	return e.checkedCommand(ctx, id, kubeargs.Check, args)
+}
+
+// checkedCommand is command with the argument check given: the port-forward path
+// runs the one verb Check refuses.
+func (e *KubectlExecutor) checkedCommand(ctx context.Context, id Identity, check func([]string) error, args []string) (*exec.Cmd, string, func(), error) {
 	if id.User == "" {
 		return nil, "", nil, errNoIdentity
 	}
-	if err := kubeargs.Check(args); err != nil {
+	if err := check(args); err != nil {
 		return nil, "", nil, err
 	}
 	if e.window == nil {

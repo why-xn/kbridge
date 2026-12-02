@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/why-xn/kbridge/api/proto/connectorpb"
+	"github.com/why-xn/kbridge/internal/kubeargs"
 )
 
 var forwardLineRe = regexp.MustCompile(`Forwarding from 127\.0\.0\.1:(\d+) -> (\d+)`)
@@ -160,7 +161,7 @@ func (e *KubectlExecutor) startKubectlPortForward(ctx context.Context, id Identi
 	for _, p := range ports {
 		args = append(args, fmt.Sprintf(":%d", p))
 	}
-	cmd, _, release, err := e.command(ctx, id, args...)
+	cmd, _, release, err := e.checkedCommand(ctx, id, kubeargs.CheckPortForward, args)
 	if err != nil {
 		return nil, nil, nil, err
 	}

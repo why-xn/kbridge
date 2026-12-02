@@ -115,7 +115,7 @@ func (c *commandService) GetPendingCommands(ctx context.Context, req *connectorp
 		seconds = "30"
 	}
 	return &connectorpb.GetPendingCommandsResponse{Commands: []*connectorpb.CommandRequest{
-		{RequestId: "req-1", Command: []string{seconds}, TimeoutSeconds: 60, Identity: &connectorpb.Identity{User: "kbridge:alice@example.com"}},
+		{RequestId: "req-1", Command: []string{"version", seconds}, TimeoutSeconds: 60, Identity: &connectorpb.Identity{User: "kbridge:alice@example.com"}},
 	}}, nil
 }
 

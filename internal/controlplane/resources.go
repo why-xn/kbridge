@@ -136,11 +136,10 @@ func commandResources(verb string, w argWords) []string {
 }
 
 // argumentResources reads the resources from a command's words. A command that
-// names none, or whose resource an unknown flag may have taken, also checks "",
-// which only a "*" pattern admits.
+// names none checks "", which only a "*" pattern admits.
 func argumentResources(verb string, w argWords) []string {
 	res := namedResources(verb, w.positional)
-	if len(res) == 0 || w.hid {
+	if len(res) == 0 {
 		res = append(res, "")
 	}
 	for _, r := range w.refs {

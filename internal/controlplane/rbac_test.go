@@ -114,8 +114,6 @@ func TestDenialMessage(t *testing.T) {
 		{"all namespaces", []string{"get", "pods", "-A"}, `permission denied: get pods in all namespaces` + tail},
 		{"no resource", []string{"apply", "-f", "-"}, `permission denied: apply in namespace "default"` + tail},
 		{"canonical name", []string{"get", "deploy", "-n", "team-b"}, `permission denied: get deployments in namespace "team-b"` + tail},
-		{"flag hid the resource", []string{"get", "--output-watch-events", "pods"},
-			`permission denied: get in namespace "default"` + tail + " (write flags as --flag=value or put them after the resource)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -189,11 +187,17 @@ func TestParseAccessRequest_SkipsFlagValues(t *testing.T) {
 		{"short cluster with attached n", []string{"get", "-wndev", "secrets"}, "secrets", "dev"},
 		{"logs -f is follow", []string{"logs", "-f", "-n", "dev", "web"}, "pods", "dev"},
 		{"-l value that looks like -n", []string{"get", "-ln", "secrets"}, "secrets", "default"},
-		{"unknown long flag takes a value", []string{"get", "--sort-by", "pods", "secrets"}, "secrets", "default"},
-		{"unknown long flag hides the resource", []string{"get", "--output-watch-events", "pods"}, "", "default"},
-		{"unknown long flag with =", []string{"get", "--output-watch-events=true", "pods"}, "pods", "default"},
-		{"unknown long flag after resource", []string{"get", "pods", "--output-watch-events"}, "pods", "default"},
-		{"unknown long flag never swallows a flag", []string{"get", "--output-watch-events", "-n", "dev", "pods"}, "pods", "dev"},
+		{"get's value flag", []string{"get", "--sort-by", "pods", "secrets"}, "secrets", "default"},
+		{"get's boolean flag", []string{"get", "--output-watch-events", "pods"}, "pods", "default"},
+		{"boolean flag with =", []string{"get", "--output-watch-events=true", "pods"}, "pods", "default"},
+		{"boolean flag before -n", []string{"get", "--output-watch-events", "-n", "dev", "pods"}, "pods", "dev"},
+		// kubectl gives a value flag the next word whatever it is: the -n after it is that value
+		{"value flag takes -n", []string{"-n", "prod", "create", "rolebinding", "--field-manager", "-n", "team-a", "--clusterrole=admin", "--group=devs"}, "rolebindings", "prod"},
+		{"value flag takes --namespace", []string{"create", "secret", "generic", "--field-manager", "--namespace", "team-a"}, "secrets", "default"},
+		{"run's value flag takes -n", []string{"run", "--field-manager", "-n", "team-a", "--image=nginx"}, "pods", "default"},
+		{"create deployment -r takes a value", []string{"create", "deployment", "-r", "-n", "team-a", "--image=x"}, "deployments", "default"},
+		{"--all-namespaces=true", []string{"get", "pods", "--all-namespaces=true"}, "pods", "*"},
+		{"-A=false", []string{"get", "pods", "-A=false", "-n", "dev"}, "pods", "dev"},
 		{"known global bool", []string{"get", "--warnings-as-errors", "pods"}, "pods", "default"},
 		{"known common bool", []string{"get", "--no-headers", "pods"}, "pods", "default"},
 		{"--all is a bool", []string{"delete", "--all", "pods"}, "pods", "default"},
@@ -232,8 +236,7 @@ func TestParseAccessRequests_EveryResource(t *testing.T) {
 		{"bare word after a typed one", []string{"get", "pod/a", "pods"}, []string{"pods"}},
 		{"names after a bare type", []string{"get", "pods", "web", "secret/b"}, []string{"pods"}},
 		{"known bool takes no value", []string{"get", "--show-kind", "secret/x", "pod/y"}, []string{"secrets", "pods"}},
-		{"unknown flag's value is checked too", []string{"get", "--output-watch-events", "secret/x", "pod/y"}, []string{"pods", "", "secrets"}},
-		{"unknown flag's value alone", []string{"get", "--output-watch-events", "secret/x"}, []string{"", "secrets"}},
+		{"boolean flag before typed words", []string{"get", "--output-watch-events", "secret/x", "pod/y"}, []string{"secrets", "pods"}},
 		{"--from value", []string{"create", "job", "j", "--from=cronjob/c"}, []string{"jobs", "cronjobs"}},
 		{"--from value spaced", []string{"create", "job", "j", "--from", "cronjob/c"}, []string{"jobs", "cronjobs"}},
 		{"several slashes is no argument", []string{"get", "pod/a", "a/b/c"}, []string{"pods"}},
@@ -294,8 +297,6 @@ func TestAccessRequests_StdinManifests(t *testing.T) {
 		{"exec -f - after --", []string{"exec", "web", "-n", "kube-system", "-i", "--", "kubectl", "apply", "-f", "-"}, prod, []string{"kube-system"}},
 		{"-f taken as -l's value", []string{"get", "secrets", "-n", "kube-system", "-l", "-f", "-"}, prod, []string{"kube-system"}},
 		{"logs -f is follow", []string{"logs", "-f", "-", "-n", "kube-system"}, prod, []string{"kube-system"}},
-		// an unknown flag may take -f as its value: both readings are checked
-		{"-f maybe a flag's value", []string{"get", "secrets", "-n", "kube-system", "--frob", "-f", "-"}, prod, []string{"kube-system", "prod"}},
 		// a List's items name their namespaces
 		{"get a List", []string{"get", "-f", "-"}, list, []string{"prod"}},
 		{"apply a List", []string{"apply", "-f", "-"}, list, []string{"prod"}},

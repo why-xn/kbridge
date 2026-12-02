@@ -30,6 +30,8 @@ type ExecRequest struct {
 	Timeout   int      `json:"timeout,omitempty"` // seconds, default 30
 	Stdin     string   `json:"stdin,omitempty"`   // optional stdin input for the command
 	User      string   `json:"-"`                 // set from verified JWT claims by authorizeExec, never from the body
+
+	portForward bool // the port-forward route's own request: the one path that may run port-forward
 }
 
 // ExecResponse represents a command execution response.
@@ -424,7 +426,11 @@ func (s *HTTPServer) respondUnfinished(c *gin.Context, cluster string, req ExecR
 // stdin manifest with the objects kbridge read from it, so the policy below
 // checks exactly what kubectl receives.
 func checkCommand(req *ExecRequest) error {
-	if err := kubeargs.Check(req.Command); err != nil {
+	check := kubeargs.Check
+	if req.portForward {
+		check = kubeargs.CheckPortForward
+	}
+	if err := check(req.Command); err != nil {
 		return err
 	}
 	return forwardManifest(req)

@@ -95,7 +95,7 @@ func (s *HTTPServer) handlePortForward(c *gin.Context) {
 		return
 	}
 
-	req := ExecRequest{Command: []string{"port-forward", pod}, Namespace: namespace}
+	req := ExecRequest{Command: []string{"port-forward", pod}, Namespace: namespace, portForward: true}
 	connector, ok := s.connectedConnector(c, clusterName, req)
 	if !ok {
 		return

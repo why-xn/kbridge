@@ -17,7 +17,7 @@ func TestKubectlExecutor_Execute(t *testing.T) {
 	e := windowedExecutor(t, "echo")
 
 	ctx := context.Background()
-	result := e.Execute(ctx, testID, []string{"hello", "world"}, "", 5*time.Second)
+	result := e.Execute(ctx, testID, []string{"version", "hello", "world"}, "", 5*time.Second)
 
 	if result.Error != nil {
 		t.Fatalf("unexpected error: %v", result.Error)
@@ -61,7 +61,7 @@ func TestKubectlExecutor_ExecuteWithStdin_NilStdin(t *testing.T) {
 	e := windowedExecutor(t, "echo")
 
 	ctx := context.Background()
-	result := e.ExecuteWithStdin(ctx, testID, []string{"no stdin"}, "", 5*time.Second, nil)
+	result := e.ExecuteWithStdin(ctx, testID, []string{"version", "no stdin"}, "", 5*time.Second, nil)
 
 	if result.Error != nil {
 		t.Fatalf("unexpected error: %v", result.Error)
@@ -98,13 +98,12 @@ func TestKubectlExecutor_ExecuteWithStdin_EmptyStdin(t *testing.T) {
 	}
 }
 
-
 func TestKubectlExecutor_Execute_Timeout(t *testing.T) {
 	// Use 'sleep' to test timeout
 	e := windowedExecutor(t, "sleep")
 
 	ctx := context.Background()
-	result := e.Execute(ctx, testID, []string{"10"}, "", 100*time.Millisecond)
+	result := e.Execute(ctx, testID, []string{"version", "10"}, "", 100*time.Millisecond)
 
 	// Should have non-zero exit code due to timeout
 	if result.ExitCode == 0 {
@@ -140,10 +139,10 @@ func TestNewKubectlExecutor(t *testing.T) {
 
 func TestKubectlExecutor_ExecuteStream(t *testing.T) {
 	// Point the executor at /bin/sh and pass a script via args to emit two lines.
-	e := windowedExecutor(t, "/bin/sh")
+	e := windowedExecutor(t, "/bin/sh -c")
 	var got []byte
 	code, err := e.ExecuteStream(context.Background(),
-		testID, []string{"-c", "printf 'a\\nb\\n'"}, "",
+		testID, []string{"version", "printf 'a\\nb\\n'"}, "",
 		func(stdout bool, data []byte) { got = append(got, data...) })
 	if err != nil {
 		t.Fatalf("execute stream: %v", err)
@@ -203,11 +202,11 @@ func containsAt(s, substr string) bool {
 }
 
 func TestKubectlExecutor_ExecuteStream_Cancel(t *testing.T) {
-	e := windowedExecutor(t, "/bin/sh")
+	e := windowedExecutor(t, "/bin/sh -c")
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(200 * time.Millisecond); cancel() }()
 	start := time.Now()
-	_, _ = e.ExecuteStream(ctx, testID, []string{"-c", "sleep 10"}, "", func(bool, []byte) {})
+	_, _ = e.ExecuteStream(ctx, testID, []string{"version", "sleep 10"}, "", func(bool, []byte) {})
 	if time.Since(start) > 3*time.Second {
 		t.Error("expected cancel to kill the process quickly")
 	}
@@ -307,7 +306,9 @@ func windowedExecutor(t *testing.T, prog string) *KubectlExecutor {
 	t.Helper()
 	w, _, _ := windowFixture(t)
 	script := filepath.Join(t.TempDir(), "kubectl")
-	body := "#!/bin/sh\nshift 3\nexec " + prog + " \"$@\"\n"
+	// It drops the window's three args, and "version", which stands in for a verb so the args
+	// pass kubeargs.Check: "kubectl version 3" runs "sleep 3".
+	body := "#!/bin/sh\nshift 3\n[ \"$1\" = version ] && shift\nexec " + prog + " \"$@\"\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatalf("writing stand-in kubectl: %v", err)
 	}
@@ -501,7 +502,7 @@ func TestExecuteTimedOut(t *testing.T) {
 		args       []string
 		want       bool
 	}{
-		{"killed at its timeout", "sleep", []string{"10"}, true},
+		{"killed at its timeout", "sleep", []string{"version", "10"}, true},
 		{"exits non-zero on its own", "false", nil, false},
 	}
 	for _, tt := range tests {

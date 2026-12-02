@@ -20,7 +20,7 @@ import (
 // the same bytes could disagree about which objects and namespaces they hold.
 // Stdin kubectl does not read is left alone (exec -i passes it to a container).
 func forwardManifest(req *ExecRequest) error {
-	if req.Stdin == "" || kubeargs.StdinManifest(req.Command) == kubeargs.StdinUnread {
+	if req.Stdin == "" || !kubeargs.StdinManifest(req.Command) {
 		return nil
 	}
 	objs, err := manifestObjects([]byte(req.Stdin))
