@@ -245,43 +245,14 @@ Other messages you will see:
 
 ## Rotate and revoke
 
-Rotate before the token expires. The old token keeps working for a grace
-period, 24 hours by default, so the AI agent does not stop while you deploy
-the new one:
-
-```bash
-kb admin users token rotate deploy-bot@example.com --grace 1h
-# New token for deploy-bot@example.com.
-#
-#   kbu_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-#
-# Store it now: it cannot be retrieved again. An AI agent or CI job signs in with:
-#   KBRIDGE_URL=https://kbridge.example.com
-#   KBRIDGE_TOKEN=kbu_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-#
-# The token expires at 2026-12-31 21:20 UTC.
-# The old token (kbu__jyn) stops working at 2026-12-01 22:20 UTC.
-```
-
-- `--grace` takes whole hours from `0h` to `168h`; `0h` ends the old token at
-  once. The old token never outlives its own expiry.
-- `--expires-in-days` sets the new token's expiry, 1 to 365, 30 by default.
-- Rotating again during a grace period ends the older token at once: at most
-  two tokens work at a time.
-- `kb admin users list` shows each user's sign-in, and during a grace period
-  when the old token ends:
-  `token (expires 2026-12-31), old token ends 2026-12-01 22:20 UTC`.
-
-Revoke is the emergency stop. It ends every token of the account at once; the
-account and its roles stay, and a rotate issues a new token:
-
-```bash
-kb admin users token revoke deploy-bot@example.com
-# Every token of deploy-bot@example.com is revoked. Issue a new one with 'kb admin users token rotate deploy-bot@example.com'.
-```
-
-The AI agent's next command exits 11. In the console, the same actions are
-**Rotate** and **Revoke** on the user's row in **Users**.
+A user token always expires, so rotate it before then:
+`kb admin users token rotate deploy-bot@example.com` issues a new one and keeps
+the old one working for a grace period, 24 hours by default, so the AI agent
+does not stop while you deploy the new token.
+`kb admin users token revoke deploy-bot@example.com` ends every token of the
+account at once, and the AI agent's next command exits 11.
+[User-Token Rotation](operations.md#user-token-rotation) has the options, the
+output and the console's buttons.
 
 ## User tokens and connector tokens
 

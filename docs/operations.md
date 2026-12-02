@@ -270,21 +270,49 @@ per cluster (`replicaCount: 1`, the chart default).
 
 ## User-Token Rotation
 
-A user token (an AI agent's or a CI job's) always expires, 30 days after it is
-issued by default. Rotate it before then; the old token keeps working for the
-grace period, so the job never stops:
-
 ```bash
-kb admin users token rotate deploy-bot@example.com --grace 24h
-# Note the kbu_... value: it is shown only once.
+kb admin users token rotate deploy-bot@example.com --grace 1h
+# New token for deploy-bot@example.com.
+#
+#   kbu_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+#
+# Store it now: it cannot be retrieved again. An AI agent or CI job signs in with:
+#   KBRIDGE_URL=https://kbridge.example.com
+#   KBRIDGE_TOKEN=kbu_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+#
+# The token expires at 2026-12-31 21:20 UTC.
+# The old token (kbu__jyn) stops working at 2026-12-01 22:20 UTC.
 ```
 
-Put the new token where the job reads `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE`.
-`kb admin users list` shows when the old token ends; `token_last_used_at` and
-`retiring_token_ends_at` in `GET /api/v1/admin/users`, and the console's Users
-screen, show whether the new one is in use. If a token leaks, revoke instead:
-`kb admin users token revoke <email>` ends every token of the account at once.
-See [agents.md](agents.md#rotate-and-revoke).
+A user token (an AI agent's or a CI job's) always expires, 30 days after it is
+issued by default. Rotate it before then and put the new token where the job
+reads `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE`. The old token keeps working for
+the grace period, 24 hours by default, so the job does not stop while you
+deploy the new one.
+
+- `--grace` takes whole hours from `0h` to `168h`; `0h` ends the old token at
+  once. The old token never outlives its own expiry.
+- `--expires-in-days` sets the new token's expiry, 1 to 365, 30 by default.
+- Rotating again during a grace period ends the older token at once: at most
+  two tokens work at a time.
+- `kb admin users list` shows each user's sign-in, and during a grace period
+  when the old token ends:
+  `token (expires 2026-12-31), old token ends 2026-12-01 22:20 UTC`.
+  `token_last_used_at` and `retiring_token_ends_at` in
+  `GET /api/v1/admin/users`, and the console's Users screen, show whether the
+  new one is in use.
+
+Revoke is the emergency stop, for a token that leaked. It ends every token of
+the account at once; the account and its roles stay, and a rotate issues a
+new token:
+
+```bash
+kb admin users token revoke deploy-bot@example.com
+# Every token of deploy-bot@example.com is revoked. Issue a new one with 'kb admin users token rotate deploy-bot@example.com'.
+```
+
+The AI agent's next command exits 11. In the console, the same actions are
+**Rotate** and **Revoke** on the user's row in **Users**.
 
 ---
 
