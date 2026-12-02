@@ -400,13 +400,13 @@ verification and exposes connector tokens to interception.
 
 ## 6. Bootstrap: Create a Connector Token
 
-Log in as the admin user that was seeded from the `admin_password` secret:
+Log in as the admin user that was seeded from the `admin_password` secret.
+`kb login` asks for the control plane URL (`https://control-plane.example.com`),
+the email (`admin@example.com`) and the password (the `admin_password` key of
+`kbridge-control-plane-secrets`):
 
 ```bash
 kb login
-# Control plane URL: https://control-plane.example.com
-# Email: admin@example.com
-# Password: <value of admin_password key from kbridge-control-plane-secrets>
 ```
 
 Read the seeded password with
