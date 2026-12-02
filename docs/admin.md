@@ -8,7 +8,7 @@ and there is no command or API call that grants it to another user yet. The
 which kubectl commands a user may run, not who may administer kbridge.
 
 These tasks are driven primarily through the `kb admin …` CLI (run
-`kb login` as an admin first); the equivalent HTTP API is shown as a
+`kb login` as the kbridge admin account first); the equivalent HTTP API is shown as a
 secondary option. See the [CLI reference](cli.md) and [API reference](api.md).
 
 Admins can also see clusters, the audit log, connector tokens, users and roles,
@@ -213,11 +213,14 @@ the cluster's connector is disconnected is recorded as `failed` with the error
 `connector is disconnected` and no exit code; one that hits its timeout (exit
 code `-1`), or that the connector did not answer within its timeout plus 5 s,
 is `timeout`. A command
-refused by a rule kbridge applies to everyone (a protected namespace, a
-blocked flag, a manifest kbridge cannot read one way only) is `denied`, with
-the reason in the error message. The CLI table shows time, user, cluster, status, exit code
-and command; the namespace, duration, client IP and error message are in the
-API response only.
+refused by a rule kbridge applies to everyone (a protected namespace, an
+unknown or blocked flag, a manifest kbridge cannot read one way only) is
+`denied`, with the reason in the error message. A line `kb` itself refuses
+before sending it (an unknown command or flag) never reaches the control
+plane and is not recorded. The CLI table shows time, user, cluster, status,
+exit code and command; the namespace, duration, client IP and error message
+are in the [console](console.md)'s row details and in the API response
+(`kb admin audit -o json`).
 
 ```bash
 kb admin audit --cluster prod --status denied --limit 100
