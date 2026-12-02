@@ -18,7 +18,8 @@ const (
 )
 
 // TestResourceNames runs, as a user whose role lists only deployments and pods,
-// the spellings an AI agent types, and the typed bypass the policy must refuse.
+// the spellings an AI agent types, the typed bypasses the policy must deny
+// (also after --), and --raw, which is refused for everyone.
 func TestResourceNames(t *testing.T) {
 	u := createTokenUser(t, "deployer")
 	bindDeployer(t, u.email)
@@ -32,10 +33,17 @@ func TestResourceNames(t *testing.T) {
 			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, stdout, stderr)
 		}
 	}
-	_, stderr, code := u.as(t, u.token, "get", "pod/x", "secret/y", "-n", devNamespace)
-	assertFailure(t, stderr, code, 12, "denied")
-	if !strings.Contains(stderr, "get secrets") {
-		t.Errorf("denial should name secrets: %s", stderr)
+	for _, args := range [][]string{{"get", "pod/x", "secret/y"}, {"get", "pod/x", "--", "secret/y"}} {
+		_, stderr, code := u.as(t, u.token, append(args, "-n", devNamespace)...)
+		assertFailure(t, stderr, code, 12, "denied")
+		if !strings.Contains(stderr, "get secrets") {
+			t.Errorf("%v: denial should name secrets: %s", args, stderr)
+		}
+	}
+	_, stderr, code := u.as(t, u.token, "get", "--raw", "/api/v1/namespaces/"+devNamespace+"/secrets")
+	assertFailure(t, stderr, code, 13, "refused")
+	if !strings.Contains(stderr, "--raw") {
+		t.Errorf("refusal should name --raw: %s", stderr)
 	}
 }
 
