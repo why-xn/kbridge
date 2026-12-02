@@ -31,8 +31,11 @@ using the previous version without its `v`, so `Chart.yaml` `version` is caught 
 - `charts/*/values.yaml` `image.tag`. The workflow sets chart versions at
   package time but not this tag, so a missed bump ships charts that pull the
   old images.
-- `README.md` status line, `install.sh` example, `Makefile` comment,
-  `docs/installation.md`, `docs/operations.md`, `docs/production-install.md`.
+- `README.md` status line and Try it one-liner, `install.sh` example,
+  `Makefile` comment, `docs/installation.md`, `docs/operations.md`,
+  `docs/production-install.md`.
+- `scripts/try.sh`: the `KBRIDGE_VERSION` default (no `v`) and the one-liner
+  in its header comment.
 - `internal/controlplane/console/assets/app.js`, two pins: `DOCS` (the docs
   link, with `v`) and the `--version` line in `installCommand` (no `v`), the
   one literal behind both the `helm install kbridge-connector` on the
