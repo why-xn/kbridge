@@ -19,12 +19,39 @@ A lightweight access gateway that lets you manage multiple Kubernetes clusters f
 > and REST API paths may change between releases, and it is not yet recommended
 > for unattended production use.
 
+## Why
+
+Giving an engineer access to a Kubernetes cluster usually means handing out a
+kubeconfig or exposing the API server. That creates three problems that compound
+with every new cluster, team, and environment:
+
+| Problem | What kbridge does |
+|---|---|
+| **Credential sprawl.** Every developer needs a kubeconfig for every cluster. Distributing, rotating, and revoking them does not scale, and a credential on a laptop can leak. | Users authenticate to the control plane; cluster credentials never leave the connector, and access is revoked centrally |
+| **Network exposure.** Cluster API servers sit behind firewalls, so access means a VPN, a bastion, or a public endpoint, each more attack surface to maintain. | The connector dials out, so no inbound port, bastion, or VPN is required |
+| **Records that do not answer the question.** Finding who did what means stitching together logs from several clusters, and a shared credential makes the cluster's audit log name the credential, not the person. | One audit log across every cluster: who ran which command where, and whether it ran. Commands run as the user, so the cluster's own audit log names them too |
+
+The same holds for automation and AI agents: give one its own kbridge
+account, and it holds no cluster credential while every command it runs is
+checked against its role and recorded under its name. See
+[Using kb from an AI agent or CI](docs/agents.md).
+
 ## How it works
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture.gif">
   <img src="docs/assets/architecture-light.gif" alt="Animated: both connectors dial out to the control plane; an allowed command is checked, runs on the staging cluster as kbridge:dev@example.com and is audited; a refused command stops at the control plane and is audited too">
 </picture>
+
+kbridge has three parts:
+
+| Part | What it does |
+|---|---|
+| **CLI (`kb`)** | Speaks REST to the control plane with kubectl syntax, so `kb get pods` works with no local credentials and no network path to the cluster |
+| **Control plane (`kbridge-control-plane`)** | Authenticates the user, decides whether the command may run, routes it, and records the outcome: the one place access is granted and revoked. It never holds a cluster credential |
+| **Connector (`kbridge-connector`)** | Runs inside each cluster, opens an outbound gRPC connection, runs approved commands with kubectl as the requesting user, and returns the result. Because it dials out, no firewall change is needed |
+
+A command goes through five steps:
 
 1. **Each cluster runs a small connector** that dials out to the control plane over
    gRPC. No inbound port is opened and no kubeconfig leaves the cluster.
@@ -39,6 +66,9 @@ A lightweight access gateway that lets you manage multiple Kubernetes clusters f
 5. **The result comes back and the attempt is recorded**, whether it ran or was
    refused: user, cluster, command, and outcome, in the kbridge audit log.
 
+The security model is in [docs/security.md](docs/security.md), and an
+[example policy](docs/rbac.md#example) shows what a role looks like.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/console.gif">
   <img src="docs/assets/console-light.gif" alt="The admin console: both clusters connected and in sync; the audit log filtered to one user, with a refused command's details; connector tokens, which are for clusters, not people; users with how each signs in, one token flagged as expiring and one rotating; a new user for an AI agent created with its token shown once; and the roles from the policy">
@@ -50,12 +80,12 @@ tokens; see [docs/console.md](docs/console.md).
 
 ## Start here
 
-### Run your own kbridge
+### Try it on one cluster
 
 kbridge is self-hosted: you run the control plane and a connector in each
-cluster. Follow the [Helm quick start](docs/installation.md#quick-start-helm-one-cluster).
-It puts the control plane and a connector on one cluster (kind works) in about
-20 minutes, and ends on a refused command and its audit entry.
+cluster. The [Helm quick start](docs/installation.md#quick-start-helm-one-cluster)
+puts both on one cluster (kind works) in about 20 minutes, and ends on a
+refused command and its audit entry.
 
 ### You are taking it to production
 
@@ -65,88 +95,46 @@ It puts the control plane and a connector on one cluster (kind works) in about
    and their first password.
 4. [Operations](docs/operations.md): backup, upgrades, troubleshooting.
 
+### You are setting up an AI agent or a CI job
+
+It gets its own account and signs in with a user token from two environment
+variables; the exit code says why kbridge stopped a command. See
+[Using kb from an AI agent or CI](docs/agents.md).
+
 ### You have a kbridge account
 
-Your admin gave you a control plane URL, an email and a password. Install
-`kb` (Linux or macOS):
+Your admin gave you a control plane URL, an email and a password.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/why-xn/kbridge/master/install.sh | sh
-```
+1. Install `kb` (Linux or macOS):
 
-The first login asks for the control plane URL, your email and your
-password, and saves the URL in `~/.kbridge/config.yaml`:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/why-xn/kbridge/master/install.sh | sh
+   ```
 
-```bash
-kb login
-kb clusters list
-kb clusters use <cluster>
-kb get pods -n <namespace>
-```
+2. Log in and run a command. The first login asks for the control plane URL,
+   your email and your password, and saves the URL in `~/.kbridge/config.yaml`:
+
+   ```bash
+   kb login
+   kb clusters list
+   kb clusters use <cluster>
+   kb get pods -n <namespace>
+   ```
+
+3. If an admin chose your first password,
+   [change it](docs/cli.md#change-your-password) now.
 
 If login fails with `x509: certificate signed by unknown authority`, your
-control plane uses a private CA: get the CA file from your admin and run
-`export SSL_CERT_FILE=/path/to/ca.crt` (Linux), or add it to your system trust
-store. The export lasts only for that shell: add it to your shell profile
-(`~/.bashrc`, `~/.zshrc`) so every new terminal has it. If an admin chose your
-first password, [change it](docs/cli.md#change-your-password) now. Then read the
-[CLI reference](docs/cli.md), including
+control plane uses a private CA. Get the CA file from your admin, then either
+add it to your system trust store, or (Linux) add this line to your shell
+profile (`~/.bashrc`, `~/.zshrc`) so every terminal has it:
+
+```bash
+export SSL_CERT_FILE=/path/to/ca.crt
+```
+
+Next: the [CLI reference](docs/cli.md), including
 [when a command is refused](docs/cli.md#when-a-command-is-refused).
-
-## Problem
-
-Giving an engineer access to a Kubernetes cluster usually means handing out a
-kubeconfig or exposing the API server. That creates three problems that compound
-with every new cluster, team, and environment.
-
-- **Credential sprawl.** Every developer needs a kubeconfig for every cluster.
-  Distributing, rotating, and revoking those credentials does not scale, and a
-  credential on a laptop is a credential that can leak.
-- **Network exposure.** Cluster API servers sit behind firewalls, so granting
-  access means a VPN, a bastion, or a public endpoint. Each one is more attack
-  surface to maintain.
-- **Records that do not answer the question.** Reconstructing who did what means
-  stitching together logs from several clusters, and a shared credential makes
-  the cluster's own audit log name the credential rather than the person.
-
-The same applies to automation and AI agents: give one its own kbridge account
-and it holds no cluster credential, and every command it runs is checked
-against its role and recorded under its name. It signs in with a user token
-from two environment variables, and the exit code says why kbridge stopped a
-command: see [Using kb from an AI agent or CI](docs/agents.md).
-
-## Solution
-
-kbridge puts a **control plane** between people and clusters. Nobody holds
-cluster credentials: the user runs a CLI, each cluster runs a small connector that
-dials *outbound*, and every command is checked before it is forwarded. No inbound
-ports, no kubeconfig distribution, no VPN.
-
-1. **Control plane (`kbridge-control-plane`)** authenticates the user, decides
-   whether the command may run, routes it, and records the outcome. The one place
-   access is granted and revoked.
-2. **Cluster connector (`kbridge-connector`)** runs inside each cluster, opens an
-   outbound gRPC connection, runs approved commands with kubectl as the
-   requesting user, and returns the result. Because it dials out, no firewall
-   change is needed, and because it holds the credentials, the control plane
-   never does.
-3. **CLI (`kb`)** speaks REST to the control plane with familiar kubectl syntax,
-   so `kb get pods` works with no local credentials and no network path to the
-   cluster.
-
-What that changes:
-
-| Problem | What kbridge does |
-|---|---|
-| Credential sprawl | Users authenticate to the control plane; cluster credentials never leave the connector, and access is revoked centrally |
-| Network exposure | The connector dials out, so no inbound port, bastion, or VPN is required |
-| Records that do not answer the question | One audit log across every cluster: who ran which command where, and whether it ran. Commands run as the user, so the cluster's own audit log names them too |
-
-**Security in brief.** Users never hold a cluster credential; only the connector
-does. Commands run as `kbridge:<email>` through impersonation, so the
-cluster's RBAC and audit log see the person. Every attempt, allowed or
-refused, is in the kbridge audit log. See [docs/security.md](docs/security.md)
-and an [example policy](docs/rbac.md#example).
 
 See the [roadmap](https://github.com/why-xn/kbridge/blob/master/ROADMAP.md)
 on `master` for what is shipped, in progress, and planned.
