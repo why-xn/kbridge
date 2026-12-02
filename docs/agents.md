@@ -72,11 +72,11 @@ Error from server (Forbidden): pods is forbidden: User "kbridge:deploy-bot@examp
 ```
 
 `kb admin rbac status` shows `in sync` once the bindings are there. The AI
-agent cannot tell this Forbidden from a lasting one by its message, so the
-instruction file says: within a minute of the account's creation, wait 30 s
-and retry once; any other Forbidden is permanent (the cluster's own RBAC, the
-role's [`clusterAccess`](rbac.md#cluster-bindings-clusteraccess)): stop and
-report it.
+agent cannot tell this Forbidden from a lasting one by its message, and does
+not know how old its account is, so the instruction file says: on a Forbidden
+from the cluster (exit 1, no JSON error), wait 30 s and retry once; if it is
+still Forbidden, it is permanent (the cluster's own RBAC, the role's
+[`clusterAccess`](rbac.md#cluster-bindings-clusteraccess)): stop and report it.
 
 ## Hand over two variables
 
@@ -280,17 +280,25 @@ Other messages you will see:
 - **A pipe hides `kb`'s exit code**: in `kb describe pod x | tail` the shell
   reports `tail`'s. Use `set -o pipefail`, or redirect to a file.
 - **Copy a file out with `kb exec -i`**, which streams byte for byte:
-  `kb exec -i web -- cat /data/dump.gz > dump.gz`. A large file can stop with
-  `Error: canceled` (exit 16); retry, `gzip -c` it first, or split it, and
-  compare `kb exec web -- sha256sum` of the file with the copy. A one-shot
-  command (no `-i`) returns at most 3 MiB of output: one that prints more is
-  stopped at once and refused (exit 13, `output is larger than 3 MiB for a
-  one-shot command`); use `-i`, or narrow the query.
+  `kb exec -i web -- cat /data/dump > dump`. A large file can stop with
+  `Error: canceled` (exit 16), never a silently short file. It is reliable
+  only for small files, up to around 5 MB. For a larger one, compress it in
+  the pod first, `kb exec -i web -- gzip -c /data/dump > dump.gz`, or copy it
+  in pieces, and always compare `kb exec web -- sha256sum` of the file with
+  the copy. A one-shot command (no `-i`) returns at most 3 MiB of output: one
+  that prints more is stopped at once and refused (exit 13, `output is larger
+  than 3 MiB for a one-shot command`); use `-i`, or narrow the query.
 - **`KBRIDGE_TIMEOUT`** (a duration from `1s` to `5m`, default `5m`) bounds
   one-shot commands only, the wait for a free slot included. Streams have no
   deadline. A cluster runs at most 4 one-shot commands at once, from all users
-  together, so run anything slow with `kb exec -i`; a command that finds no
-  free slot within its `KBRIDGE_TIMEOUT` exits 15 with `the cluster is busy`.
+  together, so run anything slow in a pod with `kb exec -i`; a command that
+  finds no free slot within its `KBRIDGE_TIMEOUT` exits 15 with
+  `the cluster is busy`. A kubectl verb cannot use `kb exec -i`: give
+  `kb rollout status` and `kb wait` a `--timeout` of 60s or less, for example
+  `kb rollout status deploy/web -n team-a --timeout=60s`. A cluster runs four
+  ordinary commands at a time, and a command that waits holds one of them for
+  up to 5 minutes. If it times out, report the state and stop, or check again
+  later; never leave it waiting.
   Killing `kb` stops its command on the connector, or drops it if it has not
   started yet, but not a process that command started in a container:
   `kb exec web -- sleep 600` leaves `sleep` running after a timeout or a kill.

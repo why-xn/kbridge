@@ -199,13 +199,14 @@ and stderr together, may be at most 3 MiB: a command that prints more is
 stopped at once and refused (exit 13) with
 `output is larger than 3 MiB for a one-shot command; narrow the query, or to copy a file run 'kb exec -i POD -- cat FILE > FILE' and check it with 'kb exec POD -- sha256sum FILE'`.
 To copy a file out, use the interactive path, which streams byte for byte:
-`kb exec -i web -- cat /data/dump.gz > dump.gz` (`kb cp` is refused);
+`kb exec -i web -- cat /data/dump > dump` (`kb cp` is refused);
 `kb exec -i web -- tar cf - /data > data.tar` copies a directory. Streams have
-no flow control yet: copying a large file can stop with `Error: canceled`
-(exit 16) when the file is read faster than `kb` receives it, which can happen
-to a file of 10 MB or more read from a fast disk. Retry, compress first
-(`gzip -c FILE`), or split the file, and always compare
-`kb exec web -- sha256sum /data/dump.gz` with the copy.
+no flow control yet, so that is reliable only for small files: from around
+5 MB a copy can stop with `Error: canceled` (exit 16), never with a silently
+short file, when the file is read faster than `kb` receives it. For a larger
+file compress it in the pod first,
+`kb exec -i web -- gzip -c /data/dump > dump.gz`, or copy it in pieces, and
+always compare `kb exec web -- sha256sum /data/dump` with the copy.
 A one-shot command may run for up to 5 minutes, or for `KBRIDGE_TIMEOUT` (`1s`
 to `5m`); then the connector stops it and `kb` prints
 `Error: command timed out after 5m0s` and exits 15 (`kb admin audit` shows it
@@ -224,7 +225,10 @@ to its timeout). A one-shot `kb` writes nothing until its command ends, so a
 reader that goes away (`kb exec web -- tail -f x | head -c0`) is noticed only
 then, at the latest at the timeout; a stream (`logs -f`, `exec -i`) exits at
 its first write after the reader is gone. Run anything that may not end
-quickly, such as a `sleep`, a migration or a `tail -f`, with `kb exec -i`. `kb attach` without `-i` or `-t` would never end,
+quickly, such as a `sleep`, a migration or a `tail -f`, with `kb exec -i`.
+`rollout status`, `wait` and `drain` wait for the cluster and hold one of the 4
+slots while they do: give them a `--timeout`, such as
+`kb rollout status deploy/web -n team-a --timeout=60s`. `kb attach` without `-i` or `-t` would never end,
 so it is refused (exit 13) with
 `kubectl attach runs only as 'kb attach -i POD', which stays attached until you stop it; to watch a container's output, use 'kb logs -f POD'`.
 

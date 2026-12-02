@@ -6,27 +6,26 @@ cluster credential, and you do not need one.
 
 - `KBRIDGE_URL` and `KBRIDGE_TOKEN` are set in your environment. They are all
   `kb` needs: never run `kb login`, and never print, log or pass the token on.
-- Use kubectl syntax: `kb get pods -n team-a`, `kb logs deploy/api -n team-a`.
-  Short names work (`po`, `deploy`, `svc`). Put `-n` before `--`: after it
-  nothing is a flag. Only kubectl v1.31's own commands and flags are taken.
-  `kb version`, `kb api-resources` and `kb explain` work for any role.
+- Use kubectl syntax: `kb get pods -n team-a`, `kb logs deploy/api -n team-a`,
+  short names too (`po`, `svc`). Put `-n` before `--`: after it nothing is a
+  flag. Only kubectl v1.31's own commands and flags are taken.
 - Name the cluster on every command with `--cluster <name>`, or set
   `KBRIDGE_CLUSTER`. If the task names none, run `kb clusters list -o json`:
   if exactly one is `connected`, use it and say so in your report; otherwise
-  stop and report the names. A `disconnected` cluster cannot be used.
+  stop and report the names. `disconnected` clusters cannot be used.
 - Set `KBRIDGE_ERROR_FORMAT=json`: when kbridge stops a command, the last line
   of stderr is `{"error":{"kind":"denied","message":"...","retryable":false}}`.
 - Warnings and errors are on stderr, so `-o json` output parses; streams
   (`logs -f`, `get -w`) mix both on stdout. A pipe hides `kb`'s exit code:
   use `set -o pipefail`, or write the output to a file and read it after.
-- Copy a file out with `kb exec -i <pod> -- cat <file> > <file>` (`kb cp` is
-  refused), then compare `sha256sum`; on `Error: canceled` retry or `gzip -c`.
-  Without `-i`, output over 3 MiB is refused (exit 13): use `-i`, or narrow.
+- Copy a file under about 5 MB with `kb exec -i <pod> -- cat <file> > <file>`;
+  a larger one with `kb exec -i <pod> -- gzip -c <file> > <file>.gz`, or in
+  pieces. Compare `kb exec <pod> -- sha256sum <file>`; `Error: canceled` fails.
 
 `kb whoami -o json` shows your roles and where kbridge's policy lets you act
 (`read-write` means some writes, not every one). `kb auth can-i <verb>
-<resource> -n <ns>` asks only the cluster's own permissions. A command must
-pass both; when unsure, run it once: a refusal changes nothing.
+<resource> -n <ns>` asks only the cluster. A command must pass both; when
+unsure, run it once: a refusal changes nothing.
 
 | Exit | `kind` | What to do |
 |---|---|---|
@@ -45,13 +44,14 @@ command can exit 10 to 16 itself: trust the JSON error there.
 
 Know these limits:
 
-- Within a minute of your account's creation the cluster may answer
-  `Error from server (Forbidden)` (exit 1): wait 30 s and retry once. Any
-  other Forbidden is permanent: stop and report it.
-- One-shot commands return no partial output on a timeout or refusal. Run
-  anything slow or endless with `kb exec -i <pod> -- <command>`; never raise
-  `KBRIDGE_TIMEOUT` to get past a hang. A process you start in a container
-  keeps running after `kb` stops: do not start it again on every retry.
+- On `Forbidden` from the cluster (exit 1, no JSON error), wait 30 s and
+  retry once. If it is still Forbidden, it is permanent: stop and report it.
+- Always give `kb rollout status` and `kb wait` a `--timeout` of 60s or less,
+  e.g. `kb rollout status deploy/web -n team-a --timeout=60s`: each holds one
+  of the cluster's 4 slots. On a timeout, report the state and stop or recheck.
+- A one-shot timeout returns no partial output; never raise `KBRIDGE_TIMEOUT`.
+  Run slow pod commands with `kb exec -i`; one you start outlives `kb`: do not
+  restart it on each retry.
 - `kb edit` needs a terminal: change the manifest and use `kb apply -f -`.
 
 Never ask for a kubeconfig or use any other cluster credential. Never retry a
