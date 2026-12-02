@@ -90,7 +90,11 @@ helm install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
 `cluster.name` must match the `--cluster` the token was created for. For a
 production install, keep the token in a Kubernetes Secret and point the chart at
 it with `controlPlane.existingSecret` instead of `--set controlPlane.token`; the
-[production guide](production-install.md) shows that flow.
+[production guide](production-install.md) shows that flow, and so does the
+[admin console](console.md): a cluster waiting for its connector, and a token
+created on its Connector Tokens screen, come with the `kubectl create secret`
+and `helm install … --set controlPlane.existingSecret=kbridge-connector-secrets`
+commands to copy.
 
 The connector always protects its own namespace, so users cannot exec into, read
 logs of, port-forward to or read Secrets in `kbridge` through kbridge (a
@@ -326,8 +330,9 @@ The admin can also open the [admin console](console.md) at `http://localhost:808
 ## Uninstall
 
 [operations.md](operations.md#uninstall) has the commands, and what each
-cluster keeps unless you delete it. Back up first: uninstalling the control
-plane deletes its database.
+cluster keeps unless you delete it. Back up first. The control plane's data
+volume is kept when it is uninstalled, and a reinstall with the same release
+name and namespace uses it again; deleting the namespace deletes it.
 
 ## Connector chart values
 
