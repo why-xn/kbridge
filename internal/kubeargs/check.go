@@ -302,3 +302,67 @@ func valueLetter(c byte) bool {
 	f := "-" + string(c)
 	return shortValueFlags[c] || c == 'f' || slices.Contains(connectionFlags, f) || slices.Contains(fileFlags, f)
 }
+
+// StdinUse says whether kubectl reads a command's stdin as a manifest.
+type StdinUse int
+
+const (
+	StdinUnread    StdinUse = iota // nothing reads stdin as a manifest: kubectl ignores it
+	StdinRead                      // a -f - that kubectl reads
+	StdinMaybeRead                 // a -f - that an unknown flag may take as its value
+)
+
+// StdinManifest reports whether kubectl reads stdin as a manifest: -f -, -f=-, -f-, --filename -,
+// --filename=- or a short cluster such as -Rf -, before a real "--". A -f a known value flag takes
+// is that flag's value; one an unknown flag may take could be either, which the caller checks both ways.
+func StdinManifest(args []string) StdinUse {
+	verb, _, _ := verbOf(args)
+	use, maybeValue := StdinUnread, false
+	for i := 0; i < len(args); i++ {
+		tok, next := args[i], ""
+		if i+1 < len(args) {
+			next = args[i+1]
+		}
+		if tok == "--" && EndsFlags(args[:i], verb) {
+			break
+		}
+		if value, ok := filenameValue(tok, next, verb); ok && value == "-" {
+			if !maybeValue {
+				return StdinRead
+			}
+			use = StdinMaybeRead
+		}
+		maybeValue = false
+		switch {
+		case tok == "-" || !strings.HasPrefix(tok, "-"):
+		case TakesValue(tok):
+			i++
+		case swallower(tok, verb) != "" && !IsBoolFlag(tok):
+			maybeValue = true
+		}
+	}
+	return use
+}
+
+// filenameValue returns the value tok gives -f or --filename, taking next when tok ends in the flag.
+func filenameValue(tok, next, verb string) (string, bool) {
+	switch {
+	case tok == "--filename":
+		return next, true
+	case strings.HasPrefix(tok, "--filename="):
+		return strings.TrimPrefix(tok, "--filename="), true
+	case strings.HasPrefix(tok, "--") || len(tok) < 2 || tok[0] != '-':
+		return "", false
+	}
+	for i := 1; i < len(tok); i++ {
+		switch c := tok[i]; {
+		case c == 'f' && verb != "logs" && tok[i+1:] == "":
+			return next, true
+		case c == 'f' && verb != "logs":
+			return strings.TrimPrefix(tok[i+1:], "="), true
+		case valueLetter(c):
+			return "", false
+		}
+	}
+	return "", false
+}

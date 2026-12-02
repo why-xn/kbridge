@@ -135,3 +135,39 @@ bindings:
 		}
 	}
 }
+
+// Stdin a command does not read must not move the namespace the policy checks.
+func TestExecHandler_RBACIgnoresUnreadStdin(t *testing.T) {
+	srv, jm := newRBACTestServer(t, `
+roles:
+  - name: prod
+    rules:
+      - clusters: ["*"]
+        namespaces: ["prod"]
+        resources: ["*"]
+        verbs: ["*"]
+bindings:
+  - subject: dev@x.com
+    roles: ["prod"]
+`)
+	token, err := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	stdin := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: x, namespace: prod}\n"
+	for _, command := range [][]string{
+		{"get", "secrets", "-n", "kube-system", "-o", "yaml"},
+		{"delete", "secret", "x", "-n", "kube-system"},
+		{"exec", "web", "-n", "kube-system", "-i", "--", "sh"},
+	} {
+		body, _ := json.Marshal(ExecRequest{Command: command, Stdin: stdin})
+		req, _ := http.NewRequest("POST", "/api/v1/clusters/prod/exec", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%v with stdin: want 403, got %d: %s", command, w.Code, w.Body.String())
+		}
+	}
+}

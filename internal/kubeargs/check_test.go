@@ -318,3 +318,35 @@ func TestIsContainerVerb(t *testing.T) {
 		}
 	}
 }
+
+func TestStdinManifest(t *testing.T) {
+	tests := []struct {
+		args string
+		want StdinUse
+	}{
+		{"apply -f -", StdinRead},
+		{"apply -f=-", StdinRead},
+		{"apply -f-", StdinRead},
+		{"apply --filename -", StdinRead},
+		{"apply --filename=-", StdinRead},
+		{"apply -Rf -", StdinRead},
+		{"-f - apply", StdinRead},
+		{"get -n dev -f -", StdinRead},
+		{"get pods", StdinUnread},
+		{"apply -f file.yaml", StdinUnread},
+		{"get pods -- -f -", StdinUnread},
+		{"exec web -i -- kubectl apply -f -", StdinUnread},
+		{"get -l -f -", StdinUnread},
+		{"get -nf -", StdinUnread},
+		{"logs -f -", StdinUnread},
+		{"get --frob -f -", StdinMaybeRead},
+		{"get --frob -f - -f -", StdinRead},
+		{"patch x -p -f -", StdinMaybeRead},
+		{"get --no-headers -f -", StdinRead},
+	}
+	for _, tt := range tests {
+		if got := StdinManifest(strings.Fields(tt.args)); got != tt.want {
+			t.Errorf("StdinManifest(%q) = %v, want %v", tt.args, got, tt.want)
+		}
+	}
+}

@@ -2,7 +2,9 @@ package controlplane
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/why-xn/kbridge/internal/kubeargs"
@@ -216,16 +218,18 @@ func shortFlag(tok, next, verb string) (ns string, all, takesNext bool) {
 }
 
 // accessRequests lists every check a command needs: each resource it names in
-// the flag namespace, plus in each namespace its stdin manifests name, whatever
-// the verb (kb sends -f content as stdin, and get, label or diff -f - act in
-// the manifest's namespace too). The flag namespace is skipped only when every
-// manifest names its own, since kubectl then never uses it.
+// the flag namespace, plus, when the command reads its stdin with -f -
+// (whatever the verb: kb sends -f content as stdin), each namespace the stdin
+// manifests name. The flag namespace is skipped only when kubectl surely reads
+// stdin and every manifest names its own, since kubectl then never uses it.
 func accessRequests(cluster string, req ExecRequest) []AccessRequest {
 	base := parseAccessRequests(cluster, req.Command, req.Namespace)
-	if req.Stdin == "" {
-		return base
+	use := kubeargs.StdinManifest(req.Command)
+	if req.Stdin == "" || use == kubeargs.StdinUnread {
+		return base // kubectl ignores stdin it does not read, so it moves no check
 	}
 	namespaces, unnamed := manifestNamespaces([]byte(req.Stdin))
+	unnamed = unnamed || use == kubeargs.StdinMaybeRead
 	var out []AccessRequest
 	for _, b := range base {
 		if unnamed {
@@ -241,27 +245,47 @@ func accessRequests(cluster string, req ExecRequest) []AccessRequest {
 }
 
 // manifestNamespaces returns the distinct metadata.namespace values of the
-// YAML documents in stdin, and whether any document (or none at all) lacks
-// one. It stops at the first decode error: kubectl rejects bad YAML itself.
-// shortcut: List kinds are not unpacked, add items[] if users send them.
+// objects in stdin's YAML documents, a List's items included, and whether any
+// object lacks one or none was found. A document that does not decode is
+// counted as lacking one; at a syntax error it stops: kubectl rejects bad YAML.
 func manifestNamespaces(stdin []byte) (namespaces []string, unnamed bool) {
 	dec := yaml.NewDecoder(bytes.NewReader(stdin))
 	seen := map[string]bool{}
-	docs := 0
-	for {
-		var doc struct {
-			Metadata struct{ Namespace string } `yaml:"metadata"`
-		}
-		if dec.Decode(&doc) != nil {
-			return namespaces, unnamed || docs == 0
-		}
-		docs++
-		ns := doc.Metadata.Namespace
-		if ns == "" {
-			unnamed = true
-		} else if !seen[ns] {
+	add := func(ns string) {
+		if !seen[ns] {
 			seen[ns] = true
 			namespaces = append(namespaces, ns)
 		}
 	}
+	for {
+		var doc manifestDoc
+		err := dec.Decode(&doc)
+		var typeErr *yaml.TypeError
+		if err != nil && !errors.As(err, &typeErr) {
+			return namespaces, unnamed || len(namespaces) == 0 || !errors.Is(err, io.EOF)
+		}
+		unnamed = doc.namespaces(add) || unnamed || err != nil
+	}
+}
+
+// manifestDoc is one object of a manifest; a kind ending in List holds items.
+type manifestDoc struct {
+	Kind     string
+	Metadata struct{ Namespace string }
+	Items    []manifestDoc
+}
+
+// namespaces adds the namespaces d's objects name and reports whether one
+// names none. A List's own namespace is added too, though kubectl ignores it.
+func (d manifestDoc) namespaces(add func(string)) (unnamed bool) {
+	if d.Metadata.Namespace != "" {
+		add(d.Metadata.Namespace)
+	}
+	if !strings.HasSuffix(d.Kind, "List") {
+		return d.Metadata.Namespace == ""
+	}
+	for _, item := range d.Items {
+		unnamed = item.namespaces(add) || unnamed
+	}
+	return unnamed
 }

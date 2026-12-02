@@ -153,6 +153,10 @@ func TestManifestNamespaces(t *testing.T) {
 		{"duplicates collapse", "metadata: {namespace: a}\n---\nmetadata: {namespace: b}\n---\nmetadata: {namespace: a}\n", []string{"a", "b"}, false},
 		{"invalid yaml", "metadata: [\n", nil, true},
 		{"empty", "", nil, true},
+		{"List items", "kind: List\nitems:\n- metadata: {namespace: a}\n- metadata: {name: x}\n", []string{"a"}, true},
+		{"nested List", "kind: List\nitems:\n- kind: PodList\n  items:\n  - metadata: {namespace: b}\n", []string{"b"}, false},
+		{"empty List names nothing", "kind: List\nitems: []\n", nil, true},
+		{"items on a non-List are not objects", "kind: Widget\nmetadata: {namespace: a}\nitems:\n- metadata: {namespace: b}\n", []string{"a"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -257,7 +261,8 @@ func TestParseAccessRequests_EveryResource(t *testing.T) {
 }
 
 func TestAccessRequests_StdinManifests(t *testing.T) {
-	const prod = "metadata:\n  name: x\n  namespace: prod\n"
+	const prod = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: x, namespace: prod}\n"
+	const list = "kind: List\nitems:\n- kind: Secret\n  metadata: {name: prodsec, namespace: prod}\n"
 	tests := []struct {
 		name    string
 		command []string
@@ -265,11 +270,30 @@ func TestAccessRequests_StdinManifests(t *testing.T) {
 		want    []string
 	}{
 		{"apply", []string{"apply", "-f", "-"}, prod, []string{"prod"}},
+		{"-f=-", []string{"apply", "-f=-"}, prod, []string{"prod"}},
+		{"-f-", []string{"apply", "-f-"}, prod, []string{"prod"}},
+		{"--filename -", []string{"apply", "--filename", "-"}, prod, []string{"prod"}},
+		{"--filename=-", []string{"apply", "--filename=-"}, prod, []string{"prod"}},
+		{"short cluster", []string{"apply", "-Rf", "-"}, prod, []string{"prod"}},
 		{"get reads the manifest's namespace", []string{"get", "-f", "-"}, prod, []string{"prod"}},
 		{"label", []string{"label", "-f", "-", "x=y"}, prod, []string{"prod"}},
 		{"diff", []string{"diff", "-f", "-"}, prod, []string{"prod"}},
 		{"unnamed keeps the flag namespace", []string{"describe", "-f", "-", "-n", "dev"}, "metadata: {name: x}\n", []string{"dev"}},
+		{"named and unnamed", []string{"apply", "-f", "-", "-n", "dev"}, prod + "---\nmetadata: {name: y}\n", []string{"dev", "prod"}},
 		{"no stdin", []string{"get", "pods", "-n", "dev"}, "", []string{"dev"}},
+		// kubectl ignores stdin unless the command reads it with -f -
+		{"get ignores stdin", []string{"get", "secrets", "-n", "kube-system", "-o", "yaml"}, prod, []string{"kube-system"}},
+		{"delete ignores stdin", []string{"delete", "secret", "x", "-n", "kube-system"}, prod, []string{"kube-system"}},
+		{"exec ignores stdin", []string{"exec", "web", "-n", "kube-system", "-i", "--", "sh"}, prod, []string{"kube-system"}},
+		{"-f after a real -- is no flag", []string{"get", "pods", "-n", "kube-system", "--", "-f", "-"}, prod, []string{"kube-system"}},
+		{"exec -f - after --", []string{"exec", "web", "-n", "kube-system", "-i", "--", "kubectl", "apply", "-f", "-"}, prod, []string{"kube-system"}},
+		{"-f taken as -l's value", []string{"get", "secrets", "-n", "kube-system", "-l", "-f", "-"}, prod, []string{"kube-system"}},
+		{"logs -f is follow", []string{"logs", "-f", "-", "-n", "kube-system"}, prod, []string{"kube-system"}},
+		// an unknown flag may take -f as its value: both readings are checked
+		{"-f maybe a flag's value", []string{"get", "secrets", "-n", "kube-system", "--frob", "-f", "-"}, prod, []string{"kube-system", "prod"}},
+		// a List's items name their namespaces
+		{"get a List", []string{"get", "-f", "-"}, list, []string{"prod"}},
+		{"apply a List", []string{"apply", "-f", "-"}, list, []string{"prod"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
