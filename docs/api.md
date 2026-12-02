@@ -5,17 +5,25 @@ the production install, `http://localhost:8080` in the quick start). All `/api/v
 require a `Authorization: Bearer <access_token>` header; `/api/v1/admin/*` also
 requires the kbridge admin account (`is_admin`, the account seeded from
 `auth.admin_*`); the policy's `admin` role does not open it, and anyone else
-gets `403` `{"error":"admin role required"}`. Tokens come from `POST /auth/login`.
+gets `403`
+`{"error":"only the kbridge admin account can do this: sign in as it (auth.admin_email) with its password","kind":"denied"}`.
+Tokens come from `POST /auth/login`.
 A token user (an AI agent or a CI job) sends its user token (`kbu_…`) in the
 same header instead; it gets `403` from `/api/v1/admin/*` and from
 `/api/v1/auth/logout` and `/api/v1/auth/change-password`, which are for
 password sign-in. A connector token in the header is refused with `401`
 `{"error":"this is a connector token: it connects a cluster and cannot be used to sign in","kind":"unauthenticated"}`;
 any other bad token gets `401` `{"error":"invalid or expired token","kind":"unauthenticated"}`,
-whatever the reason.
+whatever the reason. A session's account is read on every request: a session
+whose account was deleted or disabled is refused with that same `401` at
+once, and the admin flag is the account's current one. Sessions and streams
+already open are not closed; they end on their own.
+
+Every `/auth/*` and `/api/v1/*` response, refusals included, carries
+`Cache-Control: no-store`.
 
 **Error kinds.** The auth endpoints, the cluster endpoints below and the
-`admin role required` refusal answer an error with
+admin-account refusal answer an error with
 `{"error":"<message>","kind":"<kind>"}`. `kind` is one of `usage` (400),
 `unauthenticated` (401), `denied` (a policy refusal, 403), `refused` (a
 command or flag kubectl v1.31 does not have, an argument, a manifest or a
@@ -49,7 +57,9 @@ Body: `{"refresh_token"}`, at most 1 MiB. Invalidates the refresh token.
 
 ### `POST /api/v1/auth/change-password`
 Body: `{"current_password","new_password"}`, at most 1 MiB. Changes the caller's password.
-`new_password` must be at least 12 characters, else `400`.
+`new_password` must be at least 12 characters and not only spaces, else `400`.
+A wrong `current_password` is `401`
+`{"error":"the current password is wrong: nothing was changed","kind":"unauthenticated"}`.
 
 ## Account
 
@@ -256,7 +266,9 @@ needed, registers) the cluster and returns the token **once**:
 `{id, token, cluster_name, token_prefix, expires_at, created_at}`.
 `expires_in_days` of `0` or omitted means the token never expires
 (`expires_at` is left out); otherwise it is 1 to 3650, and a negative or
-larger value is a `400`.
+larger value is a `400`. A new cluster name must be a DNS label, else `400`
+`{"error":"cluster name must be 1-63 lowercase letters, digits and '-', starting and ending with a letter or digit, such as prod-us-east"}`;
+a cluster that already exists keeps getting tokens under its name.
 
 ### `GET /api/v1/admin/connector-tokens[?cluster=<name>]`
 Lists token metadata (never the secret).
@@ -296,7 +308,11 @@ its first token **once**: `{…user, sign_in: "token", token, token_prefix,
 token_expires_at}`. A `password` with `token`, or `expires_in_days` without
 it, is a `400`.
 
-`409` on duplicate email.
+The email is stored trimmed and lower-cased, and compared ignoring case:
+`DEV@Example.com` beside `dev@example.com` is `409`
+`{"error":"email already in use"}`. A value that is not a bare address with a
+dotted domain is `400` `{"error":"email must look like name@example.com"}`; a
+password of only spaces is `400` `{"error":"password cannot be only spaces"}`.
 
 ### `POST /api/v1/admin/users/{id}/token`
 Body: `{"expires_in_days?","grace_hours?"}`. Issues a token user a new token
@@ -325,11 +341,20 @@ unknown user. Issue a new one with `POST` on the same path.
 
 ### `PUT /api/v1/admin/users/{id}`
 Body: any of `{"name","is_active","password"}`. A `password` must be at least
-12 characters, else `400`. `404` if not found. `is_admin`
-is not settable; only the seeded admin account has it.
+12 characters and not only spaces, else `400`. `404` if not found. `is_admin`
+is not settable; only the seeded admin account has it. `is_active: false` is
+`409` for an account whose loss would lock admins out (below); renaming it
+or changing its password works.
 
 ### `DELETE /api/v1/admin/users/{id}`
-Deletes the user. Idempotent: `200` for an id that is already gone.
+Deletes the user. Idempotent: `200` for an id that is already gone. The
+user's sessions are refused from its next request. `409` when deleting would
+lock admins out:
+
+- the seeded admin (`auth.admin_email`, any case):
+  `{"error":"<email> is the seeded admin account and cannot be deleted or disabled; change its password instead"}`;
+- the last active admin:
+  `{"error":"<email> is the last active admin account; deleting or disabling it would lock every admin out"}`.
 
 ## Admin — clusters
 
@@ -342,9 +367,15 @@ Every known cluster, sorted by name. Returns:
   "status": "connected",
   "last_heartbeat": "<RFC3339 of the connector's last heartbeat; null when no connector is registered>",
   "ever_connected": true,
+  "token_revoked": true,
   "created_at": "<RFC3339>"
 } ] }
 ```
+
+`token_revoked` is present, `true`, when the cluster's connector was
+disconnected because its token was revoked; `last_heartbeat` then keeps that
+connector's last heartbeat. Both last until a connector registers again or
+the control plane restarts.
 
 `status` follows the same rule as `GET /api/v1/clusters`. `ever_connected` is
 false until a connector first registers, so `disconnected` with
