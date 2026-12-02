@@ -43,7 +43,9 @@ curl -fsSL "${base}/${archive}" -o "${tmp}/${archive}" || fail "download failed"
 curl -fsSL "${base}/checksums.txt" -o "${tmp}/checksums.txt" || fail "checksums download failed"
 
 echo "Verifying checksum ..."
-( cd "$tmp" && grep " ${archive}\$" checksums.txt | sha256sum -c - ) || fail "checksum verification failed"
+sha="sha256sum"; command -v sha256sum >/dev/null 2>&1 || sha="shasum -a 256"  # macOS has only shasum
+# shellcheck disable=SC2086 # $sha is a command and its flags
+( cd "$tmp" && grep " ${archive}\$" checksums.txt | $sha -c - ) || fail "checksum verification failed"
 
 tar -xzf "${tmp}/${archive}" -C "$tmp" kb || fail "extract failed"
 
