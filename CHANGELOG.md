@@ -157,9 +157,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     says to write the flag as `--flag=value`. kbridge now knows kubectl's
     common value flags (`--timeout`, `--sort-by`, `--field-selector`,
     `--for`, `--replicas`, `--to-revision`, `--revision`, `--chunk-size`,
-    `--type`, `--patch`, `--subresource`, and `-p` for `patch`) and boolean
-    flags (`--all`, `--no-headers`, `--show-kind`, `--show-labels`,
-    `--watch`, `--ignore-not-found`, `--expose`, `--resolve`).
+    `--type`, `--patch`, `--subresource`, `--grace-period`,
+    `--current-replicas`, and `-p` for `patch`) and boolean flags (`--all`,
+    `--no-headers`, `--show-kind`, `--show-labels`, `--watch`,
+    `--ignore-not-found`, `--expose`, `--resolve`, `--force`).
   - The object a `--from` value names (`set env`, `create job`) is checked.
   - `get --raw`, any verb's `--raw`, reached any API path whatever the
     namespace; `create token` returned a service account token, a cluster
