@@ -255,11 +255,16 @@ func (u *agentUser) testWhoami(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &me); code != 0 || err != nil {
 		t.Fatalf("whoami: exit %d, err %v, stdout %q, stderr %q", code, err, stdout, stderr)
 	}
-	// The policy binds viewer (every cluster, every namespace) and developer.
+	// The policy binds developer (read-write in e2e-dev, listed first) and
+	// viewer (read-only in every namespace), both on every cluster.
+	var access []string
+	for _, a := range me.Access {
+		access = append(access, a.Cluster+"/"+strings.Join(a.Namespaces, ",")+"/"+a.Level)
+	}
 	if me.Email != u.email || me.SignIn != "token" || me.DefaultRole || me.Expires == "" ||
-		strings.Join(me.Roles, ",") != "viewer,developer" || len(me.Access) == 0 ||
-		me.Access[0].Cluster != "*" || strings.Join(me.Access[0].Namespaces, ",") != "*" {
-		t.Errorf("whoami does not match the policy (roles viewer and developer on every cluster): %s", stdout)
+		strings.Join(me.Roles, ",") != "viewer,developer" ||
+		strings.Join(access, " ") != "*/"+devNamespace+"/read-write */*/read-only" {
+		t.Errorf("whoami does not match the policy (developer read-write in %s, viewer read-only everywhere): %s", devNamespace, stdout)
 	}
 }
 
