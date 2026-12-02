@@ -155,7 +155,18 @@ type Connector struct {
 	// because taking the cluster back replaces it (see replacedC).
 	replaced   chan struct{}
 	isReplaced bool
+	// commands holds a cancel for each running one-shot command, by request id,
+	// for the control plane to stop one whose client went away. cmdSlots bounds
+	// how many run at once; cmdWG waits for them at shutdown.
+	commands *sessionCancels
+	cmdSlots chan struct{}
+	cmdWG    sync.WaitGroup
 }
+
+// maxConcurrentCommands bounds the one-shot commands a connector runs side by
+// side: enough that one user's slow command does not hold the others, few
+// enough that kubectl processes cannot pile up on the connector pod.
+const maxConcurrentCommands = 4
 
 // New creates a new connector with the given configuration.
 func New(cfg *Config) *Connector {
@@ -165,6 +176,8 @@ func New(cfg *Config) *Connector {
 		stopCh:    make(chan struct{}),
 		stoppedCh: make(chan struct{}),
 		replaced:  make(chan struct{}),
+		commands:  newSessionCancels(),
+		cmdSlots:  make(chan struct{}, maxConcurrentCommands),
 	}
 }
 
@@ -591,6 +604,7 @@ func (a *Connector) reconnect(ctx context.Context) error {
 func (a *Connector) runCommandPollLoop(ctx, cmdCtx context.Context) error {
 	ticker := time.NewTicker(DefaultPollInterval)
 	defer ticker.Stop()
+	defer a.cmdWG.Wait() // a stopping connector reports its running commands first
 
 	for {
 		select {
@@ -637,12 +651,30 @@ func (a *Connector) pollAndExecuteCommands(ctx, cmdCtx context.Context) error {
 		return a.replacedFor(err, connectorID)
 	}
 
-	// Execute each command
+	// Run each command beside the others, waiting for a slot when all are taken.
 	for _, cmd := range resp.Commands {
 		log.Printf("Executing command %s: %v", cmd.RequestId, cmd.Command)
-		a.executeAndSubmit(cmdCtx, cmd)
+		a.cmdSlots <- struct{}{}
+		a.cmdWG.Add(1)
+		go func(cmd *connectorpb.CommandRequest) {
+			defer func() { <-a.cmdSlots; a.cmdWG.Done() }()
+			a.executeAndSubmit(cmdCtx, cmd)
+		}(cmd)
 	}
 	return nil
+}
+
+// runCommand runs a one-shot command until it ends, times out, or the control
+// plane cancels it (a CancelStream naming its request id), which kills kubectl.
+func (a *Connector) runCommand(ctx context.Context, cmd *connectorpb.CommandRequest) *CommandResult {
+	timeout := time.Duration(cmd.TimeoutSeconds) * time.Second
+	if timeout == 0 {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	a.commands.add(cmd.GetRequestId(), cancel, nil, nil)
+	defer a.commands.cancel(cmd.GetRequestId())
+	return a.executor.ExecuteWithStdin(ctx, Identity{User: cmd.GetIdentity().GetUser(), RequestID: cmd.GetRequestId()}, cmd.Command, cmd.Namespace, timeout, cmd.Stdin)
 }
 
 // executeAndSubmit executes a command under ctx and submits the result to
@@ -652,14 +684,7 @@ func (a *Connector) pollAndExecuteCommands(ctx, cmdCtx context.Context) error {
 // SIGKILL comes first, the control plane fails the command when the connector's
 // stream closes. Only a revoked token cancels ctx and kills the command.
 func (a *Connector) executeAndSubmit(ctx context.Context, cmd *connectorpb.CommandRequest) {
-	// Determine timeout
-	timeout := time.Duration(cmd.TimeoutSeconds) * time.Second
-	if timeout == 0 {
-		timeout = 30 * time.Second
-	}
-
-	// Execute the kubectl command with optional stdin
-	result := a.executor.ExecuteWithStdin(ctx, Identity{User: cmd.GetIdentity().GetUser(), RequestID: cmd.GetRequestId()}, cmd.Command, cmd.Namespace, timeout, cmd.Stdin)
+	result := a.runCommand(ctx, cmd)
 
 	// Build result request
 	submitReq := &connectorpb.SubmitCommandResultRequest{

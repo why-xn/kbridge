@@ -38,6 +38,10 @@ type mockConnectorService struct {
 	lastConnectorToken string
 	lastCapabilities   []string
 	lastProtected      []string
+	// commands are handed out by the first poll; submitted, when set, receives
+	// each result's request id.
+	commands  []*connectorpb.CommandRequest
+	submitted chan string
 }
 
 func (m *mockConnectorService) Register(ctx context.Context, req *connectorpb.RegisterRequest) (*connectorpb.RegisterResponse, error) {
@@ -83,7 +87,9 @@ func (m *mockConnectorService) GetPendingCommands(ctx context.Context, req *conn
 	if m.pollCode != codes.OK {
 		return nil, status.Error(m.pollCode, "refused")
 	}
-	return &connectorpb.GetPendingCommandsResponse{}, nil
+	cmds := m.commands
+	m.commands = nil
+	return &connectorpb.GetPendingCommandsResponse{Commands: cmds}, nil
 }
 
 func startMockServer(t *testing.T, svc *mockConnectorService) (string, func()) {

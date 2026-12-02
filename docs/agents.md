@@ -255,9 +255,12 @@ Other messages you will see:
 - **A one-shot command that times out or is refused returns only the error.**
   Output kubectl printed before that is not returned.
 - **`KBRIDGE_TIMEOUT`** (a duration from `1s` to `5m`, default `5m`) bounds
-  one-shot commands only. Streams have no deadline. One-shot commands on a
-  cluster run one at a time, so a long one delays every other user's; run
-  anything slow with `kb exec -i`.
+  one-shot commands only. Streams have no deadline. A cluster runs at most 4
+  one-shot commands at once, from all users together, so run anything slow
+  with `kb exec -i`. Killing `kb` stops its command on the connector, but not
+  a process that command started in a container: `kb exec web -- sleep 600`
+  leaves `sleep` running after a timeout or a kill. See
+  [cli.md](cli.md#kb-args-explicit-kb-kubectl--kb-k-).
 
 ### No terminal
 

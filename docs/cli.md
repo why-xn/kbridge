@@ -184,11 +184,14 @@ it ends, kubectl's stdout on stdout and its stderr (warnings,
 `kb get pods -o json 2>/dev/null | jq` reads clean JSON. It may run for up to 5 minutes, or for `KBRIDGE_TIMEOUT` (`1s` to
 `5m`); then the connector stops it and `kb` prints
 `Error: command execution timed out` and exits 15 (`kb admin audit` shows it
-as `timeout`). Output it printed before that is not shown. A process it
-started in a container may keep running.
-The connector runs one-shot commands for a cluster one at a
-time, so while one runs, every other user's one-shot command on that cluster
-waits. Stopping `kb` (Ctrl-C) does not stop the command on the connector. Run
+as `timeout`). Output it printed before that is not shown.
+Stopping `kb` (Ctrl-C, or a harness killing it) stops the command too: the
+control plane tells the connector, which kills its kubectl, and the audit log
+shows it as `canceled`. A process the command started in a container keeps
+running after its `kubectl exec` ends, at a timeout too: Kubernetes does not
+stop it. The connector runs up to 4 one-shot commands for a cluster at once;
+a fifth, from any user, waits until one ends (a connector before v0.4.0 runs
+one at a time and lets a stopped command run to its timeout). Run
 anything that may not end quickly, such as a `sleep`, a migration or a
 `tail -f`, with `kb exec -i`. `kb attach` without `-i` or `-t` would never end,
 so it is refused (exit 13) with

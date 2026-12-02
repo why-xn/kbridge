@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -295,4 +296,34 @@ func TestReservedNamespace_IsRefusedBeforePolicy(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A one-shot command whose client went away is cancelled on the connector, so
+// its kubectl stops and the cluster's other commands do not wait behind it.
+func TestOneShot_ClientGoneCancelsOnConnector(t *testing.T) {
+	f := newRouteFixture(t, teamAPods)
+	sender := &fakeSender{}
+	f.sm.RegisterConnectorStream("a1", sender)
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/clusters/prod/exec", bytes.NewReader(execBody("", "get", "pods")))
+	req.Header.Set("Authorization", "Bearer "+f.token)
+	req.Header.Set("Content-Type", "application/json")
+	done := make(chan struct{})
+	go func() { f.srv.Handler().ServeHTTP(httptest.NewRecorder(), req); close(done) }()
+	var id string
+	for id == "" {
+		if pending := f.queue.GetPendingForConnector("a1"); len(pending) > 0 {
+			id = pending[0].RequestID
+		}
+		time.Sleep(time.Millisecond)
+	}
+	f.queue.MarkRunning(id)
+	cancel()
+	<-done
+	for _, m := range sender.sentMessages() {
+		if m.GetCancel().GetSessionId() == id {
+			return
+		}
+	}
+	t.Errorf("sent %v, want a cancel for command %s", sender.sentMessages(), id)
 }

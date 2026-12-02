@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -368,10 +369,10 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 	defer s.commandQueue.Remove(requestID)
 
 	if err != nil {
-		log.Printf("Command %s timed out or failed: %v", requestID, err)
-		dur := time.Since(start).Milliseconds()
-		s.recordExecAudit(c, clusterName, req, AuditStatusTimeout, nil, &dur, "command execution timed out")
-		respondError(c, http.StatusGatewayTimeout, KindTimeout, "command execution timed out")
+		// The connector stops its kubectl, so the command does not hold the cluster's
+		// queue after nobody waits for it.
+		s.sessions.CancelCommand(connector.ID, requestID)
+		s.recordUnanswered(c, clusterName, req, time.Since(start).Milliseconds())
 		return
 	}
 
@@ -397,6 +398,18 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, response)
+}
+
+// recordUnanswered audits and answers a one-shot command nobody waits for any
+// more: its client went away (canceled), or it outlived its timeout.
+func (s *HTTPServer) recordUnanswered(c *gin.Context, cluster string, req ExecRequest, durationMs int64) {
+	if errors.Is(c.Request.Context().Err(), context.Canceled) {
+		s.recordExecAudit(c, cluster, req, AuditStatusCanceled, nil, &durationMs, "the client went away")
+		return
+	}
+	log.Printf("Command on cluster %s timed out", cluster)
+	s.recordExecAudit(c, cluster, req, AuditStatusTimeout, nil, &durationMs, "command execution timed out")
+	respondError(c, http.StatusGatewayTimeout, KindTimeout, "command execution timed out")
 }
 
 // respondUnfinished answers and audits a command the connector killed at its

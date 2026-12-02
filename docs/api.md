@@ -117,11 +117,13 @@ and `stderr` its stderr, omitted when empty:
 A control plane before v0.4.0 has no `stderr` and puts both in `output`. A
 `200` whose `error` is set also carries
 `kind` (`unavailable`, or `cluster_unavailable` when the connector went away
-during the command). The cluster's connector runs these one-shot
-commands one at a time, so a long command (for example `exec ... -- sleep 60`)
-delays every other one-shot command on that cluster until it ends; interactive
-exec and attach, `logs -f`, `get -w` and port-forward use the connector's stream and are not
-delayed. Status codes:
+during the command). The cluster's connector runs up to 4 of these
+one-shot commands at once, so four long commands (for example
+`exec ... -- sleep 60`) delay every other one-shot command on that cluster
+until one ends; interactive exec and attach, `logs -f`, `get -w` and
+port-forward use the connector's stream and are not delayed. A client that
+disconnects stops its command: the connector kills its kubectl, and the
+attempt is audited as `canceled`. Status codes:
 
 | Code | Meaning |
 |------|---------|

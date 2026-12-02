@@ -473,10 +473,11 @@ node vanished, keepalive pings (every 5 s, 5 s to answer) close it within
 about 10 s. A connector that is still alive reconnects and its next heartbeat
 shows it `connected` again.
 
-The connector runs one-shot commands (`get`, `apply`, `exec` without `-it`, ...)
-one at a time, so a long one delays the others on the same cluster, for every
-user, until it ends. Interactive exec, `logs -f`, `get -w` and `port-forward`
-run on the connector's stream and are not delayed.
+The connector runs up to 4 one-shot commands (`get`, `apply`, `exec` without
+`-it`, ...) at once; a fifth, from any user, waits until one ends. A command
+whose client went away is stopped on the connector. Interactive exec and
+attach, `logs -f`, `get -w` and `port-forward` run on the connector's stream
+and are not delayed.
 
 View connector logs:
 
