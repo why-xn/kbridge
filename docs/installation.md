@@ -56,14 +56,13 @@ terminal):
 kubectl -n kbridge port-forward svc/kbridge-control-plane 8080:8080
 ```
 
-Log in as the seeded admin (`auth.adminEmail`, default `admin@kbridge.local`,
-with the password from step 1), then create one token per cluster:
+Log in as the seeded admin, then create one token per cluster. `kb login`
+asks for the control plane URL (`http://localhost:8080`), the email
+(`auth.adminEmail`, default `admin@kbridge.local`) and the password from
+step 1:
 
 ```bash
 kb login
-# Control plane URL: http://localhost:8080
-# Email: admin@kbridge.local
-# Password: <admin password from step 1>
 kb admin connector-tokens create --cluster prod-us-east
 # Connector token for cluster "prod-us-east" created.
 #
@@ -124,26 +123,24 @@ kb admin users create --email dev@example.com --name Dev --password <pw>
 
 The password needs at least 12 characters.
 
-Log in as them and try to delete a pod:
+Log in as them (`kb login` asks for the email, `dev@example.com`, and the
+password) and try to delete a pod:
 
 ```bash
 kb logout
 kb login
-# Email: dev@example.com
-# Password: <pw>
 kb clusters use prod-us-east
 kb delete pod x -n kube-system
 # Error: permission denied: delete pods in namespace "kube-system" on cluster "prod-us-east" is not allowed for dev@example.com; ask a kbridge admin to extend your role
 ```
 
 kbridge refused it at the control plane, so it never reached the cluster.
-Log back in as the admin and find the attempt in the audit log:
+Log back in as the admin (`admin@kbridge.local` and the password from step
+1) and find the attempt in the audit log:
 
 ```bash
 kb logout
 kb login
-# Email: admin@kbridge.local
-# Password: <admin password from step 1>
 kb admin audit --status denied
 # TIME                  USER             CLUSTER       STATUS  EXIT  COMMAND
 # 2026-11-19T04:17:38Z  dev@example.com  prod-us-east  denied  -     delete pod x -n kube-system
@@ -272,19 +269,22 @@ sed -e 's#path: kbridge.db#path: /home/kbridge/kbridge.db#' \
     -e 's#connector_token: "dev-token"#connector_token: ""#' \
     configs/control-plane.yaml > control-plane.docker.yaml
 docker volume create kbridge-data
-docker run -p 8080:8080 -p 9090:9090 \
+docker run -d --name kbridge-control-plane -p 8080:8080 -p 9090:9090 \
   -e KBRIDGE_JWT_SECRET="$(openssl rand -hex 32)" \
   -e KBRIDGE_ADMIN_PASSWORD="$(openssl rand -hex 16 | tee admin-password.txt)" \
   -v kbridge-data:/home/kbridge \
   -v "$PWD/control-plane.docker.yaml:/etc/kbridge/control-plane.yaml:ro" \
   -v "$PWD/configs/rbac.yaml:/etc/kbridge/rbac.yaml:ro" \
   ghcr.io/why-xn/kbridge-control-plane:v0.4.0-alpha.1
+sleep 3
 curl http://localhost:8080/health   # {"status":"healthy","version":"v0.4.0-alpha.1"}
 ```
 
 Sign in as `admin@kbridge.local` with the password saved in
 `admin-password.txt`. Setting the variable on a later start does not reset the
-password, because the admin already exists.
+password, because the admin already exists. `docker logs kbridge-control-plane`
+shows the log; `docker rm -f kbridge-control-plane` stops it and keeps the
+`kbridge-data` volume.
 
 Use the tag from `make docker` in place of the published image to run a local
 build.
@@ -321,7 +321,7 @@ deployment) and use the cluster the example config names:
 ./bin/kb get pods -A
 ```
 
-The admin can also open the read-only console at `http://localhost:8080/`.
+The admin can also open the [admin console](console.md) at `http://localhost:8080/`.
 
 ## Connector chart values
 
