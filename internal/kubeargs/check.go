@@ -61,12 +61,15 @@ func outputFileErr(flag, val string) error {
 // A "--" a flag could take as its value is refused for every verb, since the policy reads the
 // namespace only before a real "--". A real "--" ends the check only for a container-command verb.
 func Check(args []string) error {
-	verb, err := verbOf(args)
+	verb, at, err := verbOf(args)
 	if err != nil {
 		return err
 	}
 	if refusedVerbs[verb] {
 		return fmt.Errorf("kubectl %s is not supported through kbridge", verb)
+	}
+	if err := checkSubcommand(verb, args[at+1:]); err != nil {
+		return err
 	}
 	for i, tok := range args {
 		if tok == "--" {
@@ -87,20 +90,58 @@ func Check(args []string) error {
 
 // verbOf returns the first positional token, skipping flags and their values the way cobra does,
 // and refuses a flag before it that cobra would let swallow the verb.
-func verbOf(args []string) (string, error) {
+func verbOf(args []string) (string, int, error) {
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		switch {
 		case !strings.HasPrefix(tok, "-"):
-			return tok, nil
+			return tok, i, nil
 		case tok == "--" || strings.Contains(tok, "=") || slices.Contains(globalBoolFlags, tok):
 		case takesNext(tok):
 			i++
 		case strings.HasPrefix(tok, "--"):
-			return "", fmt.Errorf("flag %s must come after the command or be written as %s=<value>", tok, tok)
+			return "", 0, fmt.Errorf("flag %s must come after the command or be written as %s=<value>", tok, tok)
 		}
 	}
-	return "", nil
+	return "", len(args), nil
+}
+
+// refusedSubcommands act past kbridge's policy: create token returns a cluster credential, and
+// cluster-info dump reads objects and logs across namespaces.
+var refusedSubcommands = map[string]map[string]string{
+	"create": {"token": "it returns a service account token, a cluster credential, and kbridge never hands a user one"},
+	"cluster-info": {"dump": "it reads objects and logs across namespaces, past kbridge's policy; " +
+		"use kb get, kb describe or kb logs on what you need"},
+}
+
+// checkSubcommand refuses a refused subcommand of verb wherever cobra could find it in rest.
+func checkSubcommand(verb string, rest []string) error {
+	for sub, why := range refusedSubcommands[verb] {
+		if maySubcommand(rest, sub) {
+			return fmt.Errorf("kubectl %s %s is not supported through kbridge: %s", verb, sub, why)
+		}
+	}
+	return nil
+}
+
+// maySubcommand reports whether sub may be the subcommand in rest: the first word that is not a
+// flag's value. Any word right after a flag written without "=" may be its value, so the search
+// goes on past it: this fails closed.
+func maySubcommand(rest []string, sub string) bool {
+	maybeValue := false
+	for _, tok := range rest {
+		switch {
+		case strings.HasPrefix(tok, "-"):
+			maybeValue = !strings.Contains(tok, "=") && !IsBoolFlag(tok)
+		case tok == sub:
+			return true
+		case !maybeValue:
+			return false
+		default:
+			maybeValue = false
+		}
+	}
+	return false
 }
 
 // checkTerminator refuses a "--" that the flag just before it would take as its value.
@@ -178,6 +219,9 @@ func checkLongFlag(tok, next string) error {
 		return fileErr(name)
 	case name == "--filename":
 		return checkFilename(val)
+	case name == "--raw":
+		return fmt.Errorf("flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; " +
+			"use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'")
 	case name == "--output" && strings.Contains(val, "-file="):
 		return outputFileErr(name, val)
 	}

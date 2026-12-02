@@ -18,6 +18,9 @@ const (
 	verbMsg = "kubectl %s is not supported through kbridge"
 	termMsg = "flag %s must be written as %s=<value> before --"
 	leadMsg = "flag %s must come after the command or be written as %s=<value>"
+	rawMsg  = "flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'"
+	tokMsg  = "kubectl create token is not supported through kbridge: it returns a service account token, a cluster credential, and kbridge never hands a user one"
+	dumpMsg = "kubectl cluster-info dump is not supported through kbridge: it reads objects and logs across namespaces, past kbridge's policy; use kb get, kb describe or kb logs on what you need"
 )
 
 func sprintf(f string, a ...any) string { return fmt.Sprintf(f, a...) }
@@ -77,6 +80,17 @@ func TestCheck(t *testing.T) {
 		{"--unknown-flag get pods", lead("--unknown-flag")},
 		{"-p 8001 proxy", sprintf(verbMsg, "proxy")},
 		{"-c 5 cp /var/run/kbridge/sa/token default/x:/tmp/t", sprintf(verbMsg, "cp")},
+		{"get --raw /api/v1/namespaces/prod/secrets", rawMsg},
+		{"get --raw=/api/v1/namespaces/prod/secrets", rawMsg},
+		{"create --raw /api/v1/namespaces/prod/serviceaccounts/default/token -f -", rawMsg},
+		{"delete --raw /api/v1/namespaces/prod/pods/x", rawMsg},
+		{"create token default", tokMsg},
+		{"create -n dev token default", tokMsg},
+		{"create --field-manager x token default", tokMsg},
+		{"create --dry-run=client token default", tokMsg},
+		{"cluster-info dump", dumpMsg},
+		{"cluster-info dump --namespaces prod", dumpMsg},
+		{"-n dev cluster-info dump", dumpMsg},
 	}
 	for _, tc := range refused {
 		err := Check(strings.Fields(tc.args))
@@ -97,6 +111,8 @@ func TestCheck(t *testing.T) {
 		"get pods -- name",
 		"get pods -n team-a -- -n kube-system", "create job j --image=busybox -- date",
 		"--namespace dev get pods", "--warnings-as-errors get pods", "get pods --retries 5",
+		"cluster-info", "create secret generic token --from-literal=a=b", "create sa token",
+		"get secret token", "create configmap dump",
 	}
 	for _, a := range allowed {
 		if err := Check(strings.Fields(a)); err != nil {
@@ -113,6 +129,7 @@ func TestCheck_KnowsPinnedKubectlFlags(t *testing.T) {
 	known := slices.Concat(connectionFlags, fileFlags, []string{"-f", "--filename"}, benignFlags)
 	re := regexp.MustCompile(`--[a-z0-9-]+`)
 	assertBoolFlagsBoolean(t, bin)
+	assertCommonFlagArity(t, bin)
 	for _, sub := range [][]string{{"options"}, {"apply", "--help"}} {
 		out, err := exec.Command(bin, sub...).CombinedOutput()
 		if err != nil {
@@ -158,7 +175,7 @@ func assertValueOptionsSkipped(t *testing.T, options string) {
 			t.Errorf("global value option %s is not in globalValueFlags", m[2])
 		}
 		for _, name := range []string{m[1], m[2]} {
-			if verb, _ := verbOf([]string{name, "VALUE", "get"}); name != "" && verb != "get" {
+			if verb, _, _ := verbOf([]string{name, "VALUE", "get"}); name != "" && verb != "get" {
 				t.Errorf("verbOf does not skip the value of %s", name)
 			}
 		}
@@ -182,6 +199,30 @@ func assertBoolFlagsBoolean(t *testing.T, bin string) {
 		for _, f := range flags {
 			if !slices.Contains(bools, f) {
 				t.Errorf("kubectl %s: flag %s is not boolean", verb, f)
+			}
+		}
+	}
+}
+
+// arityVerbs are the commands whose help assertCommonFlagArity reads.
+var arityVerbs = [][]string{{"get"}, {"describe"}, {"delete"}, {"wait"}, {"scale"}, {"patch"}, {"label"},
+	{"annotate"}, {"apply"}, {"edit"}, {"expose"}, {"autoscale"}, {"run"}, {"debug"}, {"drain"}, {"logs"},
+	{"rollout", "status"}, {"rollout", "undo"}, {"rollout", "history"}, {"rollout", "restart"},
+	{"set", "env"}, {"set", "image"}, {"top", "pod"}, {"top", "node"}, {"create", "deployment"}, {"create", "job"}}
+
+// assertCommonFlagArity fails when a flag in commonBoolFlags takes a value, or one in longValueFlags
+// is boolean, on any verb that has it at the pinned kubectl.
+func assertCommonFlagArity(t *testing.T, bin string) {
+	t.Helper()
+	for _, verb := range arityVerbs {
+		out, err := exec.Command(bin, append(verb, "--help")...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("kubectl %v --help: %v", verb, err)
+		}
+		for _, m := range optionLine.FindAllStringSubmatch(string(out), -1) {
+			isBool := m[3] == "true" || m[3] == "false"
+			if slices.Contains(commonBoolFlags, m[2]) && !isBool || slices.Contains(longValueFlags, m[2]) && isBool {
+				t.Errorf("kubectl %v: flag %s is classified wrongly (help: %s)", verb, m[2], m[3])
 			}
 		}
 	}
