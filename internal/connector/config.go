@@ -129,9 +129,9 @@ func readSecretFile(path string) (string, error) {
 }
 
 // resolveSecrets resolves the connector token from file/env/inline sources.
-// Precedence: KBRIDGE_CONNECTOR_TOKEN_FILE > KBRIDGE_CONNECTOR_TOKEN > CONNECTOR_TOKEN > token_file > inline.
+// Precedence: KBRIDGE_CONNECTOR_TOKEN_FILE > KBRIDGE_CONNECTOR_TOKEN > token_file > inline > CONNECTOR_TOKEN.
+// The legacy CONNECTOR_TOKEN is read last, only when none of the others gives a token.
 func (c *Config) resolveSecrets() error {
-	// Try KBRIDGE_CONNECTOR_TOKEN_FILE first, then KBRIDGE_CONNECTOR_TOKEN, then CONNECTOR_TOKEN, then token_file, then inline.
 	if p := os.Getenv("KBRIDGE_CONNECTOR_TOKEN_FILE"); p != "" {
 		v, err := readSecretFile(p)
 		if err != nil {
