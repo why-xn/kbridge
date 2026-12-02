@@ -11,13 +11,16 @@ repeating it.
 | Environment variable | control plane, connector, CLI | the variables in each table below |
 | Helm value | control plane chart, connector chart | the chart renders the config file from its values; with `auth.existingSecret` or `controlPlane.existingSecret` it also sets the `*_FILE` variables |
 
-Precedence, highest first: environment variable, then config file, then the
-built-in default. For a secret (the JWT secret, the token pepper, the admin
-password, the connector token) the order is the `_FILE` environment variable,
-the plain environment variable, the `*_file` config key, then the inline value.
-A Helm install sets everything through values, which end up in the config
-file; the chart sets no other environment variables. The CLI puts its
-`--cluster` flag above all of these.
+Precedence, highest first:
+
+- **Most settings:** environment variable, then config file, then the
+  built-in default. The CLI puts its `--cluster` flag above all of these.
+- **Secrets** (the JWT secret, the token pepper, the admin password, the
+  connector token): the `_FILE` environment variable, the plain environment
+  variable, the `*_file` config key, then the inline value.
+- **Helm** sets everything through values, which end up in the config file;
+  besides the `*_FILE` variables for an existing Secret, the chart sets no
+  other environment variables.
 
 All components load configuration the same way: `DefaultConfig() →
 LoadConfig(path) → applyEnvOverrides() → Validate()`. A value that fails
@@ -206,17 +209,18 @@ the environment variable, the config file.
 | `insecure_skip_verify` | — | `false` | Skip TLS verification, against a development control plane only |
 | — | `KBRIDGE_TIMEOUT` | `5m` | One-shot command timeout, a duration from `1s` to `5m`; streams have none |
 | — | `KBRIDGE_ERROR_FORMAT` | text | `json`: a failure kbridge produced is one JSON object on stderr; see [exit codes](cli.md#exit-codes) |
-| — | `KUBE_EDITOR`, `EDITOR`, `VISUAL` | `vi` | Editor for `kb edit`, first one set wins; see [cli.md](cli.md#running-commands) |
+| — | `KUBE_EDITOR`, `EDITOR`, `VISUAL` | `vi` | Editor for `kb edit`, first one set wins; see [cli.md](cli.md#editing-kb-edit) |
 | — | `SSL_CERT_FILE` | system roots | On Linux, a CA file to trust for a control plane with a private CA; see [security.md](security.md#4-trust-the-control-planes-ca-on-the-cli-keep-insecure_skip_verify-off) |
 
-With `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE` set, `kb` does not read or write
-the config file at all, so the URL must come from `KBRIDGE_URL` and the
-cluster from `--cluster` or `KBRIDGE_CLUSTER`; `insecure_skip_verify` is not
-read either. An invalid value is a usage error (exit 10) that names the
-variable. `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE` set but empty, or a token
-file that is empty, is exit 11 (`unauthenticated`) naming the variable: a job
-whose secret did not resolve does not fall back to `kb login`. See
-[agents.md](agents.md).
+With `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE` set ([agents.md](agents.md)):
+
+- `kb` does not read or write the config file at all, so the URL must come
+  from `KBRIDGE_URL` and the cluster from `--cluster` or `KBRIDGE_CLUSTER`;
+  `insecure_skip_verify` is not read either.
+- An invalid value is a usage error (exit 10) that names the variable.
+- `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE` set but empty, or a token file that
+  is empty, is exit 11 (`unauthenticated`) naming the variable: a job whose
+  secret did not resolve does not fall back to `kb login`.
 
 ## TLS
 
