@@ -1,3 +1,6 @@
+{{- if gt (int .Values.replicaCount) 1 }}
+{{- fail "replicaCount must be 0 or 1: the control plane keeps its data in one SQLite file, which allows one writer, so a second replica splits the connectors and fails commands at random" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

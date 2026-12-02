@@ -1,3 +1,4 @@
+# One replica only (0 to stop it): the data is one SQLite file, which allows one writer.
 replicaCount: 1
 
 image:
@@ -62,7 +63,8 @@ rbac:
       - subject: admin@kbridge.local
         roles: ["admin"]
 
-# SQLite persistence. For HA, point at an external database instead.
+# SQLite persistence. One replica only: SQLite allows one writer. The claim is
+# kept on helm uninstall (resource-policy keep); delete it by hand to drop the data.
 persistence:
   enabled: true
   size: 1Gi

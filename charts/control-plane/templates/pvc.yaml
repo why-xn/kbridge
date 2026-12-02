@@ -5,6 +5,9 @@ metadata:
   name: {{ include "controlplane.fullname" . }}-data
   labels:
     {{- include "controlplane.labels" . | nindent 4 }}
+  annotations:
+    # Every user, token and audit row lives here: helm uninstall keeps it.
+    helm.sh/resource-policy: keep
 spec:
   accessModes:
     - ReadWriteOnce
