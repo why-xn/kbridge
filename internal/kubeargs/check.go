@@ -114,6 +114,12 @@ func checkTerminator(before []string, verb string) error {
 	return nil
 }
 
+// IsContainerVerb reports whether verb passes the words after a real "--" to a container command.
+// Every other verb takes them as ordinary arguments: kubectl reads them as resources, never as flags.
+func IsContainerVerb(verb string) bool {
+	return containerVerbs[verb]
+}
+
 // EndsFlags reports whether a "--" after before is real: no flag just before it takes it as its value.
 func EndsFlags(before []string, verb string) bool {
 	return checkTerminator(before, verb) == nil

@@ -254,3 +254,11 @@ func TestEndsFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestIsContainerVerb(t *testing.T) {
+	for verb, want := range map[string]bool{"exec": true, "attach": true, "run": true, "debug": true, "get": false, "delete": false, "create": false} {
+		if got := IsContainerVerb(verb); got != want {
+			t.Errorf("IsContainerVerb(%q) = %v, want %v", verb, got, want)
+		}
+	}
+}

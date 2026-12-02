@@ -128,8 +128,10 @@ bindings:
 	if err != nil {
 		t.Fatalf("token: %v", err)
 	}
-	w := execRequest(t, srv, token, []string{"get", "pod/a", "secret/b"})
-	if w.Code != http.StatusForbidden || !bytes.Contains(w.Body.Bytes(), []byte("get secret")) {
-		t.Fatalf("want 403 naming secret, got %d: %s", w.Code, w.Body.String())
+	for _, command := range [][]string{{"get", "pod/a", "secret/b"}, {"get", "pod/a", "--", "secret/b"}} {
+		w := execRequest(t, srv, token, command)
+		if w.Code != http.StatusForbidden || !bytes.Contains(w.Body.Bytes(), []byte("get secret")) {
+			t.Errorf("%v: want 403 naming secret, got %d: %s", command, w.Code, w.Body.String())
+		}
 	}
 }

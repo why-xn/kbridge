@@ -48,7 +48,7 @@ func TestParseAccessRequests_Resources(t *testing.T) {
 		{"rollout type name", []string{"rollout", "restart", "deploy", "web"}, []string{"deployments"}},
 		{"rollout flag value", []string{"rollout", "status", "--timeout", "30s", "deploy/web"}, []string{"deployments"}},
 		{"rollout unknown flag's typed value", []string{"rollout", "restart", "--show-managed-fields", "ds/a", "deploy/b"}, []string{"deployments", "daemonsets"}},
-		{"rollout nothing after --", []string{"rollout", "status", "deploy/web", "--", "secret/x"}, []string{"deployments"}},
+		{"rollout words after --", []string{"rollout", "status", "deploy/web", "--", "secret/x"}, []string{"deployments", "secrets"}},
 		{"rollout unknown subcommand", []string{"rollout", "frobnicate", "deploy/web"}, []string{""}},
 		{"rollout alone", []string{"rollout"}, []string{""}},
 		{"set image", []string{"set", "image", "deploy/web", "app=docker.io/nginx:1"}, []string{"deployments"}},

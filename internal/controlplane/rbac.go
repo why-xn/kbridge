@@ -89,9 +89,9 @@ func parseAccessRequest(cluster string, command []string, fallbackNamespace stri
 // parseAccessRequests derives one AccessRequest per distinct resource a kubectl
 // command (the args after "kubectl") names; see commandResources. The verb is
 // the first token. The namespace comes from the last -n/--namespace, "*" for
-// --all-namespaces/-A, else fallbackNamespace, else "default". Only tokens
-// before a real "--" count: kubectl reads the rest as arguments, so the
-// namespace checked is the one kubectl runs in.
+// --all-namespaces/-A, else fallbackNamespace, else "default". No flag after a
+// real "--" is read, so the namespace checked is the one kubectl runs in; the
+// words after it are resources, except for a container verb's command.
 func parseAccessRequests(cluster string, command []string, fallbackNamespace string) []AccessRequest {
 	req := AccessRequest{Cluster: cluster, Namespace: fallbackNamespace}
 	if req.Namespace == "" {
@@ -130,6 +130,9 @@ func scanArgs(req *AccessRequest, args []string) (w argWords, all bool) {
 		}
 		switch {
 		case a == "--" && kubeargs.EndsFlags(args[:i], req.Verb):
+			if !kubeargs.IsContainerVerb(req.Verb) { // kubectl reads the rest as resources, not flags
+				w.positional = append(w.positional, args[i+1:]...)
+			}
 			return w, all
 		case !strings.HasPrefix(a, "-"):
 			w.positional = append(w.positional, a)
