@@ -144,31 +144,6 @@ func TestParseAccessRequest_AttachedNamespace(t *testing.T) {
 	}
 }
 
-func TestManifestNamespaces(t *testing.T) {
-	tests := []struct {
-		name, stdin string
-		want        []string
-		wantUnnamed bool
-	}{
-		{"one namespaced, one not", "metadata:\n  namespace: team-a\n---\nmetadata:\n  name: x\n", []string{"team-a"}, true},
-		{"duplicates collapse", "metadata: {namespace: a}\n---\nmetadata: {namespace: b}\n---\nmetadata: {namespace: a}\n", []string{"a", "b"}, false},
-		{"invalid yaml checks every namespace", "metadata: [\n", []string{"*"}, true},
-		{"empty", "", nil, true},
-		{"List items", "kind: List\nitems:\n- metadata: {namespace: a}\n- metadata: {name: x}\n", []string{"a"}, true},
-		{"nested List", "kind: List\nitems:\n- kind: PodList\n  items:\n  - metadata: {namespace: b}\n", []string{"b"}, false},
-		{"empty List names nothing", "kind: List\nitems: []\n", nil, true},
-		{"items on any kind are the objects", "kind: Widget\nmetadata: {namespace: a}\nitems:\n- metadata: {namespace: b}\n", []string{"b"}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, unnamed := manifestNamespaces([]byte(tt.stdin))
-			if !reflect.DeepEqual(got, tt.want) || unnamed != tt.wantUnnamed {
-				t.Errorf("got %q unnamed=%v, want %q unnamed=%v", got, unnamed, tt.want, tt.wantUnnamed)
-			}
-		})
-	}
-}
-
 func TestParseAccessRequest_SkipsFlagValues(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -275,45 +250,73 @@ func TestAccessRequests_StdinManifests(t *testing.T) {
 		name    string
 		command []string
 		stdin   string
-		want    []string
+		want    []string // resource@namespace
 	}{
-		{"apply", []string{"apply", "-f", "-"}, prod, []string{"prod"}},
-		{"-f=-", []string{"apply", "-f=-"}, prod, []string{"prod"}},
-		{"-f-", []string{"apply", "-f-"}, prod, []string{"prod"}},
-		{"--filename -", []string{"apply", "--filename", "-"}, prod, []string{"prod"}},
-		{"--filename=-", []string{"apply", "--filename=-"}, prod, []string{"prod"}},
-		{"short cluster", []string{"apply", "-Rf", "-"}, prod, []string{"prod"}},
-		{"get reads the manifest's namespace", []string{"get", "-f", "-"}, prod, []string{"prod"}},
-		{"label", []string{"label", "-f", "-", "x=y"}, prod, []string{"prod"}},
-		{"diff", []string{"diff", "-f", "-"}, prod, []string{"prod"}},
-		{"unnamed keeps the flag namespace", []string{"describe", "-f", "-", "-n", "dev"}, "metadata: {name: x}\n", []string{"dev"}},
-		{"named and unnamed", []string{"apply", "-f", "-", "-n", "dev"}, prod + "---\nmetadata: {name: y}\n", []string{"dev", "prod"}},
-		{"no stdin", []string{"get", "pods", "-n", "dev"}, "", []string{"dev"}},
+		{"apply", []string{"apply", "-f", "-"}, prod, []string{"configmaps@prod"}},
+		{"-f=-", []string{"apply", "-f=-"}, prod, []string{"configmaps@prod"}},
+		{"-f-", []string{"apply", "-f-"}, prod, []string{"configmaps@prod"}},
+		{"--filename -", []string{"apply", "--filename", "-"}, prod, []string{"configmaps@prod"}},
+		{"--filename=-", []string{"apply", "--filename=-"}, prod, []string{"configmaps@prod"}},
+		{"short cluster", []string{"apply", "-Rf", "-"}, prod, []string{"configmaps@prod"}},
+		{"get reads the manifest's namespace", []string{"get", "-f", "-"}, prod, []string{"configmaps@prod"}},
+		{"label", []string{"label", "-f", "-", "x=y"}, prod, []string{"configmaps@prod"}},
+		{"diff", []string{"diff", "-f", "-"}, prod, []string{"configmaps@prod"}},
+		{"unnamed keeps the flag namespace", []string{"describe", "-f", "-", "-n", "dev"}, "kind: Pod\nmetadata: {name: x}\n", []string{"pods@dev"}},
+		{"named and unnamed", []string{"apply", "-f", "-", "-n", "dev"}, prod + "---\nkind: Pod\nmetadata: {name: y}\n", []string{"configmaps@prod", "pods@dev"}},
+		{"no kind checks \"\"", []string{"apply", "-f", "-"}, "metadata: {name: y}\n", []string{"@default"}},
+		{"cluster-scoped ignores its namespace", []string{"apply", "-f", "-", "-n", "dev"}, "kind: ClusterRole\nmetadata: {name: r, namespace: prod}\n", []string{"clusterroles@dev"}},
+		{"a resource the command names is kept", []string{"expose", "-f", "-"}, prod, []string{"services@default", "configmaps@prod"}},
+		{"duplicates collapse", []string{"apply", "-f", "-"}, prod + "---\n" + prod, []string{"configmaps@prod"}},
+		{"empty manifest", []string{"apply", "-f", "-"}, "---\n", []string{"@default"}},
+		{"no stdin", []string{"get", "pods", "-n", "dev"}, "", []string{"pods@dev"}},
 		// kubectl ignores stdin unless the command reads it with -f -
-		{"get ignores stdin", []string{"get", "secrets", "-n", "kube-system", "-o", "yaml"}, prod, []string{"kube-system"}},
-		{"delete ignores stdin", []string{"delete", "secret", "x", "-n", "kube-system"}, prod, []string{"kube-system"}},
-		{"exec ignores stdin", []string{"exec", "web", "-n", "kube-system", "-i", "--", "sh"}, prod, []string{"kube-system"}},
-		{"-f after a real -- is no flag", []string{"get", "pods", "-n", "kube-system", "--", "-f", "-"}, prod, []string{"kube-system"}},
-		{"exec -f - after --", []string{"exec", "web", "-n", "kube-system", "-i", "--", "kubectl", "apply", "-f", "-"}, prod, []string{"kube-system"}},
-		{"-f taken as -l's value", []string{"get", "secrets", "-n", "kube-system", "-l", "-f", "-"}, prod, []string{"kube-system"}},
-		{"logs -f is follow", []string{"logs", "-f", "-", "-n", "kube-system"}, prod, []string{"kube-system"}},
-		// a List's items name their namespaces
-		{"get a List", []string{"get", "-f", "-"}, list, []string{"prod"}},
-		{"apply a List", []string{"apply", "-f", "-"}, list, []string{"prod"}},
-		// the second review's three cases, with no request namespace
-		{"items on a Secret", []string{"delete", "-f", "-"}, "kind: Secret\nmetadata: {name: x, namespace: dev}\nitems:\n- {kind: Secret, metadata: {name: prodsec, namespace: prod}}\n", []string{"prod"}},
-		{"duplicate namespace key", []string{"delete", "-f", "-"}, "kind: Secret\nmetadata: {name: s, namespace: dev, namespace: prod}\n", []string{"default", "*"}},
-		{"concatenated JSON", []string{"delete", "-f", "-"}, `{"kind":"Secret","metadata":{"namespace":"dev"}}{"kind":"Secret","metadata":{"namespace":"prod"}}`, []string{"default", "*"}},
+		{"get ignores stdin", []string{"get", "secrets", "-n", "kube-system", "-o", "yaml"}, prod, []string{"secrets@kube-system"}},
+		{"delete ignores stdin", []string{"delete", "secret", "x", "-n", "kube-system"}, prod, []string{"secrets@kube-system"}},
+		{"exec ignores stdin", []string{"exec", "web", "-n", "kube-system", "-i", "--", "sh"}, prod, []string{"pods@kube-system"}},
+		{"-f after a real -- is no flag", []string{"get", "pods", "-n", "kube-system", "--", "-f", "-"}, prod, []string{"pods@kube-system"}},
+		{"exec -f - after --", []string{"exec", "web", "-n", "kube-system", "-i", "--", "kubectl", "apply", "-f", "-"}, prod, []string{"pods@kube-system"}},
+		{"-f taken as -l's value", []string{"get", "secrets", "-n", "kube-system", "-l", "-f", "-"}, prod, []string{"secrets@kube-system"}},
+		{"logs -f is follow", []string{"logs", "-f", "-", "-n", "kube-system"}, prod, []string{"pods@kube-system"}},
+		// a List's items, at any depth and whatever the kind holding them, are the objects
+		{"get a List", []string{"get", "-f", "-"}, list, []string{"secrets@prod"}},
+		{"nested List", []string{"apply", "-f", "-"}, "kind: List\nitems:\n- kind: PodList\n  items:\n  - {kind: Pod, metadata: {namespace: b}}\n", []string{"pods@b"}},
+		{"items on a Secret", []string{"delete", "-f", "-"}, "kind: Secret\nmetadata: {name: x, namespace: dev}\nitems:\n- {kind: Secret, metadata: {name: prodsec, namespace: prod}}\n", []string{"secrets@prod"}},
+		// a manifest checkCommand refuses checks every namespace
+		{"duplicate namespace key", []string{"delete", "-f", "-"}, "kind: Secret\nmetadata: {name: s, namespace: dev, namespace: prod}\n", []string{"@default", "@*"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var got []string
 			for _, r := range accessRequests("c1", ExecRequest{Command: tt.command, Stdin: tt.stdin}) {
-				got = append(got, r.Namespace)
+				got = append(got, r.Resource+"@"+r.Namespace)
 			}
 			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("namespaces = %q, want %q", got, tt.want)
+				t.Errorf("checks = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestKindResource(t *testing.T) {
+	tests := []struct {
+		kind, apiVersion, want string
+		names                  []string
+	}{
+		{"Deployment", "apps/v1", "deployments", nil},
+		{"Endpoints", "v1", "endpoints", nil},
+		{"CustomResourceDefinition", "apiextensions.k8s.io/v1", "customresourcedefinitions", nil},
+		{"TokenReview", "authentication.k8s.io/v1", "tokenreviews", nil},
+		{"Widget", "example.com/v1", "widgets", []string{"widget", "widgets", "widget.example.com", "widgets.example.com"}},
+		{"Policy", "example.com/v1", "policies", []string{"policy", "policies", "policy.example.com", "policies.example.com"}},
+		{"Gateway", "gateway.networking.k8s.io/v1", "gateways", []string{"gateway", "gateways", "gateway.gateway.networking.k8s.io", "gateways.gateway.networking.k8s.io"}},
+		{"Box", "v1", "boxes", []string{"box", "boxes"}},
+		{"Po", "v1", "pos", []string{"po", "pos"}}, // a short name is no kind
+		{"", "v1", "", nil},
+	}
+	for _, tt := range tests {
+		got, names := kindResource(tt.kind, tt.apiVersion)
+		if got != tt.want || !reflect.DeepEqual(names, tt.names) {
+			t.Errorf("kindResource(%q, %q) = %q %q, want %q %q", tt.kind, tt.apiVersion, got, names, tt.want, tt.names)
+		}
 	}
 }

@@ -113,11 +113,11 @@ roles:
         verbs: ["*"]
 `
 
-// runOneShot sends cmd to the one-shot route and completes it as the connector would.
-func (f routeFixture) runOneShot(t *testing.T, result CommandResult, cmd ...string) *httptest.ResponseRecorder {
+// runOneShot sends body to the one-shot route and completes it as the connector would.
+func (f routeFixture) runOneShot(t *testing.T, result CommandResult, body []byte) *httptest.ResponseRecorder {
 	t.Helper()
 	done := make(chan *httptest.ResponseRecorder)
-	go func() { done <- f.post(t, "/api/v1/clusters/prod/exec", execBody("", cmd...)) }()
+	go func() { done <- f.post(t, "/api/v1/clusters/prod/exec", body) }()
 	for {
 		select {
 		case w := <-done:
@@ -136,9 +136,103 @@ func (f routeFixture) runOneShot(t *testing.T, result CommandResult, cmd ...stri
 // kubectl's stderr comes back apart from its stdout, so -o json output parses.
 func TestOneShot_KeepsStderrApart(t *testing.T) {
 	f := newRouteFixture(t, fullAccess)
-	w := f.runOneShot(t, CommandResult{Stdout: []byte(`{"items":[]}`), Stderr: []byte("Warning: v1 is deprecated\n")}, "get", "pods", "-o", "json")
+	w := f.runOneShot(t, CommandResult{Stdout: []byte(`{"items":[]}`), Stderr: []byte("Warning: v1 is deprecated\n")}, execBody("", "get", "pods", "-o", "json"))
 	var resp ExecResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.Output != `{"items":[]}` || resp.Stderr != "Warning: v1 is deprecated\n" {
 		t.Errorf("got %d %s, want stdout and stderr apart", w.Code, w.Body.String())
 	}
 }
+
+const teamAWorkloads = `
+default: dev
+roles:
+  - name: dev
+    rules:
+      - clusters: ["*"]
+        namespaces: ["team-a"]
+        resources: ["pods", "deployments", "configmaps", "widgets", "gadgets.example.com"]
+        verbs: ["*"]
+`
+
+const (
+	deployment = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, namespace: team-a}\n"
+	secret     = "apiVersion: v1\nkind: Secret\nmetadata: {name: db, namespace: team-a}\n"
+	roleList   = "apiVersion: v1\nkind: List\nitems:\n- apiVersion: rbac.authorization.k8s.io/v1\n  kind: Role\n  metadata: {name: r, namespace: team-a}\n"
+	widget     = "apiVersion: example.com/v1\nkind: Widget\nmetadata: {name: w}\n"
+	gadget     = "apiVersion: example.com/v1\nkind: Gadget\nmetadata: {name: g}\n"
+	gizmo      = "apiVersion: example.com/v1\nkind: Gizmo\nmetadata: {name: z}\n"
+	namespace  = "apiVersion: v1\nkind: Namespace\nmetadata: {name: team-b, namespace: team-a}\n"
+	noun       = "apiVersion: example.com/v1\nkind: Policy\nmetadata: {name: p}\n"
+)
+
+// Every object of a manifest is checked as the command's verb, its resource and
+// its namespace; one object the role does not cover refuses the whole manifest.
+func TestManifest_EveryObjectIsChecked(t *testing.T) {
+	const nothing = "nothing was applied: remove these objects from the manifest, or ask a kbridge admin to extend your role"
+	tests := []struct {
+		name, policy, stdin string
+		cmd                 []string
+		denied              string // "" when allowed
+	}{
+		{"a deployment", teamAWorkloads, deployment, []string{"apply", "-f", "-"}, ""},
+		{"deployment and secret", teamAWorkloads, deployment + "---\n" + secret, []string{"apply", "-f", "-"},
+			`apply secrets in namespace "team-a"; ` + nothing},
+		{"every uncovered object is named", teamAWorkloads, secret + "---\n" + deployment + "---\n" + roleList, []string{"apply", "-f", "-"},
+			`apply secrets in namespace "team-a", apply roles in namespace "team-a"; ` + nothing},
+		// kb edit fetches with get and applies with apply -f -: a role with both verbs on the kind may edit it
+		{"kb edit's fetch", getApplyConfigmaps, "", []string{"get", "configmap/c", "-o", "yaml", "-n", "team-a"}, ""},
+		{"kb edit's apply", getApplyConfigmaps, "kind: ConfigMap\nmetadata: {name: c, namespace: team-a}\n", []string{"apply", "-f", "-"}, ""},
+		{"a List holding a Role", teamAWorkloads, roleList, []string{"apply", "-f", "-"}, `apply roles in namespace "team-a"`},
+		{"a custom kind the role lists", teamAWorkloads, widget, []string{"apply", "-f", "-"}, ""},
+		{"a custom kind the role lists with its group", teamAWorkloads, gadget, []string{"apply", "-f", "-"}, ""},
+		{"a custom kind the role does not list", teamAWorkloads, gizmo, []string{"apply", "-f", "-"}, `apply gizmos in namespace "team-a"`},
+		{"a y-plural custom kind", teamAWorkloads, noun, []string{"apply", "-f", "-"}, `apply policies in namespace "team-a"`},
+		{"a Namespace", teamAWorkloads, namespace, []string{"apply", "-f", "-"}, `apply namespaces in namespace "team-a"`},
+		{"full access", fullAccess, deployment + "---\n" + secret + "---\n" + roleList + "---\n" + namespace, []string{"apply", "-f", "-"}, ""},
+		{"delete uses its own verb", deleteOnlyConfigmaps, deployment, []string{"delete", "-f", "-"}, `delete deployments in namespace "team-a"`},
+		{"get uses its own verb", deleteOnlyConfigmaps, "kind: ConfigMap\nmetadata: {name: c, namespace: team-a}\n", []string{"get", "-f", "-"}, `get configmaps in namespace "team-a"`},
+		{"diff uses its own verb", deleteOnlyConfigmaps, "kind: ConfigMap\nmetadata: {name: c, namespace: team-a}\n", []string{"diff", "-f", "-"}, `diff configmaps in namespace "team-a"`},
+		{"delete of a covered kind", deleteOnlyConfigmaps, "kind: ConfigMap\nmetadata: {name: c, namespace: team-a}\n", []string{"delete", "-f", "-"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRouteFixture(t, tt.policy)
+			if tt.denied == "" {
+				w := f.runOneShot(t, CommandResult{}, execBody(tt.stdin, tt.cmd...))
+				if w.Code != http.StatusOK {
+					t.Fatalf("got %d %s, want it allowed", w.Code, w.Body.String())
+				}
+				return
+			}
+			w := f.post(t, "/api/v1/clusters/prod/exec", execBody(tt.stdin, tt.cmd...))
+			var got struct{ Error, Kind string }
+			_ = json.Unmarshal(w.Body.Bytes(), &got)
+			if w.Code != http.StatusForbidden || got.Kind != "denied" || !strings.Contains(got.Error, tt.denied) ||
+				!strings.HasSuffix(got.Error, nothing) || f.routed() {
+				t.Errorf("got %d %s, want 403 denied naming %q and nothing queued", w.Code, w.Body.String(), tt.denied)
+			}
+		})
+	}
+}
+
+const deleteOnlyConfigmaps = `
+default: dev
+roles:
+  - name: dev
+    rules:
+      - clusters: ["*"]
+        namespaces: ["team-a"]
+        resources: ["configmaps"]
+        verbs: ["delete"]
+`
+
+const getApplyConfigmaps = `
+default: dev
+roles:
+  - name: dev
+    rules:
+      - clusters: ["*"]
+        namespaces: ["team-a"]
+        resources: ["configmaps"]
+        verbs: ["get", "apply"]
+`

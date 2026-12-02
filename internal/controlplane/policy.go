@@ -55,7 +55,7 @@ type Policy struct {
 func (r PolicyRule) allows(req AccessRequest) bool {
 	return anyMatch(r.Clusters, req.Cluster) &&
 		anyMatch(r.Namespaces, req.Namespace) &&
-		anyResource(r.Resources, req.Resource) &&
+		(anyResource(r.Resources, req.Resource) || anyName(r.Resources, req.Names)) &&
 		anyVerb(r.Verbs, req.Verb)
 }
 
@@ -151,6 +151,17 @@ func anyMatch(patterns []string, value string) bool {
 func anyResource(patterns []string, resource string) bool {
 	for _, p := range patterns {
 		if matchPattern(canonicalResource(p), resource) {
+			return true
+		}
+	}
+	return false
+}
+
+// anyName reports whether a pattern matches one of names as written: the other
+// spellings of a custom kind's resource, which canonicalResource does not know.
+func anyName(patterns, names []string) bool {
+	for _, n := range names {
+		if anyMatch(patterns, n) {
 			return true
 		}
 	}

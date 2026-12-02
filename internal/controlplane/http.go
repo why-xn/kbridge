@@ -457,18 +457,34 @@ func (s *HTTPServer) policyAllows(c *gin.Context, clusterName string, req ExecRe
 		respondError(c, http.StatusUnauthorized, KindUnauthenticated, "not authenticated")
 		return false
 	}
-	for _, access := range accessRequests(clusterName, req) {
-		if s.policy.Allows(claims.Email, access) {
+	msg := s.denial(claims.Email, accessRequests(clusterName, req))
+	if msg == "" {
+		return true
+	}
+	s.recordExecAudit(c, clusterName, req, AuditStatusDenied, nil, nil, msg)
+	respondError(c, http.StatusForbidden, KindDenied, msg)
+	return false
+}
+
+// denial is the message for the first check the command names that the policy
+// refuses, else for every manifest object it refuses; "" when all are allowed.
+func (s *HTTPServer) denial(email string, checks []AccessRequest) string {
+	var objects []AccessRequest
+	for _, access := range checks {
+		if s.policy.Allows(email, access) {
 			continue
 		}
 		log.Printf("RBAC denied: user=%s cluster=%s verb=%s resource=%s namespace=%s",
-			claims.Email, clusterName, access.Verb, access.Resource, access.Namespace)
-		msg := access.DenialMessage(claims.Email)
-		s.recordExecAudit(c, clusterName, req, AuditStatusDenied, nil, nil, msg)
-		respondError(c, http.StatusForbidden, KindDenied, msg)
-		return false
+			email, access.Cluster, access.Verb, access.Resource, access.Namespace)
+		if !access.FromManifest {
+			return access.DenialMessage(email)
+		}
+		objects = append(objects, access)
 	}
-	return true
+	if len(objects) > 0 {
+		return manifestDenial(objects, email)
+	}
+	return ""
 }
 
 // recordExecAudit writes an audit entry for an exec attempt, attributing it to

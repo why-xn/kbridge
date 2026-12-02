@@ -310,3 +310,49 @@ func distinct(list []string) []string {
 	}
 	return out
 }
+
+// kindResource is the resource a manifest object's kind names, matched the way
+// a rule is: a built-in by its kind (the lower-cased kind is its singular), any
+// other kind by the lower-cased kind's plural, with names, the other spellings a
+// rule may list it under: the singular, and both with the apiVersion's group.
+func kindResource(kind, apiVersion string) (resource string, names []string) {
+	k := strings.ToLower(kind)
+	if p, ok := resourceNames[k]; ok && (p == k || builtinResources[p][0] == k) {
+		return p, nil
+	}
+	if k == "" {
+		return "", nil
+	}
+	plural := guessPlural(k)
+	names = []string{k, plural}
+	if group, _, ok := strings.Cut(apiVersion, "/"); ok && group != "" {
+		names = append(names, k+"."+group, plural+"."+group)
+	}
+	return plural, names
+}
+
+// guessPlural is the English plural of a lower-cased kind, as a CRD names it:
+// widget/widgets, policy/policies, gateway/gateways, ingress/ingresses.
+func guessPlural(k string) string {
+	switch {
+	case strings.HasSuffix(k, "s") || strings.HasSuffix(k, "x") || strings.HasSuffix(k, "z") ||
+		strings.HasSuffix(k, "ch") || strings.HasSuffix(k, "sh"):
+		return k + "es"
+	case strings.HasSuffix(k, "y") && len(k) > 1 && !strings.ContainsRune("aeiou", rune(k[len(k)-2])):
+		return k[:len(k)-1] + "ies"
+	}
+	return k + "s"
+}
+
+// clusterScoped are the built-in resources that live in no namespace.
+var clusterScoped = map[string]bool{
+	"namespaces": true, "nodes": true, "persistentvolumes": true, "clusterroles": true, "clusterrolebindings": true,
+	"customresourcedefinitions": true, "storageclasses": true, "ingressclasses": true, "priorityclasses": true,
+	"csidrivers": true, "csinodes": true, "volumeattachments": true, "runtimeclasses": true,
+	"mutatingwebhookconfigurations": true, "validatingwebhookconfigurations": true, "apiservices": true,
+	"certificatesigningrequests": true, "componentstatuses": true, "flowschemas": true,
+	"prioritylevelconfigurations": true, "validatingadmissionpolicies": true, "validatingadmissionpolicybindings": true,
+	"ipaddresses": true, "servicecidrs": true, "volumeattributesclasses": true, "deviceclasses": true,
+	"resourceslices": true, "tokenreviews": true, "subjectaccessreviews": true, "selfsubjectaccessreviews": true,
+	"selfsubjectrulesreviews": true, "selfsubjectreviews": true,
+}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/why-xn/kbridge/internal/kubeargs"
+	"gopkg.in/yaml.v3"
 )
 
 // AccessRequest describes a single kubectl action a user wants to perform.
@@ -15,6 +16,11 @@ type AccessRequest struct {
 	Namespace string
 	Resource  string
 	Verb      string
+	// Names are other names a rule may list Resource under: a custom kind's
+	// singular and plural, with and without its API group.
+	Names []string
+	// FromManifest marks the check of an object kubectl reads from stdin.
+	FromManifest bool
 }
 
 // DenialMessage tells email what was refused and who can unblock it. It names
@@ -150,47 +156,84 @@ func isFalse(val string) bool {
 }
 
 // accessRequests lists every check a command needs: each resource it names in
-// the flag namespace, plus, when the command reads its stdin with -f -
-// (whatever the verb: kb sends -f content as stdin), each namespace the stdin
-// manifests name. The flag namespace is skipped only when kubectl surely reads
-// stdin and every manifest names its own, since kubectl then never uses it.
+// the flag namespace and, when kubectl reads its stdin as a manifest (whatever
+// the verb: kb sends -f content as stdin), each object in it, as the command's
+// verb, the object's resource and the object's namespace (see objectRequest).
+// The objects take the place of the "" a command with only -f - names.
 func accessRequests(cluster string, req ExecRequest) []AccessRequest {
 	base := parseAccessRequests(cluster, req.Command, req.Namespace)
 	if req.Stdin == "" || !kubeargs.StdinManifest(req.Command) {
 		return base // kubectl ignores stdin it does not read, so it moves no check
 	}
-	namespaces, unnamed := manifestNamespaces([]byte(req.Stdin))
+	objs, err := manifestObjects([]byte(req.Stdin))
+	if err != nil { // checkCommand refuses such a manifest first
+		return append(base, AccessRequest{Cluster: cluster, Verb: base[0].Verb, Namespace: "*"})
+	}
+	if len(objs) == 0 {
+		return base
+	}
 	var out []AccessRequest
 	for _, b := range base {
-		if unnamed {
+		if b.Resource != "" {
 			out = append(out, b)
 		}
-		for _, ns := range namespaces {
-			r := b
-			r.Namespace = ns
+	}
+	for _, o := range objs {
+		out = append(out, objectRequest(base[0], o))
+	}
+	return distinctRequests(out)
+}
+
+// objectRequest is the check for one manifest object: base's verb, the
+// object's resource (see kindResource) and its namespace, or base's when it
+// names none or its kind is cluster-scoped, which is what get nodes is checked
+// in: kubectl ignores a namespace on a cluster-scoped object.
+func objectRequest(base AccessRequest, o *yaml.Node) AccessRequest {
+	r := base
+	r.FromManifest = true
+	r.Resource, r.Names = kindResource(scalarField(o, "kind"), scalarField(o, "apiVersion"))
+	if ns := objectNamespace(o); ns != "" && !clusterScoped[r.Resource] {
+		r.Namespace = ns
+	}
+	return r
+}
+
+func scalarField(o *yaml.Node, key string) string {
+	if v := field(o, key); v != nil && v.Kind == yaml.ScalarNode {
+		return v.Value
+	}
+	return ""
+}
+
+func distinctRequests(list []AccessRequest) []AccessRequest {
+	seen := map[string]bool{}
+	var out []AccessRequest
+	for _, r := range list {
+		key := fmt.Sprint(r.Verb, "\x00", r.Resource, "\x00", r.Namespace, "\x00", r.Names, r.FromManifest)
+		if !seen[key] {
+			seen[key] = true
 			out = append(out, r)
 		}
 	}
 	return out
 }
 
-// manifestNamespaces returns the distinct namespaces the objects in a stdin
-// manifest name, and whether any object names none or there is none. A manifest
-// manifestObjects refuses checks namespace "*": authorizeExec refuses it first.
-func manifestNamespaces(stdin []byte) (namespaces []string, unnamed bool) {
-	objs, err := manifestObjects(stdin)
-	if err != nil {
-		return []string{"*"}, true
-	}
-	seen := map[string]bool{}
-	for _, o := range objs {
-		ns := objectNamespace(o)
-		if ns == "" {
-			unnamed = true
-		} else if !seen[ns] {
-			seen[ns] = true
-			namespaces = append(namespaces, ns)
+// manifestDenial is the one message for every object of a manifest the role
+// does not cover: kbridge forwards all of a manifest or none of it.
+func manifestDenial(denied []AccessRequest, email string) string {
+	var parts []string
+	for _, a := range denied {
+		what := a.Resource
+		if what == "" {
+			what = "objects with no kind"
 		}
+		where := fmt.Sprintf("in namespace %q", a.Namespace)
+		if a.Namespace == "*" {
+			where = "in all namespaces"
+		}
+		parts = append(parts, fmt.Sprintf("%s %s %s", a.Verb, what, where))
 	}
-	return namespaces, unnamed || len(objs) == 0
+	return fmt.Sprintf("permission denied: the manifest has objects the role of %s does not cover on cluster %q: %s; "+
+		"nothing was applied: remove these objects from the manifest, or ask a kbridge admin to extend your role",
+		email, denied[0].Cluster, strings.Join(parts, ", "))
 }
