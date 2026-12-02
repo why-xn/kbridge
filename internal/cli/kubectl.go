@@ -76,7 +76,10 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 	}
 
 	// Interactive exec (-i/-t) needs a bidirectional stream, not the one-shot path.
-	if tgt, ok := parseExecArgs(args); ok {
+	if tgt, ok, err := parseExecArgs(args); ok {
+		if err != nil {
+			return err
+		}
 		return execInteractiveFromConfig(tgt)
 	}
 

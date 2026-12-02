@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/viper"
 	"github.com/why-xn/kbridge/internal/execframe"
+	"github.com/why-xn/kbridge/internal/kubeargs"
 	"golang.org/x/net/http2"
 	"golang.org/x/term"
 )
@@ -29,52 +30,35 @@ type execTarget struct {
 	stdin     bool
 }
 
-// parseExecArgs recognizes an interactive `exec` (has -i and/or -t). It returns
-// ok=false for non-interactive exec (handled by the one-shot path) and non-exec.
-func parseExecArgs(args []string) (execTarget, bool) {
-	if len(args) == 0 || args[0] != "exec" {
-		return execTarget{}, false
+// execUsage is the form an interactive kb exec runs.
+const execUsage = "kb exec [-n NAMESPACE] [-c CONTAINER] -i|-t POD -- COMMAND..."
+
+// parseExecArgs reads an interactive exec (-i and/or -t), with kubectl's own
+// flag tables. ok is false for any other line and for a non-interactive exec,
+// which the one-shot path runs. A flag the interactive path does not carry is
+// refused: dropping it would run another command than the one typed.
+func parseExecArgs(args []string) (execTarget, bool, error) {
+	line, err := kubeargs.Parse(args)
+	if err != nil || line.Verb() != "exec" || !(flagSet(line, "--stdin") || flagSet(line, "--tty")) {
+		return execTarget{}, false, nil
 	}
-	var tgt execTarget
-	rest := args[1:]
-	var positional []string
-	for i := 0; i < len(rest); i++ {
-		a := rest[i]
-		switch {
-		case a == "--":
-			tgt.command = rest[i+1:]
-			i = len(rest)
-		case a == "-i" || a == "--stdin":
-			tgt.stdin = true
-		case a == "-t" || a == "--tty":
-			tgt.tty = true
-		case a == "-it" || a == "-ti":
-			tgt.stdin, tgt.tty = true, true
-		case a == "-n" || a == "--namespace":
-			if i+1 < len(rest) {
-				tgt.namespace = rest[i+1]
-				i++
-			}
-		case strings.HasPrefix(a, "--namespace="):
-			tgt.namespace = strings.TrimPrefix(a, "--namespace=")
-		case a == "-c" || a == "--container":
-			if i+1 < len(rest) {
-				tgt.container = rest[i+1]
-				i++
-			}
-		case strings.HasPrefix(a, "-c="):
-			tgt.container = strings.TrimPrefix(a, "-c=")
+	tgt := execTarget{stdin: flagSet(line, "--stdin"), tty: flagSet(line, "--tty"), command: line.Dash}
+	for _, f := range line.Flags {
+		switch f.Name {
+		case "--namespace":
+			tgt.namespace = f.Value
+		case "--container":
+			tgt.container = f.Value
+		case "--stdin", "--tty":
 		default:
-			positional = append(positional, a)
+			return execTarget{}, true, &failure{kindUsage, fmt.Sprintf("flag %s is not supported by an interactive kb exec: %s", f.Name, execUsage)}
 		}
 	}
-	if len(positional) > 0 {
-		tgt.pod = positional[0]
+	if len(line.Words) != 1 {
+		return execTarget{}, true, &failure{kindUsage, "kb exec needs one pod, and the command after --: " + execUsage}
 	}
-	if !tgt.stdin && !tgt.tty {
-		return execTarget{}, false // non-interactive: let the one-shot path handle it
-	}
-	return tgt, true
+	tgt.pod = line.Words[0]
+	return tgt, true, nil
 }
 
 func httpStatusError(resp *http.Response) error {

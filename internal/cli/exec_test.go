@@ -9,27 +9,43 @@ import (
 func TestParseExecArgs(t *testing.T) {
 	cases := []struct {
 		name string
-		in   []string
+		in   string
 		want execTarget
 		ok   bool
+		err  string
 	}{
-		{"interactive shell", []string{"exec", "-it", "mypod", "--", "sh"},
-			execTarget{pod: "mypod", command: []string{"sh"}, tty: true, stdin: true}, true},
-		{"with container and namespace", []string{"exec", "-i", "-t", "-n", "prod", "p", "-c", "app", "--", "bash", "-l"},
-			execTarget{namespace: "prod", pod: "p", container: "app", command: []string{"bash", "-l"}, tty: true, stdin: true}, true},
-		{"stdin only", []string{"exec", "-i", "p", "--", "sh"},
-			execTarget{pod: "p", command: []string{"sh"}, stdin: true}, true},
-		{"non-interactive exec is not handled here", []string{"exec", "p", "--", "ls"},
-			execTarget{}, false},
-		{"not an exec command", []string{"get", "pods"}, execTarget{}, false},
+		{"interactive shell", "exec -it mypod -- sh",
+			execTarget{pod: "mypod", command: []string{"sh"}, tty: true, stdin: true}, true, ""},
+		{"with container and namespace", "exec -i -t -n prod p -c app -- bash -l",
+			execTarget{namespace: "prod", pod: "p", container: "app", command: []string{"bash", "-l"}, tty: true, stdin: true}, true, ""},
+		{"stdin only", "exec -i p -- sh",
+			execTarget{pod: "p", command: []string{"sh"}, stdin: true}, true, ""},
+		{"-n before the verb keeps the terminal", "-n team exec -it web -- sh",
+			execTarget{namespace: "team", pod: "web", command: []string{"sh"}, tty: true, stdin: true}, true, ""},
+		{"-nteam", "exec -it web -nteam -- sh",
+			execTarget{namespace: "team", pod: "web", command: []string{"sh"}, tty: true, stdin: true}, true, ""},
+		{"-n=team", "exec -i -n=team web -- sh",
+			execTarget{namespace: "team", pod: "web", command: []string{"sh"}, stdin: true}, true, ""},
+		{"--container= before the pod", "exec -it --container=c web -- sh",
+			execTarget{pod: "web", container: "c", command: []string{"sh"}, tty: true, stdin: true}, true, ""},
+		{"-cX and a cluster ending in n", "exec -capp -itn team web -- sh",
+			execTarget{namespace: "team", pod: "web", container: "app", command: []string{"sh"}, tty: true, stdin: true}, true, ""},
+		{"--tty=false", "exec -i --tty=false web -- sh",
+			execTarget{pod: "web", command: []string{"sh"}, stdin: true}, true, ""},
+		{"unhandled flag", "exec -itq web -- sh", execTarget{}, true,
+			"flag --quiet is not supported by an interactive kb exec"},
+		{"no pod", "exec -it -- sh", execTarget{}, true, "kb exec needs one pod, and the command after --"},
+		{"command without --", "exec -it web sh", execTarget{}, true, "kb exec needs one pod, and the command after --"},
+		{"non-interactive exec is not handled here", "exec p -- ls", execTarget{}, false, ""},
+		{"not an exec command", "get pods", execTarget{}, false, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := parseExecArgs(tc.in)
-			if ok != tc.ok {
-				t.Fatalf("ok=%v want %v", ok, tc.ok)
+			got, ok, err := parseExecArgs(strings.Fields(tc.in))
+			if ok != tc.ok || (err == nil) != (tc.err == "") || (err != nil && !strings.Contains(err.Error(), tc.err)) {
+				t.Fatalf("ok=%v err=%v, want ok=%v err containing %q", ok, err, tc.ok, tc.err)
 			}
-			if ok && !reflect.DeepEqual(got, tc.want) {
+			if err == nil && ok && !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("got %+v want %+v", got, tc.want)
 			}
 		})
