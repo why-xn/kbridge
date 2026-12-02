@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/why-xn/kbridge/internal/kubeargs"
 )
 
 // Default timeout for kubectl commands (5 minutes)
@@ -62,6 +63,12 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 	// Check if this is an edit command - handle specially
 	if isEditCommand(args) {
 		return runKubectlEdit(args)
+	}
+
+	// What the control plane would refuse as kubectl cannot read it is refused here,
+	// before any local file is read.
+	if _, err := kubeargs.Parse(args); err != nil {
+		return lineRefusal(err)
 	}
 
 	// Interactive exec (-i/-t) needs a bidirectional stream, not the one-shot path.

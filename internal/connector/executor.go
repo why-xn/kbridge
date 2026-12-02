@@ -131,7 +131,7 @@ func (e *KubectlExecutor) ExecuteWithStdin(ctx context.Context, id Identity, arg
 	err = cmd.Run()
 
 	result.Stdout = stdout.Bytes()
-	result.Stderr = stderr.Bytes()
+	result.Stderr = withoutArgs(stderr.Bytes(), e.window.KubectlArgs(nonce))
 	result.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	result.Refused = e.window.TakeRefusal(nonce)
 
@@ -145,6 +145,15 @@ func (e *KubectlExecutor) ExecuteWithStdin(ctx context.Context, id Identity, arg
 	}
 
 	return result
+}
+
+// withoutArgs removes the window's leading args from kubectl's stderr: an error
+// that quotes kubectl's argv must not show the user the connector's connection.
+func withoutArgs(stderr []byte, args []string) []byte {
+	for _, a := range args {
+		stderr = bytes.ReplaceAll(stderr, []byte(a), []byte("[kbridge connection flag]"))
+	}
+	return stderr
 }
 
 // streamChunkSize bounds how much output is buffered before a chunk is emitted.

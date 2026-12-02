@@ -514,3 +514,24 @@ func TestExecuteTimedOut(t *testing.T) {
 		})
 	}
 }
+
+// kubectl's errors can quote its whole argv, as its plugin lookup does; the
+// connector's own leading args must not reach the user.
+func TestExecute_StripsWindowArgsFromStderr(t *testing.T) {
+	e := windowedExecutor(t, "true")
+	script := filepath.Join(t.TempDir(), "kubectl")
+	body := "#!/bin/sh\necho \"error: flags cannot be placed before plugin name: $1 $2 $3\" >&2\nexit 1\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.kubectlPath = script
+	r := e.Execute(context.Background(), testID, []string{"get", "pods"}, "", time.Second)
+	for _, leak := range []string{"--server=", "--certificate-authority=", "--token="} {
+		if strings.Contains(string(r.Stderr), leak) {
+			t.Errorf("stderr %q carries %s", r.Stderr, leak)
+		}
+	}
+	if !strings.Contains(string(r.Stderr), "flags cannot be placed before plugin name") {
+		t.Errorf("stderr %q lost kubectl's message", r.Stderr)
+	}
+}
