@@ -51,7 +51,8 @@ func testWindowRefuses(t *testing.T) {
 		// kubeargs refuses these before the window sees them; the window refuses them too
 		{"token for the connector account", []string{"create", "token", "kbridge-connector", "-n", connectorNamespace}, tokenCopy},
 		{"service account token", []string{"create", "token", "default", "-n", "default"}, tokenCopy},
-		// these reach the window, which keeps its own messages covered
+		// the control plane refuses a reserved namespace with the window's message; these
+		// others reach the window
 		{"reserved namespace", []string{"get", "secrets", "-n", connectorNamespace}, reservedCopy},
 		{"secrets across namespaces", []string{"get", "secrets", "-A"},
 			"reading secrets across all namespaces is not allowed through kbridge"},
@@ -120,8 +121,9 @@ func testWindowApplyReservedDocument(t *testing.T) {
 	})
 	out, code := runCLIStdin(t, twoConfigMaps, "apply", "-f", "-")
 	assertRefused(t, out, code, reservedCopy)
-	if err := exec.Command("kubectl", "-n", "default", "get", "configmap", "window-allowed").Run(); err != nil {
-		t.Errorf("first document was not created: %v", err)
+	// the control plane refuses the whole manifest before the window sees any of it
+	if err := exec.Command("kubectl", "-n", "default", "get", "configmap", "window-allowed").Run(); err == nil {
+		t.Error("first document was created: a refused manifest must apply nothing")
 	}
 	if err := exec.Command("kubectl", "-n", connectorNamespace, "get", "configmap", "window-reserved").Run(); err == nil {
 		t.Error("second document reached the reserved namespace")

@@ -13,7 +13,8 @@ import (
 
 // TestManifestForwarded applies a two-document manifest through kb, which
 // sends kbridge's own serialisation of the objects it checked, and checks that
-// a manifest with a duplicate namespace key is refused before kubectl runs.
+// a manifest with a duplicate namespace key is refused before kubectl runs, at
+// the file and line the user wrote.
 func TestManifestForwarded(t *testing.T) {
 	if _, _, code := runCLI(t, "clusters", "use", *clusterName); code != 0 {
 		t.Fatal("failed to set cluster")
@@ -49,8 +50,8 @@ data:
 
 	dup := writeManifest(t, dir, "dup.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: kb-manifest-dup, namespace: "+devNamespace+", namespace: kube-system}\n")
 	stdout, stderr, code := runCLI(t, "apply", "-f", dup)
-	if code != 13 || !strings.Contains(stdout+stderr, `the key "namespace" twice`) {
-		t.Errorf("duplicate key: want exit 13 naming the key, got %d: %s%s", code, stdout, stderr)
+	if want := "the manifest in " + dup + `, line 3: the key "namespace" twice`; code != 13 || !strings.Contains(stdout+stderr, want) {
+		t.Errorf("duplicate key: want exit 13 and %q, got %d: %s%s", want, code, stdout, stderr)
 	}
 }
 
