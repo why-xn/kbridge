@@ -189,6 +189,35 @@ func (t *UserTokens) AuthenticateToken(ctx context.Context, token string) (*auth
 	return &auth.UserClaims{UserID: user.ID, Email: user.Email, Name: user.Name, IsAdmin: user.IsAdmin, TokenOnly: true, TokenExpiresAt: tok.ExpiresAt}, nil
 }
 
+// CheckSession refuses a session JWT whose account was deleted, disabled or
+// made a token user since it was issued (after a restore, an id may name
+// nobody), and takes the email and admin flag from the account as it is now.
+func (t *UserTokens) CheckSession(ctx context.Context, c *auth.UserClaims) (*auth.UserClaims, error) {
+	user, err := t.store.GetUserByID(ctx, c.UserID)
+	reason := ""
+	switch {
+	case err != nil:
+		reason = "loading user: " + err.Error()
+	case user == nil:
+		reason = "user deleted"
+	case !user.IsActive:
+		reason = "user inactive"
+	case user.SignIn == SignInToken:
+		reason = "user signs in with a token"
+	}
+	if err != nil {
+		log.Printf("session check: %s, user=%q", reason, c.Email)
+		return nil, auth.ErrSessionUnavailable
+	}
+	if reason != "" {
+		log.Printf("session rejected: %s, user=%q", reason, c.Email)
+		return nil, errors.New("session refused: " + reason)
+	}
+	out := *c
+	out.Email, out.Name, out.IsAdmin = user.Email, user.Name, user.IsAdmin
+	return &out, nil
+}
+
 // tokenUser checks the token and its user, returning the reason it is refused.
 func (t *UserTokens) tokenUser(ctx context.Context, tok *UserToken) (*User, string) {
 	if !t.isLive(tok) {

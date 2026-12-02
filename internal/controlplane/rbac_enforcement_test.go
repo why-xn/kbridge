@@ -54,7 +54,7 @@ roles:
         resources: ["*"]
         verbs: ["get", "list"]
 `)
-	token, err := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
+	token, err := mintSession(t, srv.adminHandlers.store, jm, &auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
 	if err != nil {
 		t.Fatalf("token: %v", err)
 	}
@@ -99,7 +99,7 @@ bindings:
   - subject: dev@x.com
     roles: ["team-a"]
 `)
-	token, err := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
+	token, err := mintSession(t, srv.adminHandlers.store, jm, &auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
 	if err != nil {
 		t.Fatalf("token: %v", err)
 	}
@@ -124,7 +124,7 @@ bindings:
   - subject: dev@x.com
     roles: ["pods-only"]
 `)
-	token, err := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
+	token, err := mintSession(t, srv.adminHandlers.store, jm, &auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
 	if err != nil {
 		t.Fatalf("token: %v", err)
 	}
@@ -150,7 +150,7 @@ bindings:
   - subject: dev@x.com
     roles: ["prod"]
 `)
-	token, err := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
+	token, err := mintSession(t, srv.adminHandlers.store, jm, &auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
 	if err != nil {
 		t.Fatalf("token: %v", err)
 	}
@@ -187,7 +187,7 @@ bindings:
   - subject: dev@x.com
     roles: ["dev"]
 `)
-	token, err := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
+	token, err := mintSession(t, srv.adminHandlers.store, jm, &auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
 	if err != nil {
 		t.Fatalf("token: %v", err)
 	}

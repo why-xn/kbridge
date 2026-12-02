@@ -111,9 +111,10 @@ func TestMe_NoPolicy(t *testing.T) {
 
 func TestPolicyView_Route(t *testing.T) {
 	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
-	admin, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "a", Email: "admin@x.io", IsAdmin: true})
 	withPolicy, alice, bot := newMeServer(t, engineFor(t, samplePolicy))
 	noPolicy, _, _ := newMeServer(t, nil)
+	admin, _ := mintSession(t, withPolicy.adminHandlers.store, jm, &auth.UserClaims{UserID: "a", Email: "admin@x.io", IsAdmin: true})
+	mintSession(t, noPolicy.adminHandlers.store, jm, &auth.UserClaims{UserID: "a", Email: "admin@x.io", IsAdmin: true})
 	tests := []struct {
 		name      string
 		srv       *HTTPServer

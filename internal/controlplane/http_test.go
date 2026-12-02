@@ -269,7 +269,7 @@ func newCapabilityTestServer(t *testing.T, caps []string) (*HTTPServer, *Command
 	queue, sm := NewCommandQueue(), NewSessionManager(10)
 	srv := NewHTTPServer(connectors, queue, NewAuthHandlers(store, jm, time.Hour),
 		NewAdminHandlers(store, testPepper, nil), nil, nil, sm, jm)
-	token, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "alice@x"})
+	token, _ := mintSession(t, store, jm, &auth.UserClaims{UserID: "u1", Email: "alice@x"})
 	return srv, queue, sm, token
 }
 
@@ -350,7 +350,7 @@ func TestHTTPServer_UserTokenSignIn(t *testing.T) {
 func TestSecretResponsesAreNotCached(t *testing.T) {
 	db := newTestStore(t)
 	hash, _ := auth.HashPassword("long-enough-pass")
-	db.CreateUser(context.Background(), &User{Email: "root@x.io", Name: "r", PasswordHash: hash, IsActive: true, IsAdmin: true})
+	db.CreateUser(context.Background(), &User{ID: "a1", Email: "root@x.io", Name: "r", PasswordHash: hash, IsActive: true, IsAdmin: true})
 	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
 	srv := NewHTTPServer(NewConnectorStore(), NewCommandQueue(), NewAuthHandlers(db, jm, time.Hour),
 		NewAdminHandlers(db, testPepper, NewConnectorStore()), nil, nil, nil, jm)
@@ -412,5 +412,41 @@ func TestAdminClusters_RevokedTokenIsNamed(t *testing.T) {
 	json.Unmarshal(w.Body.Bytes(), &out)
 	if len(out.Clusters) != 1 || out.Clusters[0].TokenRevoked {
 		t.Error("a connector that registered again is still marked revoked")
+	}
+}
+
+// A session JWT is only as good as its account: deleting, disabling or
+// demoting the account takes effect on the next request, not at expiry.
+func TestSessionFollowsTheAccount(t *testing.T) {
+	tests := []struct {
+		name     string
+		change   func(db *SQLiteStore, u *User)
+		path     string
+		wantCode int
+	}{
+		{"unchanged admin", func(*SQLiteStore, *User) {}, "/api/v1/admin/users", http.StatusOK},
+		{"deleted", func(db *SQLiteStore, u *User) { db.DeleteUser(context.Background(), u.ID) }, "/api/v1/clusters", http.StatusUnauthorized},
+		{"disabled", func(db *SQLiteStore, u *User) { u.IsActive = false; db.UpdateUser(context.Background(), u) }, "/api/v1/clusters", http.StatusUnauthorized},
+		{"no longer admin", func(db *SQLiteStore, u *User) { u.IsAdmin = false; db.UpdateUser(context.Background(), u) }, "/api/v1/admin/users", http.StatusForbidden},
+		{"no longer admin, still a user", func(db *SQLiteStore, u *User) { u.IsAdmin = false; db.UpdateUser(context.Background(), u) }, "/api/v1/clusters", http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := newTestStore(t)
+			jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
+			srv := NewHTTPServer(NewConnectorStore(), NewCommandQueue(), NewAuthHandlers(db, jm, time.Hour),
+				NewAdminHandlers(db, testPepper, NewConnectorStore()), nil, nil, nil, jm)
+			u := &User{Email: "root@x.io", Name: "r", PasswordHash: "h", IsActive: true, IsAdmin: true}
+			db.CreateUser(context.Background(), u)
+			tok, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: u.ID, Email: u.Email, IsAdmin: true})
+			tt.change(db, u)
+			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
+			req.Header.Set("Authorization", "Bearer "+tok)
+			w := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, req)
+			if w.Code != tt.wantCode {
+				t.Fatalf("got %d, want %d: %s", w.Code, tt.wantCode, w.Body.String())
+			}
+		})
 	}
 }

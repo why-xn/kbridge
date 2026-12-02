@@ -31,7 +31,7 @@ func newRouteFixture(t *testing.T, policy string) routeFixture {
 	queue, sm := NewCommandQueue(), NewSessionManager(10)
 	store := newTestStore(t)
 	srv := NewHTTPServer(connectors, queue, NewAuthHandlers(store, jm, time.Hour), NewAdminHandlers(store, testPepper, nil), eng, nil, sm, jm)
-	token, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x"})
+	token, _ := mintSession(t, store, jm, &auth.UserClaims{UserID: "u1", Email: "dev@x"})
 	return routeFixture{srv, queue, sm, token}
 }
 

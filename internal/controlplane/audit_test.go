@@ -303,7 +303,7 @@ roles:
         resources: ["*"]
         verbs: ["*"]
 `)
-	token, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
+	token, _ := mintSession(t, srv.adminHandlers.store, jm, &auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
 	tests := []struct {
 		name      string
 		command   []string

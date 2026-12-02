@@ -329,8 +329,8 @@ func TestAdminRoutes_RequireAdminRole(t *testing.T) {
 		NewAuthHandlers(store, jm, time.Hour), NewAdminHandlers(store, testPepper, nil), nil, nil, nil, jm)
 
 	tokenFor := func(isAdmin bool) string {
-		tok, err := jm.GenerateAccessToken(&auth.UserClaims{
-			UserID: "u1", Email: "u@example.com", IsAdmin: isAdmin,
+		tok, err := mintSession(t, store, jm, &auth.UserClaims{
+			UserID: map[bool]string{true: "a1", false: "u1"}[isAdmin], Email: map[bool]string{true: "a@example.com", false: "u@example.com"}[isAdmin], IsAdmin: isAdmin,
 		})
 		if err != nil {
 			t.Fatalf("generate token: %v", err)
@@ -398,14 +398,18 @@ func TestAdminHandler_RevokeUnknownConnectorToken(t *testing.T) {
 func TestReportBindingSync_StoredAndListed(t *testing.T) {
 	eng := engineFor(t, accessPolicy)
 	grpcSrv, db, ids := newSyncServer(t, eng, "dev-1", "prod-1")
-	desired := BindingsVersion(eng.DesiredBindings("dev-1", []string{"alice", "bob"}))
+	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
+	tokens := map[bool]string{}
+	for admin, id := range map[bool]string{true: "a1", false: "u1"} {
+		tokens[admin], _ = mintSession(t, db, jm, &auth.UserClaims{UserID: id, Email: id + "@example.com", IsAdmin: admin})
+	}
+	desired := BindingsVersion(eng.DesiredBindings("dev-1", []string{"a1@example.com", "alice", "bob", "u1@example.com"}))
 	_, err := grpcSrv.ReportBindingSync(context.Background(), &connectorpb.ReportBindingSyncRequest{
 		ConnectorId: ids["dev-1"], Version: desired, InSync: false, Errors: []string{"forbidden: ns dev"},
 	})
 	if err != nil {
 		t.Fatalf("report: %v", err)
 	}
-	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
 	srv := NewHTTPServer(grpcSrv.connectors, NewCommandQueue(), NewAuthHandlers(db, jm, time.Hour),
 		NewAdminHandlers(db, testPepper, nil), eng, nil, nil, jm)
 	tests := []struct {
@@ -418,7 +422,7 @@ func TestReportBindingSync_StoredAndListed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tok, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "u@example.com", IsAdmin: tt.isAdmin})
+			tok := tokens[tt.isAdmin]
 			req, _ := http.NewRequest("GET", "/api/v1/admin/rbac/status", nil)
 			req.Header.Set("Authorization", "Bearer "+tok)
 			w := httptest.NewRecorder()
@@ -593,7 +597,7 @@ func TestAdminClusters_ReportsHeartbeatAndFirstConnection(t *testing.T) {
 	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
 	srv := NewHTTPServer(connectors, NewCommandQueue(), nil, NewAdminHandlers(db, testPepper, connectors), nil, nil, nil, jm)
 	get := func(isAdmin bool) *httptest.ResponseRecorder {
-		tok, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "u@example.com", IsAdmin: isAdmin})
+		tok, _ := mintSession(t, db, jm, &auth.UserClaims{UserID: map[bool]string{true: "a1", false: "u1"}[isAdmin], Email: map[bool]string{true: "a@example.com", false: "u@example.com"}[isAdmin], IsAdmin: isAdmin})
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/clusters", nil)
 		req.Header.Set("Authorization", "Bearer "+tok)
 		w := httptest.NewRecorder()

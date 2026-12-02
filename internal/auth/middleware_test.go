@@ -91,6 +91,19 @@ type fakeTokens struct {
 	claims  *UserClaims
 	err     error
 	offered string
+	// session is what CheckSession answers for a JWT; nil keeps its claims.
+	session    *UserClaims
+	sessionErr error
+}
+
+func (f *fakeTokens) CheckSession(_ context.Context, c *UserClaims) (*UserClaims, error) {
+	if f.sessionErr != nil {
+		return nil, f.sessionErr
+	}
+	if f.session != nil {
+		return f.session, nil
+	}
+	return c, nil
 }
 
 func (f *fakeTokens) AuthenticateToken(_ context.Context, token string) (*UserClaims, error) {
@@ -123,6 +136,8 @@ func TestAuthMiddleware_UserToken(t *testing.T) {
 		{"expired jwt not offered", expired, &fakeTokens{claims: tokenUser}, http.StatusUnauthorized, invalid, "", false},
 		{"bad jwt", "invalid.jwt.token", &fakeTokens{err: errors.New("invalid user token")}, http.StatusUnauthorized, invalid, "", true},
 		{"no authenticator", "kbu_abc", nil, http.StatusUnauthorized, invalid, "", false},
+		{"jwt of a deleted or disabled account", jwtToken, &fakeTokens{sessionErr: errors.New("user deleted")}, http.StatusUnauthorized, invalid, "", false},
+		{"jwt claims come from the account now", jwtToken, &fakeTokens{session: &UserClaims{UserID: "now"}}, http.StatusOK, "", "now", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

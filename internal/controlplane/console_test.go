@@ -76,8 +76,8 @@ func TestServerUIEnabled(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewServer: %v", err)
 			}
-			token, _ := auth.NewJWTManager(cfg.Auth.JWTSecret, time.Hour).
-				GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "admin@x.com", IsAdmin: true})
+			token, _ := mintSession(t, srv.store, auth.NewJWTManager(cfg.Auth.JWTSecret, time.Hour),
+				&auth.UserClaims{UserID: "u1", Email: "admin@x.com", IsAdmin: true})
 			ui := map[bool]int{true: 200, false: 404}[enabled]
 			for path, want := range map[string]int{"/": ui, "/assets/app.js": ui, "/ui/": 404, "/api/v1/admin/clusters": 200} {
 				r := httptest.NewRequest(http.MethodGet, path, nil)

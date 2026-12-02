@@ -14,7 +14,7 @@ import (
 // Every route that reads a JSON body caps it at 1 MiB.
 func TestBodyLimit_AuthRoutes(t *testing.T) {
 	srv, jm := newRBACTestServer(t, "default: r\nroles:\n  - name: r\n    rules: []\n")
-	token, err := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
+	token, err := mintSession(t, srv.adminHandlers.store, jm, &auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
 	if err != nil {
 		t.Fatal(err)
 	}

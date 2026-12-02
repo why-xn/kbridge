@@ -18,11 +18,20 @@ func abort(c *gin.Context, status int, kind, msg string) {
 	c.AbortWithStatusJSON(status, gin.H{"error": msg, "kind": kind})
 }
 
-// TokenAuthenticator signs in a user by a token that is not a JWT. It lives
-// here, not with the store, so auth does not import the control plane.
+// TokenAuthenticator signs in a user by a token that is not a JWT, and
+// checks a JWT's account on every request: a JWT outlives a deleted or
+// disabled account until it expires. It lives here, not with the store, so
+// auth does not import the control plane.
 type TokenAuthenticator interface {
 	AuthenticateToken(ctx context.Context, token string) (*UserClaims, error)
+	// CheckSession returns the claims as the account stands now, or an
+	// error when the account is gone or disabled.
+	CheckSession(ctx context.Context, claims *UserClaims) (*UserClaims, error)
 }
+
+// ErrSessionUnavailable is a session whose account could not be read: the
+// request fails as unavailable, not as a sign-in the user must redo.
+var ErrSessionUnavailable = errors.New("cannot read the session's account")
 
 // WrongTokenKindError is a real token of a kind that cannot sign in. Its
 // message is shown to the caller, so it names the kind and nothing more.
@@ -53,6 +62,10 @@ func AuthMiddleware(jm *JWTManager, ta TokenAuthenticator) gin.HandlerFunc {
 			abort(c, http.StatusUnauthorized, "unauthenticated", wrongKind.Error())
 			return
 		}
+		if errors.Is(err, ErrSessionUnavailable) {
+			abort(c, http.StatusInternalServerError, "unavailable", "internal error")
+			return
+		}
 		if err != nil {
 			// One body for every other reason, so a caller cannot tell why.
 			abort(c, http.StatusUnauthorized, "unauthenticated", "invalid or expired token")
@@ -68,6 +81,9 @@ func AuthMiddleware(jm *JWTManager, ta TokenAuthenticator) gin.HandlerFunc {
 // parse as one to ta. An expired or forged JWT is never offered.
 func authenticate(ctx context.Context, jm *JWTManager, ta TokenAuthenticator, token string) (*UserClaims, error) {
 	claims, err := jm.ValidateAccessToken(token)
+	if err == nil && ta != nil {
+		return ta.CheckSession(ctx, claims)
+	}
 	if err == nil || ta == nil || !errors.Is(err, jwt.ErrTokenMalformed) {
 		return claims, err
 	}

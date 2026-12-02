@@ -26,7 +26,7 @@ func TestHandleStreamCommand_StreamsOutput(t *testing.T) {
 	srv := NewHTTPServer(connectors, NewCommandQueue(), NewAuthHandlers(store, jm, time.Hour),
 		NewAdminHandlers(store, testPepper, nil), nil, NewAuditRecorder(store), sm, jm)
 
-	token, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
+	token, _ := mintSession(t, store, jm, &auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
 	body, _ := json.Marshal(ExecRequest{Command: []string{"logs", "-f", "web"}})
 	req, _ := http.NewRequest("POST", "/api/v1/clusters/prod/stream", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -77,7 +77,7 @@ func TestHandleStreamCommand_NoConnectorStream(t *testing.T) {
 	srv := NewHTTPServer(connectors, NewCommandQueue(), NewAuthHandlers(store, jm, time.Hour),
 		NewAdminHandlers(store, testPepper, nil), nil, NewAuditRecorder(store), NewSessionManager(10), jm)
 
-	token, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
+	token, _ := mintSession(t, store, jm, &auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
 	body, _ := json.Marshal(ExecRequest{Command: []string{"logs", "-f", "web"}})
 	req, _ := http.NewRequest("POST", "/api/v1/clusters/prod/stream", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -102,7 +102,7 @@ func newPolicyStreamServer(t *testing.T) (*HTTPServer, string) {
 	eng.current.Store(mustParse(t, "roles:\n  - name: dev\n    rules:\n      - {clusters: [\"*\"], namespaces: [dev], resources: [\"*\"], verbs: [\"*\"]}\nbindings:\n  - {subject: dev@x.com, roles: [dev]}\n"))
 	srv := NewHTTPServer(connectors, NewCommandQueue(), NewAuthHandlers(store, jm, time.Hour),
 		NewAdminHandlers(store, testPepper, nil), eng, NewAuditRecorder(store), sm, jm)
-	token, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
+	token, _ := mintSession(t, store, jm, &auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
 	return srv, token
 }
 
