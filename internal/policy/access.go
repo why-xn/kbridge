@@ -1,12 +1,12 @@
 package policy
 
 import (
-	"bytes"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/why-xn/kbridge/internal/kubeargs"
-	"gopkg.in/yaml.v3"
 )
 
 // AccessRequest describes a single kubectl action a user wants to perform.
@@ -18,14 +18,20 @@ type AccessRequest struct {
 	// Args is the raw kubectl argument list. Role rules ignore it; guardrails
 	// use it to match on flags such as --all that the verb alone cannot express.
 	Args []string
-	// FlagHidResource is set when an unknown long flag before the resource
-	// took the next token as its value, so the resource may be missing.
-	FlagHidResource bool
+	// Names are other names a rule may list Resource under: a custom kind's
+	// singular and plural, with and without its API group.
+	Names []string
+	// FromManifest marks the check of an object kubectl reads from stdin.
+	FromManifest bool
 }
 
 // DenialMessage tells email what was refused and who can unblock it. It names
 // only the verb, resource, namespace and cluster, never the whole command.
 func (a AccessRequest) DenialMessage(email string) string {
+	if a.orientation() {
+		return fmt.Sprintf("permission denied: %s needs a role on cluster %q, and %s has no access to cluster %q; ask a kbridge admin for one",
+			a.what(), a.Cluster, email, a.Cluster)
+	}
 	what := a.Verb
 	if a.Resource != "" {
 		what += " " + a.Resource
@@ -34,12 +40,25 @@ func (a AccessRequest) DenialMessage(email string) string {
 	if a.Namespace == "*" {
 		where = "in all namespaces"
 	}
-	msg := fmt.Sprintf("permission denied: %s %s on cluster %q is not allowed for %s; ask a kbridge admin to extend your role",
+	return fmt.Sprintf("permission denied: %s %s on cluster %q is not allowed for %s; ask a kbridge admin to extend your role",
 		what, where, a.Cluster, email)
-	if a.Resource == "" && a.FlagHidResource {
-		msg += " (write flags as --flag=value or put them after the resource)"
+}
+
+// orientationVerbs name no object and reveal nothing a role protects: the
+// cluster's version and API, and what the cluster lets the caller do.
+var orientationVerbs = map[string]bool{"version": true, "api-resources": true, "api-versions": true, "explain": true}
+
+// orientation reports a command any role on the cluster admits, in any namespace.
+func (a AccessRequest) orientation() bool {
+	return !a.FromManifest && (orientationVerbs[a.Verb] || (a.Verb == "auth" && (a.Resource == "can-i" || a.Resource == "whoami")))
+}
+
+// what is the command as a denial names it.
+func (a AccessRequest) what() string {
+	if a.Verb == "auth" {
+		return "auth " + a.Resource
 	}
-	return msg
+	return a.Verb
 }
 
 // MatchPattern reports whether value matches pattern, where '*' is a wildcard
@@ -84,165 +103,128 @@ func verbAllowed(verbs, verb string) bool {
 	return false
 }
 
-// podScopedVerbs are kubectl verbs that operate on pods implicitly rather than
-// naming a resource type as their first argument.
-var podScopedVerbs = map[string]bool{
-	"logs": true, "exec": true, "attach": true, "port-forward": true, "cp": true,
+// ParseAccessRequest is the first of ParseAccessRequests: the namespace is the
+// same in all of them.
+func ParseAccessRequest(cluster string, command []string, fallbackNamespace string) AccessRequest {
+	return ParseAccessRequests(cluster, command, fallbackNamespace)[0]
 }
 
-// ParseAccessRequest derives an AccessRequest from a kubectl command (the args
-// after "kubectl"). The verb is the first token; the resource is the first
-// positional token after it, skipping flag values (with any "/name" suffix
-// stripped), or "pods" for pod-scoped verbs. The namespace comes from the last
-// -n/--namespace, "*" for --all-namespaces/-A, else fallbackNamespace, else
-// "default". Only tokens before a real "--" count: kubectl reads the rest as
-// arguments, so the namespace checked is the one kubectl runs in.
-func ParseAccessRequest(cluster string, command []string, fallbackNamespace string) AccessRequest {
+// ParseAccessRequests derives one AccessRequest per distinct resource a kubectl
+// command (the args after "kubectl") names; see commandResources. The command is
+// read as kubectl reads it (kubeargs.Parse): the verb is the first word of its
+// command path, and the namespace comes from the last -n/--namespace, "*" for
+// -A/--all-namespaces, else fallbackNamespace, else "default". No flag after a
+// real "--" is read, so the namespace checked is the one kubectl runs in; the
+// words after it are resources, except for a container verb's command. A line
+// Parse refuses never reaches the policy (Check refuses it first); it is read
+// as far as Parse got, for the audit log.
+func ParseAccessRequests(cluster string, command []string, fallbackNamespace string) []AccessRequest {
 	req := AccessRequest{Cluster: cluster, Namespace: fallbackNamespace, Args: command}
+	line, _ := kubeargs.Parse(command)
+	req.Verb = line.Verb()
+	words, all := scanLine(&req, line)
 	if req.Namespace == "" {
 		req.Namespace = "default"
 	}
-	if len(command) == 0 {
-		return req
-	}
-	req.Verb = command[0]
-	positional, all := scanArgs(&req, command[1:])
-	if all { // kubectl's -A wins over any -n
+	if all || everyNamespace(line.Path) { // kubectl's -A wins over any -n
 		req.Namespace = "*"
 	}
-	req.Resource = positional
-	if podScopedVerbs[req.Verb] {
-		req.Resource = "pods"
+	resources := commandResources(req.Verb, words)
+	if slices.Equal(line.Path, []string{"auth", "reconcile"}) {
+		req.Verb = "apply" // it writes the RBAC objects of its manifest
 	}
-	if idx := strings.IndexByte(req.Resource, '/'); idx >= 0 {
-		req.Resource = req.Resource[:idx]
-	}
-	return req
-}
-
-// scanArgs sets req.Namespace from the namespace flags and returns the first
-// positional token and whether -A was given. A flag value is never taken for
-// the resource: "get -l pods secrets" reads secrets.
-func scanArgs(req *AccessRequest, args []string) (positional string, all bool) {
-	for i := 0; i < len(args); i++ {
-		a, next := args[i], ""
-		if i+1 < len(args) {
-			next = args[i+1]
-		}
-		switch {
-		case a == "--" && kubeargs.EndsFlags(args[:i], req.Verb):
-			return positional, all
-		case !strings.HasPrefix(a, "-"):
-			if positional == "" {
-				positional = a
-			}
-		case a == "--all-namespaces":
-			all = true
-		case a == "--namespace":
-			req.Namespace = next
-			i++
-		case strings.HasPrefix(a, "--namespace="):
-			req.Namespace = strings.TrimPrefix(a, "--namespace=")
-		case strings.HasPrefix(a, "--"):
-			if kubeargs.TakesValue(a) {
-				i++
-			} else if positional == "" && unknownTakesNext(a, next) {
-				req.FlagHidResource = true
-				i++
-			}
-		default:
-			ns, clusterAll, takesNext := shortFlag(a, next, req.Verb)
-			all = all || clusterAll
-			if ns != "" {
-				req.Namespace = ns
-			}
-			if takesNext {
-				i++
-			}
-		}
-	}
-	return positional, all
-}
-
-// unknownTakesNext fails closed on a long flag kbridge does not know: before
-// the resource it is read as taking a value, so "get --sort-by pods secrets"
-// reads secrets. It never takes a flag, so "--no-headers -n dev" keeps -n.
-func unknownTakesNext(flag, next string) bool {
-	return !strings.Contains(flag, "=") && !kubeargs.IsBoolFlag(flag) && next != "" && !strings.HasPrefix(next, "-")
-}
-
-// shortFlag reads a single-dash cluster such as -n, -nteam-b, -n=x or -itn:
-// the namespace it sets, whether it holds -A, and whether its value letter
-// takes the next token.
-func shortFlag(tok, next, verb string) (ns string, all, takesNext bool) {
-	for i := 1; i < len(tok); i++ {
-		c := tok[i]
-		all = all || c == 'A'
-		if (c == 'f' && verb == "logs") || !kubeargs.TakesValue("-"+string(c)) {
-			continue // logs -f is --follow
-		}
-		value := strings.TrimPrefix(tok[i+1:], "=")
-		takesNext = tok[i+1:] == ""
-		if takesNext {
-			value = next
-		}
-		if c == 'n' {
-			ns = value
-		}
-		return ns, all, takesNext
-	}
-	return "", all, false
-}
-
-// manifestVerbs take objects from stdin manifests, which name their own
-// namespaces.
-var manifestVerbs = map[string]bool{
-	"apply": true, "create": true, "replace": true, "delete": true, "patch": true,
-}
-
-// AccessRequests lists every check a command needs: the flag namespace, plus
-// each namespace its stdin manifests write to. The flag namespace is skipped
-// only when every manifest names its own, since kubectl then never uses it.
-func AccessRequests(cluster string, command []string, namespace, stdin string) []AccessRequest {
-	base := ParseAccessRequest(cluster, command, namespace)
-	if !manifestVerbs[base.Verb] || stdin == "" {
-		return []AccessRequest{base}
-	}
-	namespaces, unnamed := manifestNamespaces([]byte(stdin))
 	var out []AccessRequest
-	if unnamed {
-		out = append(out, base)
-	}
-	for _, ns := range namespaces {
-		r := base
-		r.Namespace = ns
+	for _, res := range resources {
+		r := req
+		r.Resource = res
 		out = append(out, r)
 	}
 	return out
 }
 
-// manifestNamespaces returns the distinct metadata.namespace values of the
-// YAML documents in stdin, and whether any document (or none at all) lacks
-// one. It stops at the first decode error: kubectl rejects bad YAML itself.
-// shortcut: List kinds are not unpacked, add items[] if users send them.
-func manifestNamespaces(stdin []byte) (namespaces []string, unnamed bool) {
-	dec := yaml.NewDecoder(bytes.NewReader(stdin))
-	seen := map[string]bool{}
-	docs := 0
-	for {
-		var doc struct {
-			Metadata struct{ Namespace string } `yaml:"metadata"`
-		}
-		if dec.Decode(&doc) != nil {
-			return namespaces, unnamed || docs == 0
-		}
-		docs++
-		ns := doc.Metadata.Namespace
-		if ns == "" {
-			unnamed = true
-		} else if !seen[ns] {
-			seen[ns] = true
-			namespaces = append(namespaces, ns)
+// everyNamespace reports a command that acts in every namespace whatever its
+// flags: drain evicts pods anywhere, and cluster-info dump reads objects and
+// logs across namespaces, so only a role on every namespace may run them.
+func everyNamespace(path []string) bool {
+	return slices.Equal(path, []string{"drain"}) || slices.Equal(path, []string{"cluster-info", "dump"})
+}
+
+// argWords are the words of a command that may name objects: its positional
+// words, and --from's values, which set env and create job read an object from.
+// flags are the long names of the flags given.
+type argWords struct {
+	positional, refs, flags []string
+}
+
+// scanLine sets req.Namespace from the namespace flags and returns the words
+// that may name objects and whether -A was given (any value but false).
+func scanLine(req *AccessRequest, line kubeargs.Line) (w argWords, all bool) {
+	for _, f := range line.Flags {
+		w.flags = append(w.flags, f.Name)
+		switch f.Name {
+		case "--namespace":
+			req.Namespace = f.Value
+		case "--all-namespaces":
+			all = all || !(f.HasValue && isFalse(f.Value))
+		case "--from":
+			w.refs = append(w.refs, f.Value)
 		}
 	}
+	w.positional = line.Words
+	if !kubeargs.IsContainerVerb(req.Verb) { // kubectl reads the words after "--" as resources, not flags
+		w.positional = append(slices.Clip(w.positional), line.Dash...)
+	}
+	return w, all
+}
+
+// isFalse reports a boolean flag value that pflag reads as false.
+func isFalse(val string) bool {
+	b, err := strconv.ParseBool(val)
+	return err == nil && !b
+}
+
+// ObjectRequest is the check for one manifest object: base's verb, the
+// object's resource (see kindResource) and its namespace, or base's when it
+// names none or its kind is cluster-scoped, which is what get nodes is checked
+// in: kubectl ignores a namespace on a cluster-scoped object.
+func ObjectRequest(base AccessRequest, kind, apiVersion, namespace string) AccessRequest {
+	r := base
+	r.FromManifest = true
+	r.Resource, r.Names = kindResource(kind, apiVersion)
+	if namespace != "" && !clusterScoped[r.Resource] {
+		r.Namespace = namespace
+	}
+	return r
+}
+
+// ManifestDenial is the one message for every object of a manifest the role
+// does not cover: kbridge forwards all of a manifest or none of it.
+func ManifestDenial(denied []AccessRequest, email string) string {
+	var parts []string
+	for _, a := range denied {
+		what := a.Resource
+		if what == "" {
+			what = "objects with no kind"
+		}
+		where := fmt.Sprintf("in namespace %q", a.Namespace)
+		if a.Namespace == "*" {
+			where = "in all namespaces"
+		}
+		parts = append(parts, fmt.Sprintf("%s %s %s", a.Verb, what, where))
+	}
+	return fmt.Sprintf("permission denied: the manifest has objects the role of %s does not cover on cluster %q: %s; "+
+		"%sremove these objects from the manifest, or ask a kbridge admin to extend your role",
+		email, denied[0].Cluster, strings.Join(parts, ", "), nothingDone(denied[0].Verb))
+}
+
+// nothingDone says, in the verb's words, what the refusal kept from the
+// cluster; a read changed nothing, so it says nothing.
+func nothingDone(verb string) string {
+	switch {
+	case verb == "delete":
+		return "nothing was deleted: "
+	case readOnlyVerbs[verb] || verb == "diff":
+		return ""
+	}
+	return "nothing was applied: "
 }

@@ -8,8 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-
-	"github.com/spf13/viper"
 )
 
 // EditHandler handles the kubectl edit command locally.
@@ -28,20 +26,23 @@ type EditHandler struct {
 
 // NewEditHandler creates a new edit handler from kubectl edit arguments.
 func NewEditHandler(args []string) (*EditHandler, error) {
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
-	if controlPlaneURL == "" {
-		return nil, errNoControlPlaneURL()
+	if !stdinIsTerminal() {
+		return nil, &failure{kindUsage, "kb edit opens an editor and needs a terminal: change the manifest and run 'kb apply -f -' instead"}
+	}
+	controlPlaneURL, err := requireURL()
+	if err != nil {
+		return nil, err
 	}
 
-	clusterName := viper.GetString(ConfigKeyCurrentCluster)
+	clusterName := currentCluster()
 	if clusterName == "" {
-		return nil, fmt.Errorf("no cluster selected. Run 'kb clusters use <name>' first")
+		return nil, errNoCluster()
 	}
 
 	h := &EditHandler{
-		client:       newAuthenticatedClientWithTimeout(controlPlaneURL, defaultKubectlTimeout+10*time.Second),
+		client:       newAuthenticatedClientWithTimeout(controlPlaneURL, commandTimeout()+10*time.Second),
 		clusterName:  clusterName,
-		timeout:      defaultKubectlTimeout,
+		timeout:      commandTimeout(),
 		originalArgs: args,
 	}
 
@@ -185,12 +186,12 @@ func (h *EditHandler) fetchResource() (string, error) {
 		if resp.Error != "" {
 			return "", fmt.Errorf("%s", resp.Error)
 		}
-		if resp.Output != "" {
-			return "", fmt.Errorf("%s", strings.TrimSpace(resp.Output))
+		if msg := strings.TrimSpace(resp.Stderr + resp.Output); msg != "" {
+			return "", fmt.Errorf("%s", msg)
 		}
 		return "", fmt.Errorf("command failed with exit code %d", resp.ExitCode)
 	}
-
+	fmt.Fprint(os.Stderr, resp.Stderr) // warnings are shown, never put in the editor's buffer
 	return resp.Output, nil
 }
 
@@ -289,10 +290,7 @@ func (h *EditHandler) applyChanges(content []byte) error {
 		return err
 	}
 
-	// Print output
-	if resp.Output != "" {
-		fmt.Print(resp.Output)
-	}
+	resp.print()
 
 	if resp.ExitCode != 0 {
 		if resp.Error != "" {

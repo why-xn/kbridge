@@ -189,22 +189,51 @@ guardrails:
 		{"slash form", []string{"delete", "deployment/api"}, true},
 		{"an unrelated resource is untouched", []string{"delete", "pod", "api-0"}, false},
 		{"a similar prefix is not a match", []string{"delete", "deploymentconfigs", "api"}, false},
+		{"kubectl's short name", []string{"delete", "deploy", "api"}, true},
+		{"group-qualified name", []string{"delete", "deployments.apps", "api"}, true},
+		{"second typed argument", []string{"delete", "pod/api-0", "deploy/api"}, true},
+		{"after a real --", []string{"delete", "pod/api-0", "--", "deploy/api"}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := ParseAccessRequest("prod", tt.command, "")
-			got := p.Evaluate("dev@corp.com", req, "")
-			blocked := got.Outcome == OutcomeBlocked
+			blocked := false
+			for _, req := range ParseAccessRequests("prod", tt.command, "") {
+				blocked = blocked || p.Evaluate("dev@corp.com", req, "").Outcome == OutcomeBlocked
+			}
 			if blocked != tt.blocked {
-				t.Errorf("blocked = %v, want %v (outcome %q, resource %q)",
-					blocked, tt.blocked, got.Outcome, req.Resource)
+				t.Errorf("blocked = %v, want %v", blocked, tt.blocked)
 			}
 		})
 	}
 }
 
-// TestRoleRulesStayExact pins the other half of the trade-off: widening applies
-// to guardrails only, so a role rule never grants more than it spells out.
+// TestGuardrailShortNamePattern pins that a guardrail written with kubectl's
+// short name still fires once the command's resource is read as its canonical
+// plural: a guardrail must not miss what a rule admits.
+func TestGuardrailShortNamePattern(t *testing.T) {
+	p := mustParse(t, `
+default: dev
+roles:
+  - name: dev
+    rules:
+      - {clusters: ["*"], namespaces: ["*"], resources: ["*"], verbs: ["*"]}
+guardrails:
+  - name: no-deploy-delete
+    match: {resources: ["deploy"], verbs: ["delete"]}
+    action: deny
+`)
+	for _, command := range [][]string{{"delete", "deploy", "api"}, {"delete", "deployments", "api"}, {"delete", "deployment/api"}} {
+		req := ParseAccessRequest("prod", command, "")
+		if got := p.Evaluate("dev@corp.com", req, ""); got.Outcome != OutcomeBlocked {
+			t.Errorf("%v: outcome %q, want blocked", command, got.Outcome)
+		}
+	}
+}
+
+// TestRoleRulesStayExact pins the other half of the trade-off: the guess-work
+// singular/plural widening applies to guardrails only. A role rule matches
+// kubectl's own built-in names for a resource (deployment is deployments) and
+// nothing it does not spell out for any other resource.
 func TestRoleRulesStayExact(t *testing.T) {
 	p := mustParse(t, `
 default: dev
@@ -213,11 +242,20 @@ roles:
     rules:
       - clusters: ["*"]
         namespaces: ["*"]
-        resources: ["deployments"]
+        resources: ["deployments", "widgets"]
         verbs: ["delete"]
 `)
-	req := ParseAccessRequest("prod", []string{"delete", "deployment", "api"}, "")
-	if p.Evaluate("dev@corp.com", req, "").Allowed() {
-		t.Error("a role rule for \"deployments\" must not grant \"deployment\": widening only ever removes access")
+	tests := []struct {
+		command []string
+		allowed bool
+	}{
+		{[]string{"delete", "deployment", "api"}, true}, // kubectl's own name for deployments
+		{[]string{"delete", "widget", "api"}, false},    // a guess for a custom resource grants nothing
+	}
+	for _, tt := range tests {
+		req := ParseAccessRequest("prod", tt.command, "")
+		if got := p.Evaluate("dev@corp.com", req, "").Allowed(); got != tt.allowed {
+			t.Errorf("%v: allowed = %v, want %v", tt.command, got, tt.allowed)
+		}
 	}
 }

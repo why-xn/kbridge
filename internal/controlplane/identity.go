@@ -36,8 +36,7 @@ func requireImpersonation(c *gin.Context, a *ConnectorInfo) bool {
 	if connectorSupports(a, capImpersonation) {
 		return true
 	}
-	c.JSON(http.StatusServiceUnavailable, gin.H{
-		"error": "connector does not support impersonation: upgrade the connector for cluster " + a.ClusterName,
-	})
+	respondError(c, http.StatusServiceUnavailable, KindClusterUnavailable,
+		"connector does not support impersonation: upgrade the connector for cluster "+a.ClusterName)
 	return false
 }

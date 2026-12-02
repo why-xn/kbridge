@@ -135,9 +135,13 @@ type RegisterRequest struct {
 	// cluster_name is the unique name identifying this cluster.
 	ClusterName string `protobuf:"bytes,2,opt,name=cluster_name,json=clusterName,proto3" json:"cluster_name,omitempty"`
 	// capabilities lists optional connector features: "impersonation", "rbac-sync".
-	Capabilities  []string `protobuf:"bytes,4,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Capabilities []string `protobuf:"bytes,4,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// protected_namespaces are the namespaces the connector refuses every command
+	// in, so the control plane can refuse them first. A connector before v0.4.0
+	// sends none, and its own refusal still applies.
+	ProtectedNamespaces []string `protobuf:"bytes,5,rep,name=protected_namespaces,json=protectedNamespaces,proto3" json:"protected_namespaces,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *RegisterRequest) Reset() {
@@ -187,6 +191,13 @@ func (x *RegisterRequest) GetClusterName() string {
 func (x *RegisterRequest) GetCapabilities() []string {
 	if x != nil {
 		return x.Capabilities
+	}
+	return nil
+}
+
+func (x *RegisterRequest) GetProtectedNamespaces() []string {
+	if x != nil {
+		return x.ProtectedNamespaces
 	}
 	return nil
 }
@@ -719,7 +730,12 @@ type SubmitCommandResultRequest struct {
 	// exit_code is the command's exit code.
 	ExitCode int32 `protobuf:"varint,4,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
 	// error_message contains error details if the command failed to execute.
-	ErrorMessage  string `protobuf:"bytes,5,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	ErrorMessage string `protobuf:"bytes,5,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	// timed_out is set when the connector killed the command at its timeout.
+	TimedOut bool `protobuf:"varint,6,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
+	// refused_reason is the window's refusal of one of the command's requests,
+	// e.g. one into a protected namespace; kubectl then exits like any failure.
+	RefusedReason string `protobuf:"bytes,7,opt,name=refused_reason,json=refusedReason,proto3" json:"refused_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -785,6 +801,20 @@ func (x *SubmitCommandResultRequest) GetExitCode() int32 {
 func (x *SubmitCommandResultRequest) GetErrorMessage() string {
 	if x != nil {
 		return x.ErrorMessage
+	}
+	return ""
+}
+
+func (x *SubmitCommandResultRequest) GetTimedOut() bool {
+	if x != nil {
+		return x.TimedOut
+	}
+	return false
+}
+
+func (x *SubmitCommandResultRequest) GetRefusedReason() string {
+	if x != nil {
+		return x.RefusedReason
 	}
 	return ""
 }
@@ -1105,6 +1135,8 @@ func (x *StartStream) GetIdentity() *Identity {
 	return nil
 }
 
+// session_id names a stream session, or the request_id of a one-shot command;
+// the connector stops that process and ignores an id it does not know.
 type CancelStream struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
@@ -2289,11 +2321,12 @@ var File_connector_proto protoreflect.FileDescriptor
 
 const file_connector_proto_rawDesc = "" +
 	"\n" +
-	"\x0fconnector.proto\x12\x14kbridge.connector.v1\"\x87\x01\n" +
+	"\x0fconnector.proto\x12\x14kbridge.connector.v1\"\xba\x01\n" +
 	"\x0fRegisterRequest\x12'\n" +
 	"\x0fconnector_token\x18\x01 \x01(\tR\x0econnectorToken\x12!\n" +
 	"\fcluster_name\x18\x02 \x01(\tR\vclusterName\x12\"\n" +
-	"\fcapabilities\x18\x04 \x03(\tR\fcapabilitiesJ\x04\b\x03\x10\x04\"\x1e\n" +
+	"\fcapabilities\x18\x04 \x03(\tR\fcapabilities\x121\n" +
+	"\x14protected_namespaces\x18\x05 \x03(\tR\x13protectedNamespacesJ\x04\b\x03\x10\x04\"\x1e\n" +
 	"\bIdentity\x12\x12\n" +
 	"\x04user\x18\x01 \x01(\tR\x04user\"t\n" +
 	"\x10RegisterResponse\x12\x18\n" +
@@ -2327,14 +2360,16 @@ const file_connector_proto_rawDesc = "" +
 	"\x19GetPendingCommandsRequest\x12!\n" +
 	"\fconnector_id\x18\x01 \x01(\tR\vconnectorId\"^\n" +
 	"\x1aGetPendingCommandsResponse\x12@\n" +
-	"\bcommands\x18\x01 \x03(\v2$.kbridge.connector.v1.CommandRequestR\bcommands\"\xad\x01\n" +
+	"\bcommands\x18\x01 \x03(\v2$.kbridge.connector.v1.CommandRequestR\bcommands\"\xf1\x01\n" +
 	"\x1aSubmitCommandResultRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x16\n" +
 	"\x06stdout\x18\x02 \x01(\fR\x06stdout\x12\x16\n" +
 	"\x06stderr\x18\x03 \x01(\fR\x06stderr\x12\x1b\n" +
 	"\texit_code\x18\x04 \x01(\x05R\bexitCode\x12#\n" +
-	"\rerror_message\x18\x05 \x01(\tR\ferrorMessage\"7\n" +
+	"\rerror_message\x18\x05 \x01(\tR\ferrorMessage\x12\x1b\n" +
+	"\ttimed_out\x18\x06 \x01(\bR\btimedOut\x12%\n" +
+	"\x0erefused_reason\x18\a \x01(\tR\rrefusedReason\"7\n" +
 	"\x1bSubmitCommandResultResponse\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\"\xff\x03\n" +
 	"\x19ControlPlaneStreamMessage\x129\n" +

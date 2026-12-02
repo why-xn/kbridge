@@ -65,13 +65,16 @@ func TestParseAccessRequest(t *testing.T) {
 		{"simple get", []string{"get", "pods"}, "", "get", "pods", "default"},
 		{"fallback namespace", []string{"get", "pods"}, "app", "get", "pods", "app"},
 		{"-n flag overrides fallback", []string{"get", "pods", "-n", "kube-system"}, "app", "get", "pods", "kube-system"},
-		{"--namespace= form", []string{"get", "svc", "--namespace=infra"}, "", "get", "svc", "infra"},
+		{"--namespace= form", []string{"get", "svc", "--namespace=infra"}, "", "get", "services", "infra"},
 		{"all namespaces -A", []string{"get", "pods", "-A"}, "", "get", "pods", "*"},
 		{"all namespaces long", []string{"get", "pods", "--all-namespaces"}, "", "get", "pods", "*"},
 		{"resource/name strips name", []string{"delete", "pods/web-1"}, "", "delete", "pods", "default"},
 		{"logs is pod-scoped", []string{"logs", "web-1"}, "", "logs", "pods", "default"},
 		{"exec is pod-scoped", []string{"exec", "web-1", "--", "sh"}, "", "exec", "pods", "default"},
 		{"empty command", []string{}, "", "", "", "default"},
+		{"flags before the verb", []string{"-n", "kube-system", "delete", "pods", "x"}, "", "delete", "pods", "kube-system"},
+		{"cluster-info dump is everywhere", []string{"cluster-info", "-n", "dev", "dump"}, "", "cluster-info", "", "*"},
+		{"plain cluster-info", []string{"cluster-info", "-n", "dev"}, "", "cluster-info", "", "dev"},
 		{"-A wins over a later -n", []string{"get", "secrets", "-A", "-n", "team-a"}, "", "get", "secrets", "*"},
 		{"-n value is not the resource", []string{"get", "-n", "team-a", "secrets"}, "", "get", "secrets", "team-a"},
 		// kubectl reads the tokens after a real "--" as arguments, never as its own flags
@@ -81,7 +84,7 @@ func TestParseAccessRequest(t *testing.T) {
 		{"-n before -- wins over -n after", []string{"get", "pods", "-n", "team-a", "--", "-n", "kube-system"}, "", "get", "pods", "team-a"},
 		{"quoted -A after -- is an argument", []string{"exec", "pod", "--", "sh", "-c", "kubectl -A"}, "", "exec", "pods", "default"},
 		{"-A after -- is an argument", []string{"exec", "pod", "--", "ls", "-A"}, "", "exec", "pods", "default"},
-		{"resource after -- is not read", []string{"get", "--", "secrets"}, "", "get", "", "default"},
+		{"resource after -- is read", []string{"get", "--", "secrets"}, "", "get", "secrets", "default"},
 		// a "--" taken as a flag's value ends nothing; kubeargs.Check refuses these before the policy runs
 		{"-- as -c value", []string{"exec", "pod", "-c", "--", "-n", "kube-system", "--", "sh"}, "", "exec", "pods", "kube-system"},
 		{"-- as --sort-by value", []string{"get", "pods", "--sort-by", "--", "-n", "kube-system"}, "", "get", "pods", "kube-system"},
@@ -110,8 +113,7 @@ func TestDenialMessage(t *testing.T) {
 		{"namespaced", []string{"delete", "pods", "-n", "team-b"}, `permission denied: delete pods in namespace "team-b"` + tail},
 		{"all namespaces", []string{"get", "pods", "-A"}, `permission denied: get pods in all namespaces` + tail},
 		{"no resource", []string{"apply", "-f", "-"}, `permission denied: apply in namespace "default"` + tail},
-		{"flag hid the resource", []string{"get", "--no-headers", "pods"},
-			`permission denied: get in namespace "default"` + tail + " (write flags as --flag=value or put them after the resource)"},
+		{"canonical name", []string{"get", "deploy", "-n", "team-b"}, `permission denied: get deployments in namespace "team-b"` + tail},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -142,27 +144,6 @@ func TestParseAccessRequest_AttachedNamespace(t *testing.T) {
 	}
 }
 
-func TestManifestNamespaces(t *testing.T) {
-	tests := []struct {
-		name, stdin string
-		want        []string
-		wantUnnamed bool
-	}{
-		{"one namespaced, one not", "metadata:\n  namespace: team-a\n---\nmetadata:\n  name: x\n", []string{"team-a"}, true},
-		{"duplicates collapse", "metadata: {namespace: a}\n---\nmetadata: {namespace: b}\n---\nmetadata: {namespace: a}\n", []string{"a", "b"}, false},
-		{"invalid yaml", "metadata: [\n", nil, true},
-		{"empty", "", nil, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, unnamed := manifestNamespaces([]byte(tt.stdin))
-			if !reflect.DeepEqual(got, tt.want) || unnamed != tt.wantUnnamed {
-				t.Errorf("got %q unnamed=%v, want %q unnamed=%v", got, unnamed, tt.want, tt.wantUnnamed)
-			}
-		})
-	}
-}
-
 func TestParseAccessRequest_SkipsFlagValues(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -176,17 +157,36 @@ func TestParseAccessRequest_SkipsFlagValues(t *testing.T) {
 		{"-o= form", []string{"get", "-o=json", "secrets"}, "secrets", "default"},
 		{"global value flag", []string{"get", "--request-timeout", "pods", "secrets"}, "secrets", "default"},
 		{"pod-scoped verb", []string{"logs", "-c", "app", "web"}, "pods", "default"},
-		{"no aliasing", []string{"get", "--output", "wide", "-n", "dev", "deploy"}, "deploy", "dev"},
+		{"no aliasing", []string{"get", "--output", "wide", "-n", "dev", "deploy"}, "deployments", "dev"},
 		{"short cluster ending in n", []string{"exec", "-itn", "dev", "web", "--", "sh"}, "pods", "dev"},
 		{"short cluster with attached n", []string{"get", "-wndev", "secrets"}, "secrets", "dev"},
 		{"logs -f is follow", []string{"logs", "-f", "-n", "dev", "web"}, "pods", "dev"},
 		{"-l value that looks like -n", []string{"get", "-ln", "secrets"}, "secrets", "default"},
-		{"unknown long flag takes a value", []string{"get", "--sort-by", "pods", "secrets"}, "secrets", "default"},
-		{"unknown long flag hides the resource", []string{"get", "--no-headers", "pods"}, "", "default"},
-		{"unknown long flag with =", []string{"get", "--no-headers=true", "pods"}, "pods", "default"},
-		{"unknown long flag after resource", []string{"get", "pods", "--no-headers"}, "pods", "default"},
-		{"unknown long flag never swallows a flag", []string{"get", "--no-headers", "-n", "dev", "pods"}, "pods", "dev"},
+		{"get's value flag", []string{"get", "--sort-by", "pods", "secrets"}, "secrets", "default"},
+		{"get's boolean flag", []string{"get", "--output-watch-events", "pods"}, "pods", "default"},
+		{"boolean flag with =", []string{"get", "--output-watch-events=true", "pods"}, "pods", "default"},
+		{"boolean flag before -n", []string{"get", "--output-watch-events", "-n", "dev", "pods"}, "pods", "dev"},
+		// kubectl gives a value flag the next word whatever it is: the -n after it is that value
+		{"value flag takes -n", []string{"-n", "prod", "create", "rolebinding", "--field-manager", "-n", "team-a", "--clusterrole=admin", "--group=devs"}, "rolebindings", "prod"},
+		{"value flag takes --namespace", []string{"create", "secret", "generic", "--field-manager", "--namespace", "team-a"}, "secrets", "default"},
+		{"run's value flag takes -n", []string{"run", "--field-manager", "-n", "team-a", "--image=nginx"}, "pods", "default"},
+		{"create deployment -r takes a value", []string{"create", "deployment", "-r", "-n", "team-a", "--image=x"}, "deployments", "default"},
+		{"--all-namespaces=true", []string{"get", "pods", "--all-namespaces=true"}, "pods", "*"},
+		{"-A=false", []string{"get", "pods", "-A=false", "-n", "dev"}, "pods", "dev"},
 		{"known global bool", []string{"get", "--warnings-as-errors", "pods"}, "pods", "default"},
+		{"known common bool", []string{"get", "--no-headers", "pods"}, "pods", "default"},
+		{"--all is a bool", []string{"delete", "--all", "pods"}, "pods", "default"},
+		{"--sort-by takes a value", []string{"get", "--sort-by", ".metadata.name", "pods"}, "pods", "default"},
+		{"--field-selector takes a value", []string{"get", "--field-selector", "status.phase=Running", "pods"}, "pods", "default"},
+		{"--timeout takes a value", []string{"wait", "--timeout", "30s", "--for", "delete", "pod/a"}, "pods", "default"},
+		{"--replicas takes a value", []string{"scale", "--replicas", "3", "deploy/web"}, "deployments", "default"},
+		{"--grace-period takes a value", []string{"delete", "--grace-period", "0", "--force", "pod/web"}, "pods", "default"},
+		{"-v takes the log level", []string{"-v", "6", "get", "secrets"}, "secrets", "default"},
+		{"-v after the verb", []string{"get", "-v", "6", "secrets"}, "secrets", "default"},
+		{"--to-revision takes a value", []string{"rollout", "undo", "--to-revision", "2", "deploy/web"}, "deployments", "default"},
+		{"patch -p takes a value", []string{"patch", "-p", "pods: 1", "secret", "db"}, "secrets", "default"},
+		{"patch --type and --patch take values", []string{"patch", "--type", "merge", "--patch", "{}", "secret", "db"}, "secrets", "default"},
+		{"-p is not a value letter for logs", []string{"logs", "-p", "-n", "dev", "web"}, "pods", "dev"},
 		{"-A inside a short cluster", []string{"get", "-An", "dev", "secrets"}, "secrets", "*"},
 	}
 	for _, tt := range tests {
@@ -196,5 +196,73 @@ func TestParseAccessRequest_SkipsFlagValues(t *testing.T) {
 				t.Errorf("got res=%q ns=%q; want res=%q ns=%q", got.Resource, got.Namespace, tt.wantRes, tt.wantNS)
 			}
 		})
+	}
+}
+
+func TestParseAccessRequests_EveryResource(t *testing.T) {
+	tests := []struct {
+		name    string
+		command []string
+		want    []string
+	}{
+		{"one type, names", []string{"get", "pods", "a", "b"}, []string{"pods"}},
+		{"typed arguments", []string{"get", "pod/a", "secret/b"}, []string{"pods", "secrets"}},
+		{"same type twice", []string{"delete", "pod/a", "pod/b"}, []string{"pods"}},
+		{"bare word after a typed one", []string{"get", "pod/a", "pods"}, []string{"pods"}},
+		{"names after a bare type", []string{"get", "pods", "web", "secret/b"}, []string{"pods"}},
+		{"known bool takes no value", []string{"get", "--show-kind", "secret/x", "pod/y"}, []string{"secrets", "pods"}},
+		{"boolean flag before typed words", []string{"get", "--output-watch-events", "secret/x", "pod/y"}, []string{"secrets", "pods"}},
+		{"--from value", []string{"create", "job", "j", "--from=cronjob/c"}, []string{"jobs", "cronjobs"}},
+		{"--from value spaced", []string{"create", "job", "j", "--from", "cronjob/c"}, []string{"jobs", "cronjobs"}},
+		{"several slashes is no argument", []string{"get", "pod/a", "a/b/c"}, []string{"pods"}},
+		{"empty parts are no argument", []string{"get", "pod/a", "/b", "c/"}, []string{"pods"}},
+		{"json patch value", []string{"patch", "deploy/web", "-p", `{"metadata":{"annotations":{"a.io/b":"c"}}}`}, []string{"deployments"}},
+		{"label pairs", []string{"label", "pod/a", "example.com/team=x", "example.com/old-"}, []string{"pods"}},
+		{"annotate pairs", []string{"annotate", "deploy/web", "kubernetes.io/change-cause=x"}, []string{"deployments"}},
+		{"get does not read pairs", []string{"get", "pod/a", "clusterrole/x=y"}, []string{"pods", "clusterroles"}},
+		{"typed word after --", []string{"get", "pod/a", "--", "secret/db"}, []string{"pods", "secrets"}},
+		{"delete after --", []string{"delete", "pod/a", "--", "secret/db"}, []string{"pods", "secrets"}},
+		{"label after --", []string{"label", "pod/a", "--", "secret/db", "x=y"}, []string{"pods", "secrets"}},
+		{"type after --", []string{"get", "--", "secrets", "db"}, []string{"secrets"}},
+		{"flags after -- are words", []string{"get", "pod/a", "--", "-n", "secret/db"}, []string{"pods", "secrets"}},
+		{"container verb stops at --", []string{"exec", "web", "--", "cat", "secret/db"}, []string{"pods"}},
+		{"pod-scoped verb", []string{"logs", "deploy/web", "secret/b"}, []string{"pods"}},
+		{"auth unchanged", []string{"auth", "can-i", "get", "secret/x"}, []string{"can-i"}},
+		{"no resource", []string{"apply", "-f", "-"}, []string{""}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			for _, r := range ParseAccessRequests("c1", tt.command, "") {
+				got = append(got, r.Resource)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("resources = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestKindResource(t *testing.T) {
+	tests := []struct {
+		kind, apiVersion, want string
+		names                  []string
+	}{
+		{"Deployment", "apps/v1", "deployments", nil},
+		{"Endpoints", "v1", "endpoints", nil},
+		{"CustomResourceDefinition", "apiextensions.k8s.io/v1", "customresourcedefinitions", nil},
+		{"TokenReview", "authentication.k8s.io/v1", "tokenreviews", nil},
+		{"Widget", "example.com/v1", "widgets", []string{"widget", "widgets", "widget.example.com", "widgets.example.com"}},
+		{"Policy", "example.com/v1", "policies", []string{"policy", "policies", "policy.example.com", "policies.example.com"}},
+		{"Gateway", "gateway.networking.k8s.io/v1", "gateways", []string{"gateway", "gateways", "gateway.gateway.networking.k8s.io", "gateways.gateway.networking.k8s.io"}},
+		{"Box", "v1", "boxes", []string{"box", "boxes"}},
+		{"Po", "v1", "pos", []string{"po", "pos"}}, // a short name is no kind
+		{"", "v1", "", nil},
+	}
+	for _, tt := range tests {
+		got, names := kindResource(tt.kind, tt.apiVersion)
+		if got != tt.want || !reflect.DeepEqual(names, tt.names) {
+			t.Errorf("kindResource(%q, %q) = %q %q, want %q %q", tt.kind, tt.apiVersion, got, names, tt.want, tt.names)
+		}
 	}
 }

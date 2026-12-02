@@ -2,10 +2,11 @@
 """Renders docs/assets/architecture.gif and architecture-light.gif: how one command
 travels through kbridge.
 
-    python3 docs/assets/architecture.py            # needs Pillow and DejaVu fonts
+    python3 docs/assets/architecture.py            # needs Pillow 12 or newer and DejaVu fonts
 
-Two commands are shown as they behave on master, whose Guardrails check is not
-yet released (v0.3.1-alpha.1 stops after the role rules): one allowed and run as
+An older Pillow renders a GIF of about 9 MB instead of a few hundred KB.
+
+Two commands are shown as they behave in v0.4.0-alpha.1: one allowed and run as
 the user through impersonation, one refused at the control plane and recorded.
 Edit the timeline in scene() when the flow changes, then re-run.
 """
@@ -139,8 +140,8 @@ def links(d, connected, hot=None):
     """Laptop→control plane, and control plane→each connector. hot colours one link."""
     for key, path, name, sub in (
         ("lap", [(380, 275), (460, 275)], "HTTPS", ""),
-        ("st", [(800, 188), (880, 188)], "gRPC", "connector dials out"),
-        ("pr", [(800, 378), (880, 378)], "gRPC", "connector dials out"),
+        ("st", [(800, 188), (880, 188)], "gRPC", "dials out"),
+        ("pr", [(800, 378), (880, 378)], "gRPC", "dials out"),
     ):
         c = hot[1] if hot and hot[0] == key else (BLUE if connected or key == "lap" else DIM)
         d.line(path, fill=c, width=2)
@@ -168,7 +169,7 @@ def scene(t):
     im = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(im)
     connected = t >= 2.5
-    checks = [("User identity", None), ("Role rules", None), ("Guardrails", None)]
+    checks = [("User identity", None), ("Role rules", None)]
     term, rows, hot, who, active, border, phase = [], [], None, None, False, LINE, "connectors connect"
 
     # 0-2.5 s: connectors dial out to the control plane.
@@ -189,8 +190,7 @@ def scene(t):
         dot(d, [(380, 275), (460, 275)], between(t, 4.5, 5.5), MAUVE)
     if t >= 5.5:
         checks = [("User identity", True if t >= 5.8 else None),
-                  ("Role rules", True if t >= 6.4 else None),
-                  ("Guardrails", True if t >= 7.0 else None)]
+                  ("Role rules", True if t >= 6.4 else None)]
     if 7.2 <= t < 8.2:
         hot = ("st", MAUVE)
         dot(d, [(800, 188), (880, 188)], between(t, 7.2, 8.2), MAUVE)
@@ -213,12 +213,12 @@ def scene(t):
         phase = "kb get secrets -n kube-system"
         typed = "kb get secrets -n kube-system"[: int(between(t, 12, 13.6) * 29)]
         term += [("", TEXT), ("$ " + typed, TEXT)]
-        checks = [("User identity", None), ("Role rules", None), ("Guardrails", None)]
+        checks = [("User identity", None), ("Role rules", None)]
     if 13.6 <= t < 14.6:
         dot(d, [(380, 275), (460, 275)], between(t, 13.6, 14.6), MAUVE)
     if t >= 14.6:
         checks = [("User identity", True if t >= 14.9 else None),
-                  ("Role rules", False if t >= 15.5 else None), ("Guardrails", None)]
+                  ("Role rules", False if t >= 15.5 else None)]
     if t >= 15.5:
         border = RED
         label(d, (CP[0] + CP[2] // 2, CP[1] + CP[3] + 16), "never reaches a cluster", SANS(12), RED, "mm")

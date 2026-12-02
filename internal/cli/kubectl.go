@@ -5,11 +5,10 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
+	"github.com/why-xn/kbridge/internal/kubeargs"
 )
 
 // Default timeout for kubectl commands (5 minutes)
@@ -29,7 +28,6 @@ Examples:
   kb kubectl describe node my-node
   kb kubectl logs my-pod -f`,
 	DisableFlagParsing: true,
-	SilenceUsage:       true,
 	RunE:               runKubectl,
 }
 
@@ -45,7 +43,6 @@ Examples:
   kb k get pods
   kb k get svc -A`,
 	DisableFlagParsing: true,
-	SilenceUsage:       true,
 	RunE:               runKubectl,
 }
 
@@ -55,10 +52,14 @@ func init() {
 }
 
 func runKubectl(cmd *cobra.Command, args []string) error {
-	// Handle help flag manually since flag parsing is disabled
+	// Handle help flag manually since flag parsing is disabled; after "--" it is a
+	// container command's (kb exec web -- ls -h).
 	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
 		if arg == "-h" || arg == "--help" {
-			return cmd.Help()
+			return kubectlHelp(cmd, args)
 		}
 	}
 
@@ -70,81 +71,124 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 		return runKubectlEdit(args, reason)
 	}
 
+	// What the control plane would refuse as kubectl cannot read it is refused here,
+	// before any local file is read.
+	line, err := kubeargs.Parse(args)
+	if err != nil {
+		return lineRefusal(err)
+	}
+
 	// Interactive exec (-i/-t) needs a bidirectional stream, not the one-shot path.
-	if tgt, ok := parseExecArgs(args); ok {
+	if tgt, ok, err := parseExecArgs(args); ok {
+		if err != nil {
+			return err
+		}
 		tgt.reason = reason
 		return execInteractiveFromConfig(tgt)
 	}
 
 	// Port-forward needs a bidi HTTP/2 stream with per-connection multiplexing.
-	if tgt, ok := parsePortForwardArgs(args); ok {
+	if tgt, ok, err := parsePortForwardArgs(args); ok {
+		if err != nil {
+			return err
+		}
 		tgt.reason = reason
 		return portForwardFromConfig(tgt)
 	}
 
 	// Check control plane URL
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
-	if controlPlaneURL == "" {
-		return errNoControlPlaneURL()
+	controlPlaneURL, err := requireURL()
+	if err != nil {
+		return err
 	}
 
 	// Check current cluster
-	currentCluster := viper.GetString(ConfigKeyCurrentCluster)
-	if currentCluster == "" {
-		return fmt.Errorf("no cluster selected. Run 'kb clusters use <name>' first")
+	selected := currentCluster()
+	if selected == "" {
+		return errNoCluster()
 	}
 
-	namespace := flagNamespace(args)
+	namespace := flagNamespace(line)
 
 	// Stream long-lived follow/watch commands via chunked HTTP.
-	if isStreamingCommand(args) {
-		return runStreamingKubectl(controlPlaneURL, currentCluster, args, namespace, reason)
+	if isStreamingCommand(line) {
+		return runStreamingKubectl(controlPlaneURL, selected, args, line, namespace, reason)
 	}
 
 	// Local manifests (-f file/dir/-) are read here and sent as stdin.
-	args, manifests, hasManifests, err := localManifests(args, os.Stdin)
+	args, manifests, parts, err := localManifests(args, os.Stdin)
 	if err != nil {
 		return err
 	}
 
 	// Create client with longer timeout for command execution
-	client := newAuthenticatedClientWithTimeout(controlPlaneURL, defaultKubectlTimeout+10*time.Second)
+	client := newAuthenticatedClientWithTimeout(controlPlaneURL, commandTimeout()+10*time.Second)
 	client.SetReason(reason)
 
 	// Execute the command
-	timeout := int(defaultKubectlTimeout.Seconds())
+	timeout := int(commandTimeout().Seconds())
 	var resp *ExecResponse
-	if hasManifests {
-		resp, err = client.ExecCommandWithStdin(currentCluster, args, namespace, timeout, string(manifests))
+	if parts != nil {
+		resp, err = client.ExecCommandWithStdin(selected, args, namespace, timeout, string(manifests))
+		err = parts.locate(err)
 	} else {
-		resp, err = client.ExecCommand(currentCluster, args, namespace, timeout)
+		resp, err = client.ExecCommand(selected, args, namespace, timeout)
 	}
 	if err != nil {
 		return err
 	}
 
-	// Print output
-	if resp.Output != "" {
-		fmt.Print(resp.Output)
-	}
+	resp.print()
 
 	// Print error message if present
 	if resp.Error != "" {
-		fmt.Fprintf(os.Stderr, "Error: %s\n", resp.Error)
+		fmt.Fprintf(os.Stderr, "Error: %s\n", safeText(resp.Error))
 	}
 
 	// Exit with the same code as the remote kubectl
 	if resp.ExitCode != 0 {
-		os.Exit(exitStatus(int(resp.ExitCode)))
+		return exitCode(exitStatus(int(resp.ExitCode)))
 	}
 
 	return nil
 }
 
+// kbForms are the verbs kb runs in a form of its own, with the flags it takes.
+var kbForms = map[string]string{
+	"port-forward": "Usage: " + pfUsage + "\n\nListens on 127.0.0.1, or on --address (IP addresses or localhost, comma separated),\n" +
+		"and tunnels each connection to the pod through the control plane. PORT is LOCAL:REMOTE, :REMOTE or REMOTE.",
+	"exec":   "Usage: " + execUsage + " (interactive)\n   or: kb exec [-n NAMESPACE] [-c CONTAINER] POD -- COMMAND... (one-shot)",
+	"attach": "Usage: " + attachUsage,
+}
+
+// kubectlHelp prints kb's own form of a verb it runs its own way, else kb's
+// kubectl help; kubectl's per-verb flags are in its reference.
+func kubectlHelp(cmd *cobra.Command, args []string) error {
+	verb, _ := kubeargs.VerbAt(args)
+	if form, ok := kbForms[verb]; ok {
+		fmt.Fprintln(cmd.OutOrStdout(), form)
+		return nil
+	}
+	if verb != "" {
+		fmt.Fprintf(cmd.OutOrStdout(), "kb runs kubectl %s on the selected cluster; its flags: %s\n\n", verb, kubeargs.FlagsURL([]string{verb}))
+	}
+	return cmd.Help()
+}
+
+// print writes kubectl's stdout to stdout and its stderr to stderr.
+func (r *ExecResponse) print() {
+	if len(r.OutputBytes) > 0 {
+		os.Stdout.Write(r.OutputBytes) //nolint:errcheck
+	} else {
+		fmt.Print(r.Output)
+	}
+	fmt.Fprint(os.Stderr, r.Stderr)
+}
+
 // runStreamingKubectl streams a follow/watch command and exits with the remote
 // kubectl's exit code, so failures are not reported as success.
-func runStreamingKubectl(controlPlaneURL, cluster string, args []string, namespace, reason string) error {
-	if _, sources := splitFilenameFlags(args); len(sources) > 0 {
+func runStreamingKubectl(controlPlaneURL, cluster string, args []string, line kubeargs.Line, namespace, reason string) error {
+	if _, sources := filenameFlags(args, line); len(sources) > 0 {
 		return fmt.Errorf("watching resources given with -f is not supported; name the resources instead")
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -156,7 +200,7 @@ func runStreamingKubectl(controlPlaneURL, cluster string, args []string, namespa
 		return err
 	}
 	if code != 0 {
-		os.Exit(exitStatus(code))
+		return exitCode(exitStatus(code))
 	}
 	return nil
 }
@@ -170,22 +214,11 @@ func exitStatus(code int) int {
 	return code
 }
 
-// isStreamingCommand reports whether args use a follow/watch flag and should be
-// streamed rather than run one-shot. -f means --follow only for logs; for every
-// other verb it is --filename.
-func isStreamingCommand(args []string) bool {
-	follow := kubectlVerb(args) == "logs"
-	for _, a := range args {
-		switch a {
-		case "-w", "--watch", "--watch=true", "--watch-only", "--watch-only=true":
-			return true
-		case "-f", "--follow", "--follow=true":
-			if follow {
-				return true
-			}
-		}
-	}
-	return false
+// isStreamingCommand reports whether a line uses a follow/watch flag and should be
+// streamed rather than run one-shot: --watch, --watch-only, or logs --follow.
+// logs -f is --follow; for every other verb it is --filename.
+func isStreamingCommand(line kubeargs.Line) bool {
+	return flagSet(line, "--watch") || flagSet(line, "--watch-only") || (line.Verb() == "logs" && flagSet(line, "--follow"))
 }
 
 // runKubectlEdit handles the kubectl edit command using a local editor workflow.
@@ -198,24 +231,13 @@ func runKubectlEdit(args []string, reason string) error {
 	return handler.Execute()
 }
 
-// flagNamespace returns the namespace kubectl's own -n/--namespace sets, last one winning.
-// Arguments after "--" belong to a container command; the control plane refuses a "--" a
-// flag could take as its value, so the first "--" of a command that runs is a real one.
-func flagNamespace(args []string) string {
+// flagNamespace returns the namespace kubectl's own -n/--namespace sets, last one winning:
+// none after a real "--", which belongs to a container command or names resources.
+func flagNamespace(line kubeargs.Line) string {
 	ns := ""
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "--":
-			return ns
-		case a == "-n" || a == "--namespace":
-			if i+1 < len(args) {
-				ns = args[i+1]
-				i++
-			}
-		case strings.HasPrefix(a, "--namespace="):
-			ns = strings.TrimPrefix(a, "--namespace=")
-		case strings.HasPrefix(a, "-n"):
-			ns = strings.TrimPrefix(a[2:], "=")
+	for _, f := range line.Flags {
+		if f.Name == "--namespace" {
+			ns = f.Value
 		}
 	}
 	return ns

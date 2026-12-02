@@ -67,11 +67,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Guardrail `resources` matching now tolerates the singular and plural spellings
-  kubectl accepts, so a guardrail written for `deployments` also catches
-  `delete deployment api`. This widening applies to guardrails only — role rules
-  stay exact, because there a loose match would grant more than the author
-  spelled out, whereas a guardrail can only take access away.
+- Guardrail `resources` match a command's resources the way role rules do
+  since 0.4.0-alpha.1 (kubectl's own names, so `deploy`, `deployment` and
+  `deployments` are one resource), and on top of that tolerate other singular
+  and plural spellings and a group-qualified name such as `deployments.apps`,
+  so a guardrail written for `deployments` also catches
+  `delete deployments.apps api`. The extra spellings apply to guardrails only:
+  a guardrail can only take access away, so it must not miss a command a rule
+  admits. A guardrail applies to every resource a command names
+  (`delete pod/a deploy/b`) and to every object of a `-f` manifest.
 
 ### Migration
 
@@ -124,10 +128,6 @@ plane wires the service, which it does by default.
 
 ### Fixed
 
-- The connector no longer drops a command when a shutdown signal lands while the
-  poll response carrying it is in flight: the poll runs under the context
-  that only a revoked token cancels, so the command runs and is reported.
-  This also made `TestConnector_ShutdownLetsInFlightCommandFinish` fail on CI.
 - The policy watcher starts from the hash of the content it loaded rather than
   re-reading the file when its goroutine starts, so a ConfigMap update that
   lands in between is no longer missed until the next change.
@@ -142,6 +142,312 @@ plane wires the service, which it does by default.
 Existing databases gain the `audit_logs.reason` column automatically on startup.
 Policy files without a `guardrails:` section keep working unchanged — guardrails
 are opt-in, and a policy with none behaves exactly as before.
+
+## [0.4.0-alpha.1] - 2026-12-02
+
+`kb` is ready for AI agents and CI: an AI agent or a CI job signs in with a
+user token, runs with no prompt and no config file, and gets a stable exit
+code and a JSON error for every failure kbridge produces. The in-cluster
+agent is now called the connector, and a 0.3.1 agent cannot connect to this
+control plane: follow [Upgrading from 0.3.1-alpha.1](#upgrading-from-031-alpha1).
+The admin console can now act: it manages users, user tokens and connector
+tokens. The policy check is stricter: it reads a command line as kubectl v1.31
+does and checks a manifest object by object.
+
+### Added
+
+- **[`scripts/try.sh`](docs/installation.md#try-it-on-your-machine)**: one
+  command builds a two-cluster kind demo with `kb` signed in as a developer;
+  `down` removes it.
+- **[Token users](docs/agents.md) for AI agents and CI**: ordinary users (same
+  roles, checks and audit) that sign in with a `kbu_` token. With
+  `KBRIDGE_URL` and `KBRIDGE_TOKEN` set, `kb` needs no login and writes nothing to disk.
+- **`kb admin users create --token`, `token rotate` and `token revoke`**: a
+  token expires in 1 to 365 days, rotation has a grace period, and user and
+  connector tokens are each refused in the other's place
+  ([security.md](docs/security.md#user-tokens-for-ai-agents-and-ci)).
+- **[Exit codes 10 to 16](docs/cli.md#exit-codes) and
+  `KBRIDGE_ERROR_FORMAT=json`** for failures kbridge produces; API errors and
+  the `X-Kbridge-Error-Kind` stream trailer carry the same `kind`.
+- **`--cluster`, `KBRIDGE_CLUSTER`, `KBRIDGE_TIMEOUT` and `KBRIDGE_CLI_CONFIG`**
+  ([cli.md](docs/cli.md#environment-variables)).
+- **`kb whoami`** (and `GET /api/v1/me`): the account, how it signs in, its
+  roles and what they allow.
+- **`-o json`** on `kb clusters list`, `kb status`, `kb whoami` and the
+  `kb admin` list, create and audit commands.
+- **The [console](docs/console.md) manages users, user tokens and connector
+  tokens**, shows the install commands for a new connector, and has a Roles
+  screen for the loaded policy.
+- **`stderr` and `output_bytes`** in the
+  [one-shot API response](docs/api.md#post-apiv1clustersnameexec).
+- **`kb port-forward --address`** binds the given local addresses.
+- **Admin actions are logged** with the admin who did them; a token only by
+  its prefix.
+
+### Changed
+
+- **The agent is now the connector**: binary, image, chart, command, API and
+  console screen; new tokens start with `kbc_`, old ones keep working
+  ([every old name](#upgrading-from-031-alpha1)).
+- **Failures kbridge produces no longer exit 1**: 10 local error, 13 refusal
+  (one by the connector too), 14 connector gone, 15 timeout, 16 interactive
+  session cut without a status (it exited 0). A command that ran keeps its code.
+- **kubectl's stderr is on `kb`'s stderr** for one-shot commands; the API's
+  `output` holds stdout only.
+- **One-shot output is capped at 3 MiB** and more is refused (exit 13); over
+  4 MiB used to be lost after the whole timeout
+  ([cli.md](docs/cli.md#ordinary-commands-output-and-limits)).
+- **Four one-shot commands at a time per cluster**, not one; no slot within
+  `KBRIDGE_TIMEOUT` exits 15, and stopping `kb` stops its command (`canceled`).
+- **A command line is read as kubectl v1.31 reads it**: an unknown flag is
+  refused (exit 13) wherever it is written, an unknown command gets a "did you
+  mean", and `-v N` is the log level anywhere ([rbac.md](docs/rbac.md#flags)).
+- **Resource names match by plural**: `deployments` admits `deploy`, and
+  `sv*` no longer matches `svc` ([rbac.md](docs/rbac.md#resource-names)).
+- **[Manifests](docs/rbac.md#manifests--f) are checked object by object**, as
+  each object's kind and namespace, all or nothing; kubectl gets kbridge's copy,
+  and a duplicate key, a YAML tag or UTF-16 is refused with the line to fix.
+- **[Subcommands](docs/rbac.md#verbs-that-act-on-other-objects)** (`rollout
+  status`, `set image`, `drain`, `auth reconcile`) are checked against the
+  objects they act on; `version` and `explain` work for any role on the cluster.
+- **[Refused for everyone](docs/rbac.md#refused-for-everyone)** (exit 13): the
+  connector's namespace, `--raw`, `create token`, raw `edit` and `--edit`,
+  and `port-forward` or `attach` other than `kb port-forward` and `kb attach -i`.
+- **`--cluster` is `kb`'s flag**, not kubectl's; `kb edit` needs a terminal,
+  and `kb exec -it` with no terminal runs as `-i`.
+- **Passwords need at least 12 characters**, emails ignore case, and a `kb login`
+  session is sent only to the control plane that issued it.
+- **The audit log says `refused` and `timeout`**; `denied` now means only the
+  policy said no.
+- **[Config files](docs/configuration.md) are strict**: an unknown key stops
+  the control plane or connector at start; the connector chart needs a token.
+- **The control plane chart allows one replica** (SQLite) and **keeps the data
+  volume on [`helm uninstall`](docs/operations.md#uninstall)**.
+
+### Fixed
+
+- **Binary one-shot output arrives byte for byte**; bytes that are not UTF-8
+  used to be replaced.
+- **A one-shot command that never ended** (`kb attach` without `-i`, a killed
+  `kb exec -- tail -f`) held every user's one-shot commands on that cluster for 5 minutes.
+- **A connector told to stop no longer drops a command it was being handed.**
+- **`kb logout` revokes the session where it was issued**, also with
+  `KBRIDGE_URL` set to another control plane.
+- **A wrong control plane URL says so** (exit 10) instead of a false
+  `cluster not found`; trailing slashes are dropped.
+- **A manifest error names the file and its real line**, not stdin.
+- **A port-forward kubectl cannot open says why** (for example a missing pod).
+- **`install.sh` verifies the checksum on macOS** with `shasum` when
+  `sha256sum` is missing.
+
+### Security
+
+v0.3.0-alpha.1 and v0.3.1-alpha.1 let a user get past kbridge's own policy
+check in the ways below. The cluster's own RBAC still applied in every case,
+because every command runs as the user.
+
+- **The policy check could be given a different namespace or resource than
+  kubectl acted on**: words after `--` (`get pod/a -- secret/db`), flags
+  before the verb, or a stdin manifest kubectl parsed differently.
+- **Manifest objects were not checked by kind**: `resources: ["*"]` could
+  apply a Role, and `auth reconcile` let the default `viewer` write RBAC.
+- **Some commands reached past the namespace check**: `--raw`, `create token`
+  (a service account token) and `cluster-info dump`.
+- **Some commands acted on the connector**: `port-forward --address 0.0.0.0`
+  opened a tunnel on its pod, `--output-directory` wrote files there, raw
+  `edit` started an editor, and a mistyped command could quote its `--token`.
+- **Sessions outlived their account**: a deleted or disabled user kept
+  working for up to an hour.
+- **The [admin account could be locked out](docs/security.md#admin-accounts-cannot-be-locked-out)**
+  by deleting or disabling the seeded or the last active admin.
+- **`kb admin audit` printed control characters raw**, so a command could
+  write to the admin's clipboard or forge a row.
+- **A negative `expires_in_days` made a connector token that never expires.**
+- **Session and token responses could be cached**, and three routes read
+  bodies of any size; now `Cache-Control: no-store` and 1 MiB.
+
+### Known limits
+
+Each is in [security.md](docs/security.md#known-limits), with what to do.
+
+- A file copy through `kb exec -i` can stop from around 5 MB (exit 16).
+- On a stream (`logs -f`, `get -w`), kubectl's stderr arrives on stdout.
+- kbridge reads commands with kubectl v1.31's tables of commands and flags.
+- A role allowed to create Secrets can mint a long-lived credential.
+- Lowering `accessCeiling` does not remove existing bindings.
+- One control plane replica: SQLite allows one writer, so there is no HA.
+
+### Upgrading from 0.3.1-alpha.1
+
+**What breaks.** The in-cluster component is renamed from agent to connector:
+its chart, image, command, gRPC service, environment variables and wire
+protocol. A 0.3.1 agent cannot talk to a 0.4.0 control plane, so there is no
+in-place upgrade of the in-cluster part: upgrade the control plane, then
+replace the agent with the connector in each cluster. Each cluster is
+unreachable through kbridge from the control plane upgrade until its
+connector is installed.
+
+**Before you start**, check what can break scripts and saved values:
+
+- **Exit codes.** A refusal, a timeout or a cluster kbridge cannot reach used
+  to exit 1; `kb` now exits 10 `usage`, 11 `unauthenticated`, 12 `denied`,
+  13 `refused`, 14 `cluster_unavailable`, 15 `timeout`, 16 `unavailable`
+  ([docs/cli.md](docs/cli.md#exit-codes)). A command that ran keeps its own
+  exit code.
+- **`kb edit` needs a terminal**; a script that piped into it should use
+  `kb apply -f -`. `kb exec -it` with no terminal on stdin runs as `-i`, with
+  a warning.
+- **A first or changed password needs at least 12 characters**, also when an
+  admin sets or resets one. Existing passwords keep working.
+- **The admin console can now change things**: an admin signed in there can
+  create and delete users and create, rotate and revoke tokens. Check who can
+  reach it, or turn it off ([docs/console.md](docs/console.md#turn-it-off)).
+- **`--cluster` is now kb's flag**: before a `--`, it picks the kbridge
+  cluster and is no longer passed to kubectl
+  ([docs/cli.md](docs/cli.md#--cluster-and-kbridge_cluster)).
+- **Rotating `jwt_secret` while `token_pepper` is empty** now also invalidates
+  every user token, as it already did connector tokens: after such a
+  rotation, rotate each token user's token as well as re-issuing every
+  connector token. Setting `token_pepper` later has the same effect
+  ([docs/security.md](docs/security.md#2-set-a-dedicated-token_pepper)).
+- **A 0.3.1 `kb` keeps working against a 0.4.0 control plane**, so users can
+  update at their own pace, except `kb admin agent-tokens`
+  (`server returned 404: 404 page not found`). It no longer shows kubectl's
+  stderr on one-shot commands, warnings and kubectl's own errors such as
+  `Error from server (NotFound)` included, only the exit code: the control
+  plane now sends stderr in a field the 0.3.1 `kb` does not read.
+- **Saved values and config files are checked harder.** An unknown key in
+  `control-plane.yaml` or in a connector's own config file (the 0.3.1
+  `cluster.region`, `provider`, `kubernetes_version` and `node_count` among
+  them), `replicaCount` above 1 in the control plane chart's values, or a
+  connector install with neither `controlPlane.token` nor
+  `controlPlane.existingSecret`, now fails the start or the `helm upgrade`:
+  remove the key, set `replicaCount: 1`, or pass the token. The charts' own
+  rendered configs use only known keys.
+- **`helm uninstall kbridge-control-plane` keeps the data volume** now; to
+  drop the data, delete the PVC `kbridge-control-plane-data`
+  ([docs/operations.md](docs/operations.md#uninstall)).
+
+Then follow these steps in order.
+
+1. **Back up `kbridge.db`** ([docs/operations.md](docs/operations.md#backup)).
+   On first start the control plane renames the `agent_tokens` table to
+   `connector_tokens` and the `clusters.agent_id` column to `connector_id`,
+   keeping every row. A 0.3.1 control plane started on the upgraded database
+   comes up healthy and Ready, then answers `500` `{"error":"internal error"}`
+   on users, tokens and clusters (its log says `no such column: agent_id`):
+   a healthy pod does not mean a rollback worked. Going back means restoring
+   the backup; see [Rolling back](#rolling-back-to-031-alpha1).
+
+2. **Upgrade the control plane** with the values you set, never with
+   `--reuse-values`, which keeps the old chart's defaults, its image tag
+   included.
+
+   1. A production install has its values file. For the quick start
+      (installed with `--set` only), save the values you set:
+
+      ```bash
+      helm get values kbridge-control-plane -n kbridge -o yaml > cp-values.yaml
+      ```
+
+   2. If the values set `bootstrap.agentToken` or `bootstrap.agentCluster`,
+      rename them to `bootstrap.connectorToken` and
+      `bootstrap.connectorCluster`: the new chart ignores the old names.
+      Outside Helm, the config keys `bootstrap.agent_token` and
+      `bootstrap.agent_cluster` are now `bootstrap.connector_token` and
+      `bootstrap.connector_cluster`. Keep `jwt_secret` and `token_pepper` as
+      they were.
+   3. Upgrade with those values:
+
+      ```bash
+      # Production install
+      helm upgrade kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
+        -n kbridge --version 0.4.0-alpha.1 -f values-control-plane.yaml
+
+      # Quick start
+      helm upgrade kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
+        -n kbridge --version 0.4.0-alpha.1 -f cp-values.yaml
+      rm cp-values.yaml   # it holds the JWT secret and admin password
+      ```
+
+   A `kubectl port-forward` to the control plane, as in the quick start,
+   stays attached to the old pod, and `kb` fails with `EOF` through it:
+   restart it once the new pod is ready.
+
+3. **In each cluster, replace the agent with the connector.**
+
+   1. Save the agent's values:
+
+      ```bash
+      helm get values kbridge-agent -n kbridge -o yaml > connector-values.yaml
+      ```
+
+   2. If the saved values set `image`, delete it: the image changes from
+      `ghcr.io/why-xn/kbridge-agent` to `ghcr.io/why-xn/kbridge-connector`.
+      The chart's other values keep their names, so the rest applies as it is.
+   3. Remove the agent and install the connector with the same values:
+
+      ```bash
+      helm uninstall kbridge-agent -n kbridge
+      helm install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
+        -n kbridge --version 0.4.0-alpha.1 -f connector-values.yaml
+      kb clusters list   # STATUS back to connected
+      ```
+
+   Keep `connector-values.yaml`, the 0.3.1 agent's values, until the upgrade
+   is verified: rolling back reinstalls the agent with it. It may hold the
+   agent token, so delete it afterwards. Nothing else needs doing:
+
+   - **The existing token keeps working.** The control plane finds a token by
+     its HMAC, not by its prefix, so a `kbat_` token minted by 0.3.1 still
+     connects its cluster, as long as `jwt_secret` and `token_pepper` are
+     unchanged. A new `kbc_` token (`kb admin connector-tokens create`) is
+     optional.
+   - **A Secret you created for `controlPlane.existingSecret`**
+     (`kbridge-agent-secrets` in the 0.3.1 production guide) is not removed by
+     `helm uninstall` and keeps working. The docs now call it
+     `kbridge-connector-secrets`; renaming it is optional.
+   - **The role bindings the agent made stay.** `helm uninstall` does not
+     remove them, and the connector adopts the same ones: those labelled
+     `app.kubernetes.io/managed-by=kbridge`, with the same names. Nothing to
+     do.
+   - **Outside Helm:** the binary and command are `kbridge-connector`, the
+     config file is `configs/connector.yaml`, and `KBRIDGE_AGENT_TOKEN` and
+     `KBRIDGE_AGENT_TOKEN_FILE` are `KBRIDGE_CONNECTOR_TOKEN` and
+     `KBRIDGE_CONNECTOR_TOKEN_FILE` (`AGENT_TOKEN` is `CONNECTOR_TOKEN`).
+
+4. **Install the 0.4.0 `kb`** ([docs/installation.md](docs/installation.md#cli-installation)).
+   Renamed for admins and scripts, with no aliases: `kb admin agent-tokens` is
+   `kb admin connector-tokens`, `/api/v1/admin/agent-tokens` is
+   `/api/v1/admin/connector-tokens`, and the console's Agent Tokens screen is
+   Connector Tokens.
+
+#### Rolling back to 0.3.1-alpha.1
+
+Anything written since the backup is lost: audit rows, users, tokens and
+password changes.
+
+1. **Put the 0.3.1 control plane back**, then restore the backup under it:
+
+   ```bash
+   helm history kbridge-control-plane -n kbridge     # the 0.3.1 revision
+   helm rollback kbridge-control-plane <revision> -n kbridge
+   ```
+
+   Then [restore](docs/operations.md#restore) the backup from step 1: start
+   the helper pod, restore the archive, scale the control plane back to 1.
+   Restoring first and rolling back after would start the 0.4.0 pod on the
+   restored database, which migrates it again.
+
+2. **In each cluster, put the agent back** with the values saved in step 3:
+
+   ```bash
+   helm uninstall kbridge-connector -n kbridge
+   helm install kbridge-agent oci://ghcr.io/why-xn/charts/kbridge-agent \
+     -n kbridge --version 0.3.1-alpha.1 -f connector-values.yaml
+   kb clusters list   # STATUS back to connected
+   rm connector-values.yaml
+   ```
 
 ## [0.3.1-alpha.1] - 2026-11-19
 
@@ -309,7 +615,7 @@ granting access until removed), e.g.
   Arguments after `--` are checked too, except a container command after
   `exec`, `attach`, `run` or `debug`; there a value flag just before `--` must
   be written `--flag=value`. See
-  [docs/security.md](docs/security.md#layer-2--the-agent-what-kubectl-can-actually-do)
+  [docs/security.md](docs/security.md#layer-2--the-connector-what-kubectl-can-actually-do)
   for what this does and does not cover.
 - **The agent chart mounts its token at `/var/run/kbridge/sa`** as a projected
   volume (10 minute expiry) and nothing at the default ServiceAccount path. A
@@ -557,7 +863,8 @@ paths — may still change before 1.0.0.
 - **Agent token storage** — tokens are stored only as HMAC-SHA256 digests keyed by a server-side pepper; a stolen database alone cannot be used to verify guessed tokens.
 - mTLS between agents and control plane is planned but deferred; the channel is currently protected by server-authenticated TLS only.
 
-[Unreleased]: https://github.com/why-xn/kbridge/compare/v0.3.1-alpha.1...HEAD
+[Unreleased]: https://github.com/why-xn/kbridge/compare/v0.4.0-alpha.1...HEAD
+[0.4.0-alpha.1]: https://github.com/why-xn/kbridge/compare/v0.3.1-alpha.1...v0.4.0-alpha.1
 [0.3.1-alpha.1]: https://github.com/why-xn/kbridge/compare/v0.3.0-alpha.1...v0.3.1-alpha.1
 [0.3.0-alpha.1]: https://github.com/why-xn/kbridge/compare/v0.2.2-alpha.1...v0.3.0-alpha.1
 [0.2.2-alpha.1]: https://github.com/why-xn/kbridge/compare/v0.2.1-alpha.1...v0.2.2-alpha.1

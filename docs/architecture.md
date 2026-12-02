@@ -41,15 +41,15 @@ Two properties follow from the direction of the arrows:
 ```
 cmd/kb                  CLI entry point (binary `kb`, `kbridge` symlink)
 cmd/controlplane        control plane entry point
-cmd/connector               connector entry point
+cmd/connector           connector entry point
 
 internal/policy         authorization domain: no transport, no storage
 internal/controlplane   HTTP + gRPC servers, store, session routing, audit
-internal/connector          gRPC client, kubectl execution, PTY, port-forward
+internal/connector      gRPC client, kubectl execution, PTY, port-forward
 internal/auth           JWT issue/verify, bcrypt, Gin middleware
 internal/execframe      frame codec for interactive exec
 internal/pfframe        frame codec for port-forward
-api/proto/connectorpb       generated gRPC code (never edited by hand)
+api/proto/connectorpb   generated gRPC code (never edited by hand)
 ```
 
 One dependency rule matters: **`internal/policy` imports nothing heavy.** It has
@@ -167,7 +167,7 @@ over in-memory pipes rather than needing a live cluster.
 ## Authorization pipeline
 
 > **Not yet released.** The guardrail, reason and approval branches below ship
-> in the next release; v0.3.1-alpha.1 stops after the role rules.
+> in the next release; v0.4.0-alpha.1 stops after the role rules.
 
 Every path funnels through one function, `authorizeExec`. There is no second
 authorization route to keep in sync, which is deliberate: a new command path
@@ -175,10 +175,12 @@ inherits the full decision for free.
 
 ```mermaid
 flowchart TD
-    R["command + JWT claims"] --> PARSE["parse to verb, resource,<br/>namespace, raw args"]
-    PARSE --> RBAC{"any role rule<br/>grants it?"}
+    R["command + JWT claims"] --> CHK{"a command line<br/>kubectl v1.31 reads one way?"}
+    CHK -->|no| D0["403 refused<br/>audit: refused"]
+    CHK -->|yes| PARSE["one request per resource<br/>and manifest object"]
+    PARSE --> RBAC{"role rules grant<br/>every request?"}
     RBAC -->|no| D1["403 denied<br/>audit: denied"]
-    RBAC -->|yes| GR{"first matching<br/>guardrail"}
+    RBAC -->|yes| GR{"first matching guardrail,<br/>for each request"}
     GR -->|none| OK["run it"]
     GR -->|deny| D2["403 blocked<br/>audit: blocked"]
     GR -->|require-reason| RE{"reason supplied,<br/>8+ chars?"}
@@ -211,8 +213,7 @@ enforcement.
 
 ## Just-in-time access
 
-> **Not yet released.** Not in v0.3.1-alpha.1, which ignores these keys and
-> commands. It ships in the next release.
+> **Not yet released.** Not in v0.4.0-alpha.1. It ships in the next release.
 
 A `require-approval` guardrail is satisfied only by a grant someone else
 approved.

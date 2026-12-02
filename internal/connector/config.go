@@ -2,9 +2,13 @@
 package connector
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,8 +18,8 @@ import (
 // Config holds the complete configuration for the connector.
 type Config struct {
 	ControlPlane ControlPlaneConfig `yaml:"control_plane"`
-	Cluster    ClusterConfig `yaml:"cluster"`
-	HealthFile string        `yaml:"health_file"`
+	Cluster      ClusterConfig      `yaml:"cluster"`
+	HealthFile   string             `yaml:"health_file"`
 
 	Kubernetes          KubernetesConfig `yaml:"kubernetes"`
 	ProtectedNamespaces []string         `yaml:"protected_namespaces"`
@@ -52,9 +56,9 @@ func defaultKubernetesConfig() KubernetesConfig {
 
 // ControlPlaneConfig holds the control plane connection configuration.
 type ControlPlaneConfig struct {
-	URL       string         `yaml:"url"`
-	Token     string         `yaml:"token"`
-	TokenFile string         `yaml:"token_file"`
+	URL       string             `yaml:"url"`
+	Token     string             `yaml:"token"`
+	TokenFile string             `yaml:"token_file"`
 	TLS       ConnectorTLSConfig `yaml:"tls"`
 }
 
@@ -129,9 +133,9 @@ func readSecretFile(path string) (string, error) {
 }
 
 // resolveSecrets resolves the connector token from file/env/inline sources.
-// Precedence: KBRIDGE_CONNECTOR_TOKEN_FILE > KBRIDGE_CONNECTOR_TOKEN > CONNECTOR_TOKEN > token_file > inline.
+// Precedence: KBRIDGE_CONNECTOR_TOKEN_FILE > KBRIDGE_CONNECTOR_TOKEN > token_file > inline > CONNECTOR_TOKEN.
+// The legacy CONNECTOR_TOKEN is read last, only when none of the others gives a token.
 func (c *Config) resolveSecrets() error {
-	// Try KBRIDGE_CONNECTOR_TOKEN_FILE first, then KBRIDGE_CONNECTOR_TOKEN, then CONNECTOR_TOKEN, then token_file, then inline.
 	if p := os.Getenv("KBRIDGE_CONNECTOR_TOKEN_FILE"); p != "" {
 		v, err := readSecretFile(p)
 		if err != nil {
@@ -163,8 +167,11 @@ func LoadConfig(path string) (*Config, error) {
 	}
 
 	cfg := DefaultConfig()
-	if err := yaml.Unmarshal(data, cfg); err != nil {
-		return nil, fmt.Errorf("parsing config file: %w", err)
+	// Strict, as the control plane's: a misspelt key would otherwise leave its default applied unseen.
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(cfg); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("parsing config file %s: %w (correct or remove the key; docs/configuration.md lists every key)", path, err)
 	}
 
 	if err := cfg.resolveSecrets(); err != nil {
@@ -221,11 +228,11 @@ func applyKubernetesEnv(cfg *Config) {
 
 // Validate checks if the configuration is valid.
 func (c *Config) Validate() error {
-	if c.ControlPlane.URL == "" {
-		return fmt.Errorf("control_plane.url is required")
+	if err := checkControlPlaneAddress(c.ControlPlane.URL); err != nil {
+		return err
 	}
 	if c.ControlPlane.Token == "" {
-		return fmt.Errorf("control_plane.token is required (set via config or CONNECTOR_TOKEN env var)")
+		return fmt.Errorf("control_plane.token is required: set KBRIDGE_CONNECTOR_TOKEN or KBRIDGE_CONNECTOR_TOKEN_FILE, or control_plane.token in the config file")
 	}
 	if c.Cluster.Name == "" {
 		return fmt.Errorf("cluster.name is required")
@@ -235,6 +242,21 @@ func (c *Config) Validate() error {
 	}
 	if c.Sync.Interval <= 0 {
 		return fmt.Errorf("sync.interval must be a positive duration such as 60s")
+	}
+	return nil
+}
+
+// checkControlPlaneAddress requires the gRPC target as host:port; a gRPC
+// scheme prefix such as dns:/// is allowed.
+func checkControlPlaneAddress(url string) error {
+	addr := url
+	if i := strings.Index(addr, ":///"); i > 0 {
+		addr = addr[i+4:]
+	}
+	host, port, err := net.SplitHostPort(addr)
+	n, perr := strconv.Atoi(port)
+	if url == "" || err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("control_plane.url must be host:port, such as control-plane.example.com:9090 (the gRPC port, no https://), got %q", url)
 	}
 	return nil
 }

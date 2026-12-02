@@ -48,6 +48,11 @@ message RegisterRequest {
 
   // capabilities lists optional connector features: "impersonation", "rbac-sync".
   repeated string capabilities = 4;
+
+  // protected_namespaces are the namespaces the connector refuses every command
+  // in, so the control plane can refuse them first. A connector before v0.4.0
+  // sends none, and its own refusal still applies.
+  repeated string protected_namespaces = 5;
 }
 
 // Identity is the person a command runs as; user is already prefixed "kbridge:".
@@ -188,6 +193,13 @@ message SubmitCommandResultRequest {
 
   // error_message contains error details if the command failed to execute.
   string error_message = 5;
+
+  // timed_out is set when the connector killed the command at its timeout.
+  bool timed_out = 6;
+
+  // refused_reason is the window's refusal of one of the command's requests,
+  // e.g. one into a protected namespace; kubectl then exits like any failure.
+  string refused_reason = 7;
 }
 
 // SubmitCommandResultResponse confirms the result was received.
@@ -217,6 +229,8 @@ message StartStream  {
   uint32 cols = 6;
   Identity identity = 7;
 }
+// session_id names a stream session, or the request_id of a one-shot command;
+// the connector stops that process and ignores an id it does not know.
 message CancelStream { string session_id = 1; }
 // eof signals the client closed its stdin; the connector closes the process stdin.
 message StdinData    { string session_id = 1; bytes  data = 2; bool eof = 3; }

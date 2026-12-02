@@ -16,7 +16,7 @@ func (e *Engine) RolesFor(subject string) (roles []string, isDefault bool) {
 	if len(roles) == 1 && p.Default == roles[0] {
 		isDefault = true
 		for _, b := range p.Bindings {
-			if MatchPattern(b.Subject, subject) {
+			if subjectMatches(b.Subject, subject) {
 				isDefault = false
 			}
 		}
@@ -31,9 +31,10 @@ type AccessSummary struct {
 	Level      string   `json:"level"`      // "read-only" | "read-write"
 }
 
-// readOnlyVerbs leaves out "auth": kubectl auth reconcile writes RBAC objects.
+// readOnlyVerbs change nothing in the cluster. auth is one: its can-i and
+// whoami ask, and reconcile, which writes, is checked as apply.
 var readOnlyVerbs = map[string]bool{"get": true, "list": true, "watch": true, "describe": true,
-	"logs": true, "top": true, "explain": true, "version": true, "api-resources": true}
+	"logs": true, "top": true, "explain": true, "version": true, "api-resources": true, "api-versions": true, "auth": true}
 
 func ruleLevel(r Rule) string {
 	for _, v := range r.Verbs {

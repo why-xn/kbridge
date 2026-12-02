@@ -2,39 +2,23 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/why-xn/kbridge/internal/kubeargs"
 )
 
 const maxManifestBytes = 10 << 20
-
-// valueFlags are kubectl global flags that may precede the subcommand and take
-// a separate value, so kubectlVerb must skip that value too.
-var valueFlags = map[string]bool{
-	"-n": true, "--namespace": true, "--context": true, "--cluster": true,
-	"--user": true, "-s": true, "--server": true, "--kubeconfig": true, "--as": true,
-}
-
-// kubectlVerb returns the kubectl subcommand: the first positional argument.
-func kubectlVerb(args []string) string {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if !strings.HasPrefix(a, "-") {
-			return a
-		}
-		if valueFlags[a] {
-			i++
-		}
-	}
-	return ""
-}
 
 // manifestSource is one -f value: a local path, "-" for stdin, or a URL.
 type manifestSource struct {
@@ -45,24 +29,37 @@ func (m manifestSource) isURL() bool {
 	return strings.HasPrefix(m.value, "http://") || strings.HasPrefix(m.value, "https://")
 }
 
-// splitFilenameFlags separates -f/--filename values from the other arguments.
-// "logs -f" means follow, not a filename, so logs is left untouched.
-func splitFilenameFlags(args []string) (rest []string, sources []manifestSource) {
-	if kubectlVerb(args) == "logs" {
-		return args, nil
+// filenameFlags returns the -f/--filename values of a line kubectl reads, and
+// args with those flags taken out and one "-f -" where the first one was.
+// Only a flag kubectl reads as --filename counts: none after a real "--" (a
+// container's command), and not logs -f, which is --follow.
+func filenameFlags(args []string, line kubeargs.Line) (rest []string, sources []manifestSource) {
+	drop := map[int]string{} // word index -> what is left of it
+	at := -1
+	for _, f := range line.Flags {
+		if f.Name != "--filename" {
+			continue
+		}
+		sources = append(sources, manifestSource{f.Value})
+		drop[f.At] = strings.TrimSuffix(args[f.At][:f.Off], "-") // -Rf keeps -R; -f, -fX, --filename go
+		if f.Next {
+			drop[f.At+1] = ""
+		}
+		if at < 0 {
+			at = f.At
+		}
 	}
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case (a == "-f" || a == "--filename") && i+1 < len(args):
-			sources = append(sources, manifestSource{args[i+1]})
-			i++
-		case strings.HasPrefix(a, "--filename="):
-			sources = append(sources, manifestSource{strings.TrimPrefix(a, "--filename=")})
-		case strings.HasPrefix(a, "-f="):
-			sources = append(sources, manifestSource{strings.TrimPrefix(a, "-f=")})
-		default:
+	for i, a := range args {
+		left, dropped := drop[i]
+		if !dropped {
 			rest = append(rest, a)
+			continue
+		}
+		if left != "" {
+			rest = append(rest, left)
+		}
+		if i == at {
+			rest = append(rest, "-f", "-")
 		}
 	}
 	return rest, sources
@@ -72,44 +69,108 @@ func splitFilenameFlags(args []string) (rest []string, sources []manifestSource)
 // runs on the connector, which cannot see the user's files or terminal. Every local
 // file, directory and "-" is read here and sent as stdin behind a single
 // "-f -"; http(s) URLs are fetched here too, since the connector fetches nothing.
-// It returns ok=false when there is nothing to send.
-func localManifests(args []string, stdin io.Reader) (newArgs []string, body []byte, ok bool, err error) {
-	if err := rejectKustomize(args); err != nil {
-		return nil, nil, false, err
+// parts says where each source starts in the body; it is nil when there is
+// nothing to send.
+func localManifests(args []string, stdin io.Reader) (newArgs []string, body []byte, parts manifestParts, err error) {
+	line, err := kubeargs.Parse(args)
+	if err != nil {
+		return nil, nil, nil, lineRefusal(err)
 	}
-	rest, sources := splitFilenameFlags(args)
-	recursive := hasFlag(args, "-R", "--recursive")
-	var buf bytes.Buffer
+	if err := rejectKustomize(line); err != nil {
+		return nil, nil, nil, err
+	}
+	rest, sources := filenameFlags(args, line)
+	recursive := flagSet(line, "--recursive")
+	var m manifestBody
 	for _, src := range sources {
-		if err := appendManifest(&buf, src, recursive, stdin); err != nil {
-			return nil, nil, false, err
+		if err := m.add(src, recursive, stdin); err != nil {
+			return nil, nil, nil, err
 		}
-		ok = true
 	}
-	if !ok {
-		return args, nil, false, nil
+	if m.parts == nil {
+		return args, nil, nil, nil
 	}
-	return append(rest, "-f", "-"), buf.Bytes(), true, nil
+	return rest, m.buf.Bytes(), m.parts, nil
 }
 
-// appendManifest adds one source's documents to buf, each behind a "---"
-// separator so multiple files (YAML or JSON) form one valid YAML stream.
-func appendManifest(buf *bytes.Buffer, src manifestSource, recursive bool, stdin io.Reader) error {
+// manifestBody is the stdin kb sends for -f: every source's documents, and
+// where each source starts.
+type manifestBody struct {
+	buf   bytes.Buffer
+	parts manifestParts
+}
+
+// manifestPart is one file, URL or stdin in the body, and its first line there.
+type manifestPart struct {
+	name string
+	line int
+}
+
+type manifestParts []manifestPart
+
+// manifestAt matches the control plane's "the manifest on stdin, document N: line L".
+var manifestAt = regexp.MustCompile(`^the manifest on stdin(?:, document \d+)?: line (\d+)`)
+
+// locate rewrites a refusal of the body to name the source and its own line:
+// the control plane sees only stdin, kb knows the files.
+func (p manifestParts) locate(err error) error {
+	var f *failure
+	if !errors.As(err, &f) || !strings.HasPrefix(f.Message, "the manifest on stdin") {
+		return err
+	}
+	msg := f.Message
+	if m := manifestAt.FindStringSubmatch(msg); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		part := p.at(n)
+		msg = fmt.Sprintf("the manifest %s, line %d", part.where(), n-part.line+1) + msg[len(m[0]):]
+	} else if len(p) == 1 {
+		msg = "the manifest " + p[0].where() + strings.TrimPrefix(msg, "the manifest on stdin")
+	}
+	return &failure{f.Kind, msg}
+}
+
+// at is the part that holds line n of the body.
+func (p manifestParts) at(n int) manifestPart {
+	found := p[0]
+	for _, part := range p {
+		if part.line <= n {
+			found = part
+		}
+	}
+	return found
+}
+
+func (m manifestPart) where() string {
+	switch {
+	case m.name == "-":
+		return "on stdin"
+	case strings.HasPrefix(m.name, "http://") || strings.HasPrefix(m.name, "https://"):
+		return "from " + m.name
+	}
+	return "in " + m.name
+}
+
+// add appends one source's documents, each file behind a "---" separator so
+// multiple files (YAML or JSON) form one valid YAML stream.
+func (m *manifestBody) add(src manifestSource, recursive bool, stdin io.Reader) error {
 	value := src.value
 	if src.isURL() {
 		data, err := fetchManifest(value)
 		if err != nil {
 			return err
 		}
-		writeDoc(buf, data)
+		m.write(value, data)
 		return nil
+	}
+	if value == "" {
+		return fmt.Errorf("-f needs a file, a directory, a URL or -")
 	}
 	if value == "-" {
 		data, err := io.ReadAll(stdin)
 		if err != nil {
 			return fmt.Errorf("reading manifests from stdin: %w", err)
 		}
-		writeDoc(buf, data)
+		m.write(value, data)
 		return nil
 	}
 	files, err := manifestFiles(value, recursive)
@@ -121,15 +182,20 @@ func appendManifest(buf *bytes.Buffer, src manifestSource, recursive bool, stdin
 		if err != nil {
 			return fmt.Errorf("reading manifest %s: %w", f, err)
 		}
-		writeDoc(buf, data)
+		m.write(f, data)
 	}
 	return nil
 }
 
-func writeDoc(buf *bytes.Buffer, data []byte) {
-	buf.WriteString("---\n")
-	buf.Write(data)
-	buf.WriteString("\n")
+// write adds one source. The first goes in unchanged, so the control plane's
+// line numbers are its own; the others start after a "---" line.
+func (m *manifestBody) write(name string, data []byte) {
+	if m.buf.Len() > 0 {
+		m.buf.WriteString("---\n")
+	}
+	m.parts = append(m.parts, manifestPart{name, bytes.Count(m.buf.Bytes(), []byte("\n")) + 1})
+	m.buf.Write(data)
+	m.buf.WriteString("\n")
 }
 
 // manifestFiles expands a path the way kubectl does: a file is itself; a
@@ -180,8 +246,8 @@ func isManifestFile(p string) bool {
 func fetchManifest(url string) ([]byte, error) {
 	client := http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Get(url)
-	if err != nil {
-		return nil, fmt.Errorf("fetching %s: %w", url, err)
+	if err != nil { // the manifest's server, not the control plane: kb says which
+		return nil, final{&failure{kindUsage, fmt.Sprintf("reading manifest %s: %v", url, errors.Unwrap(err))}}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -189,7 +255,7 @@ func fetchManifest(url string) ([]byte, error) {
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("fetching %s: %w", url, err)
+		return nil, final{&failure{kindUsage, fmt.Sprintf("reading manifest %s: %v", url, err)}}
 	}
 	if len(data) > maxManifestBytes {
 		return nil, fmt.Errorf("fetching %s: larger than 10 MiB", url)
@@ -199,28 +265,20 @@ func fetchManifest(url string) ([]byte, error) {
 
 // rejectKustomize fails fast for any -k: kustomize would run on the connector,
 // which can neither see local directories nor fetch remote bases.
-func rejectKustomize(args []string) error {
-	for i, a := range args {
-		dir := ""
-		switch {
-		case (a == "-k" || a == "--kustomize") && i+1 < len(args):
-			dir = args[i+1]
-		case strings.HasPrefix(a, "--kustomize="):
-			dir = strings.TrimPrefix(a, "--kustomize=")
-		}
-		if dir != "" {
-			return fmt.Errorf("-k is not supported: run 'kubectl kustomize %s | kb %s -f -'", dir, kubectlVerb(args))
+func rejectKustomize(line kubeargs.Line) error {
+	for _, f := range line.Flags {
+		if f.Name == "--kustomize" {
+			return fmt.Errorf("-k is not supported: run 'kubectl kustomize %s | kb %s -f -'", f.Value, line.Verb())
 		}
 	}
 	return nil
 }
 
-func hasFlag(args []string, names ...string) bool {
-	for _, a := range args {
-		for _, n := range names {
-			if a == n || a == n+"=true" {
-				return true
-			}
+// flagSet reports whether line gives the boolean flag name as anything but false.
+func flagSet(line kubeargs.Line, name string) bool {
+	for _, f := range line.Flags {
+		if b, err := strconv.ParseBool(f.Value); f.Name == name && (!f.HasValue || err != nil || b) {
+			return true
 		}
 	}
 	return false

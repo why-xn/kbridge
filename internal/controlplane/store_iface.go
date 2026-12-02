@@ -23,6 +23,14 @@ type Store interface {
 	UpdateCluster(ctx context.Context, cluster *Cluster) error
 	DeleteCluster(ctx context.Context, id string) error
 
+	// User Tokens
+	CreateUserToken(ctx context.Context, t *UserToken) error
+	GetUserTokenByHash(ctx context.Context, hash string) (*UserToken, error)
+	ListUserTokens(ctx context.Context, userID string) ([]*UserToken, error)
+	RotateUserToken(ctx context.Context, t *UserToken, ends func([]*UserToken) map[string]time.Time) error
+	RevokeUserTokens(ctx context.Context, userID string, at time.Time) error
+	TouchUserToken(ctx context.Context, id string, usedAt time.Time) error
+
 	// Connector Tokens
 	CreateConnectorToken(ctx context.Context, token *ConnectorToken) error
 	GetConnectorTokenByHash(ctx context.Context, tokenHash string) (*ConnectorToken, error)

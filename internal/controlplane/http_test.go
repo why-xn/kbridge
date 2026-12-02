@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -268,7 +269,7 @@ func newCapabilityTestServer(t *testing.T, caps []string) (*HTTPServer, *Command
 	queue, sm := NewCommandQueue(), NewSessionManager(10)
 	srv := NewHTTPServer(connectors, queue, NewAuthHandlers(store, jm, time.Hour),
 		NewAdminHandlers(store, testPepper, nil), nil, nil, sm, jm)
-	token, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "alice@x"})
+	token, _ := mintSession(t, store, jm, &auth.UserClaims{UserID: "u1", Email: "alice@x"})
 	return srv, queue, sm, token
 }
 
@@ -285,7 +286,7 @@ func TestExec_RefusesConnectorWithoutImpersonation(t *testing.T) {
 		{"exec attach", "/api/v1/clusters/prod/exec/attach?pod=web&command=sh", nil},
 		{"port-forward", "/api/v1/clusters/prod/port-forward?pod=web&port=5432", nil},
 	}
-	const want = `{"error":"connector does not support impersonation: upgrade the connector for cluster prod"}`
+	const want = `{"error":"connector does not support impersonation: upgrade the connector for cluster prod","kind":"cluster_unavailable"}`
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, queue, sm, token := newCapabilityTestServer(t, nil)
@@ -299,6 +300,152 @@ func TestExec_RefusesConnectorWithoutImpersonation(t *testing.T) {
 			}
 			if len(queue.commands) != 0 || len(sm.sessions) != 0 {
 				t.Errorf("nothing may be routed: %d queued, %d sessions", len(queue.commands), len(sm.sessions))
+			}
+		})
+	}
+}
+
+func TestHTTPServer_UserTokenSignIn(t *testing.T) {
+	store := newTestStore(t)
+	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
+	srv := NewHTTPServer(NewConnectorStore(), NewCommandQueue(), NewAuthHandlers(store, jm, time.Hour),
+		NewAdminHandlers(store, testPepper, nil), nil, nil, nil, jm)
+	user := &User{Email: "bot@x.io", Name: "bot", PasswordHash: "x", IsActive: true, SignIn: SignInToken}
+	if err := store.CreateUser(context.Background(), user); err != nil {
+		t.Fatal(err)
+	}
+	valid, _, err := NewUserTokens(store, testPepper).Issue(context.Background(), user.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedClusterToken(t, store, "prod", "kbat_0123456789abcdef", nil)
+	const invalid = `{"error":"invalid or expired token","kind":"unauthenticated"}`
+	tests := []struct {
+		name     string
+		token    string
+		wantCode int
+		wantBody string
+	}{
+		{"valid user token", valid, http.StatusOK, ""},
+		{"unknown user token", "kbu_unknown", http.StatusUnauthorized, invalid},
+		{"bad jwt", "invalid.jwt.token", http.StatusUnauthorized, invalid},
+		{"connector token", "kbat_0123456789abcdef", http.StatusUnauthorized,
+			`{"error":"this is a connector token: it connects a cluster and cannot be used to sign in","kind":"unauthenticated"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/clusters", nil)
+			req.Header.Set("Authorization", "Bearer "+tt.token)
+			w := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, req)
+			if w.Code != tt.wantCode || (tt.wantBody != "" && w.Body.String() != tt.wantBody) {
+				t.Fatalf("got %d %s, want %d %s", w.Code, w.Body.String(), tt.wantCode, tt.wantBody)
+			}
+		})
+	}
+}
+
+// Every /auth and /api/v1 response may carry a session, a user token or a
+// connector token, so none may be cached, refusals included.
+func TestSecretResponsesAreNotCached(t *testing.T) {
+	db := newTestStore(t)
+	hash, _ := auth.HashPassword("long-enough-pass")
+	db.CreateUser(context.Background(), &User{ID: "a1", Email: "root@x.io", Name: "r", PasswordHash: hash, IsActive: true, IsAdmin: true})
+	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
+	srv := NewHTTPServer(NewConnectorStore(), NewCommandQueue(), NewAuthHandlers(db, jm, time.Hour),
+		NewAdminHandlers(db, testPepper, NewConnectorStore()), nil, nil, nil, jm)
+	admin, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "a1", Email: "root@x.io", IsAdmin: true})
+	tests := []struct {
+		name, method, path, bearer, body string
+		wantCode                         int
+	}{
+		{"login", "POST", "/auth/login", "", `{"email":"root@x.io","password":"long-enough-pass"}`, http.StatusOK},
+		{"refresh refused", "POST", "/auth/refresh", "", `{"refresh_token":"nope"}`, http.StatusUnauthorized},
+		{"admin api without a session", "GET", "/api/v1/admin/users", "", "", http.StatusUnauthorized},
+		{"connector token create", "POST", "/api/v1/admin/connector-tokens", admin, `{"cluster_name":"prod"}`, http.StatusCreated},
+		{"user token create", "POST", "/api/v1/admin/users", admin, `{"email":"bot@x.io","name":"b","token":true}`, http.StatusCreated},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, tt.path, bytes.NewBufferString(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+			if tt.bearer != "" {
+				req.Header.Set("Authorization", "Bearer "+tt.bearer)
+			}
+			w := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, req)
+			if w.Code != tt.wantCode || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("got %d with Cache-Control %q, want %d with no-store: %s", w.Code, w.Header().Get("Cache-Control"), tt.wantCode, w.Body.String())
+			}
+		})
+	}
+}
+
+// A connector dropped because its token was revoked says so, and keeps the
+// heartbeat it last sent, instead of looking like one that never connected.
+func TestAdminClusters_RevokedTokenIsNamed(t *testing.T) {
+	db := newTestStore(t)
+	db.CreateCluster(context.Background(), &Cluster{Name: "c1"})
+	connectors := NewConnectorStore()
+	connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "c1", TokenID: "t1"})
+	seen, _ := connectors.Get("a1")
+	connectors.DropByToken("t1")
+	srv := NewHTTPServer(connectors, NewCommandQueue(), nil, NewAdminHandlers(db, testPepper, connectors), nil, nil, nil, nil)
+
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/clusters", nil))
+	var out struct {
+		Clusters []AdminCluster `json:"clusters"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &out)
+	if len(out.Clusters) != 1 {
+		t.Fatalf("clusters = %s", w.Body.String())
+	}
+	got := out.Clusters[0]
+	if got.Status != ConnectorStatusDisconnected || !got.TokenRevoked || got.LastHeartbeat == nil || !got.LastHeartbeat.Equal(seen.LastSeen) {
+		t.Fatalf("cluster = %+v, want disconnected, token revoked, last heartbeat %v", got, seen.LastSeen)
+	}
+	connectors.Register(&ConnectorInfo{ID: "a2", ClusterName: "c1", TokenID: "t2"})
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/clusters", nil))
+	out.Clusters = nil
+	json.Unmarshal(w.Body.Bytes(), &out)
+	if len(out.Clusters) != 1 || out.Clusters[0].TokenRevoked {
+		t.Error("a connector that registered again is still marked revoked")
+	}
+}
+
+// A session JWT is only as good as its account: deleting, disabling or
+// demoting the account takes effect on the next request, not at expiry.
+func TestSessionFollowsTheAccount(t *testing.T) {
+	tests := []struct {
+		name     string
+		change   func(db *SQLiteStore, u *User)
+		path     string
+		wantCode int
+	}{
+		{"unchanged admin", func(*SQLiteStore, *User) {}, "/api/v1/admin/users", http.StatusOK},
+		{"deleted", func(db *SQLiteStore, u *User) { db.DeleteUser(context.Background(), u.ID) }, "/api/v1/clusters", http.StatusUnauthorized},
+		{"disabled", func(db *SQLiteStore, u *User) { u.IsActive = false; db.UpdateUser(context.Background(), u) }, "/api/v1/clusters", http.StatusUnauthorized},
+		{"no longer admin", func(db *SQLiteStore, u *User) { u.IsAdmin = false; db.UpdateUser(context.Background(), u) }, "/api/v1/admin/users", http.StatusForbidden},
+		{"no longer admin, still a user", func(db *SQLiteStore, u *User) { u.IsAdmin = false; db.UpdateUser(context.Background(), u) }, "/api/v1/clusters", http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := newTestStore(t)
+			jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
+			srv := NewHTTPServer(NewConnectorStore(), NewCommandQueue(), NewAuthHandlers(db, jm, time.Hour),
+				NewAdminHandlers(db, testPepper, NewConnectorStore()), nil, nil, nil, jm)
+			u := &User{Email: "root@x.io", Name: "r", PasswordHash: "h", IsActive: true, IsAdmin: true}
+			db.CreateUser(context.Background(), u)
+			tok, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: u.ID, Email: u.Email, IsAdmin: true})
+			tt.change(db, u)
+			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
+			req.Header.Set("Authorization", "Bearer "+tok)
+			w := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, req)
+			if w.Code != tt.wantCode {
+				t.Fatalf("got %d, want %d: %s", w.Code, tt.wantCode, w.Body.String())
 			}
 		})
 	}

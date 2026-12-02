@@ -139,6 +139,33 @@ func TestAuthHandler_Refresh(t *testing.T) {
 			wantCode: http.StatusOK,
 		},
 		{
+			name: "disabled account",
+			setup: func(t *testing.T, ah *AuthHandlers, store *SQLiteStore) string {
+				user := seedTestUser(t, store)
+				user.IsActive = false
+				store.UpdateUser(context.Background(), user)
+				plain, hash, _ := ah.jwtManager.GenerateRefreshToken()
+				store.CreateRefreshToken(context.Background(), &RefreshToken{
+					ID: uuid.New().String(), UserID: user.ID, TokenHash: hash, ExpiresAt: time.Now().Add(time.Hour),
+				})
+				return plain
+			},
+			wantCode: http.StatusUnauthorized,
+		},
+		{
+			name: "deleted account",
+			setup: func(t *testing.T, ah *AuthHandlers, store *SQLiteStore) string {
+				user := seedTestUser(t, store)
+				plain, hash, _ := ah.jwtManager.GenerateRefreshToken()
+				store.CreateRefreshToken(context.Background(), &RefreshToken{
+					ID: uuid.New().String(), UserID: user.ID, TokenHash: hash, ExpiresAt: time.Now().Add(time.Hour),
+				})
+				store.DeleteUser(context.Background(), user.ID)
+				return plain
+			},
+			wantCode: http.StatusUnauthorized,
+		},
+		{
 			name: "invalid refresh token",
 			setup: func(t *testing.T, ah *AuthHandlers, store *SQLiteStore) string {
 				return "invalid-token"
@@ -188,16 +215,28 @@ func TestAuthHandler_ChangePassword(t *testing.T) {
 		name     string
 		body     map[string]string
 		wantCode int
+		wantBody string
 	}{
 		{
 			name:     "valid change",
-			body:     map[string]string{"current_password": "password123", "new_password": "newpass456"},
+			body:     map[string]string{"current_password": "password123", "new_password": "new-password-456"},
 			wantCode: http.StatusOK,
 		},
 		{
+			name:     "new password shorter than 12 characters",
+			body:     map[string]string{"current_password": "password123", "new_password": "12345678901"},
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "empty new password",
+			body:     map[string]string{"current_password": "password123", "new_password": ""},
+			wantCode: http.StatusBadRequest,
+		},
+		{
 			name:     "wrong current password",
-			body:     map[string]string{"current_password": "wrongpass", "new_password": "newpass456"},
+			body:     map[string]string{"current_password": "wrongpass", "new_password": "new-password-456"},
 			wantCode: http.StatusUnauthorized,
+			wantBody: `{"error":"the current password is wrong: nothing was changed","kind":"unauthenticated"}`,
 		},
 	}
 
@@ -224,14 +263,14 @@ func TestAuthHandler_ChangePassword(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 			r.ServeHTTP(w, req)
 
-			if w.Code != tt.wantCode {
-				t.Errorf("expected %d, got %d; body: %s", tt.wantCode, w.Code, w.Body.String())
+			if w.Code != tt.wantCode || (tt.wantBody != "" && w.Body.String() != tt.wantBody) {
+				t.Errorf("expected %d %s, got %d; body: %s", tt.wantCode, tt.wantBody, w.Code, w.Body.String())
 			}
 
 			// Verify the new password works after successful change
 			if tt.wantCode == http.StatusOK {
 				updated, _ := store.GetUserByID(context.Background(), user.ID)
-				if !auth.CheckPassword("newpass456", updated.PasswordHash) {
+				if !auth.CheckPassword("new-password-456", updated.PasswordHash) {
 					t.Error("new password should work after change")
 				}
 			}

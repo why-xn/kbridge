@@ -238,8 +238,8 @@ roles:
 				t.Errorf("error = %q, want %q", got["error"], want)
 			}
 			logs, total, _ := store.ListAuditLogs(context.Background(), AuditLogFilter{})
-			if total != 1 || logs[0].Status != AuditStatusDenied {
-				t.Errorf("want 1 denied audit row, got %d: %+v", total, logs)
+			if total != 1 || logs[0].Status != AuditStatusRefused {
+				t.Errorf("want 1 refused audit row, got %d: %+v", total, logs)
 			}
 			if n := len(queue.GetPendingForConnector("a1")); n != 0 {
 				t.Errorf("want nothing enqueued, got %d", n)
@@ -287,6 +287,8 @@ roles:
 	}
 }
 
+const manifestTail = "nothing was applied: remove these objects from the manifest, or ask a kbridge admin to extend your role"
+
 func TestAuthorizeExec_ManifestNamespace(t *testing.T) {
 	srv, jm := newRBACTestServer(t, `
 default: developer
@@ -298,7 +300,7 @@ roles:
         resources: ["*"]
         verbs: ["*"]
 `)
-	token, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
+	token, _ := mintSession(t, srv.adminHandlers.store, jm, &auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
 	tests := []struct {
 		name      string
 		command   []string
@@ -306,12 +308,12 @@ roles:
 		manifest  string
 		wantDeny  string
 	}{
-		{"manifest namespace allowed without -n", []string{"apply", "-f", "-"}, "", "metadata:\n  namespace: team-a\n", ""},
-		{"unnamed document falls back to default", []string{"apply", "-f", "-"}, "", "metadata:\n  name: x\n",
-			`permission denied: apply in namespace "default" on cluster "prod" is not allowed for dev@x.com; ask a kbridge admin to extend your role`},
+		{"manifest namespace allowed without -n", []string{"apply", "-f", "-"}, "", "kind: Pod\nmetadata:\n  namespace: team-a\n", ""},
+		{"unnamed document falls back to default", []string{"apply", "-f", "-"}, "", "kind: Pod\nmetadata:\n  name: x\n",
+			`permission denied: the manifest has objects the role of dev@x.com does not cover on cluster "prod": apply pods in namespace "default"; ` + manifestTail},
 		{"manifest namespace differs from -n", []string{"apply", "-f", "-", "-n", "team-a"}, "team-a",
-			"metadata:\n  namespace: team-a\n---\nmetadata:\n  namespace: team-b\n",
-			`permission denied: apply in namespace "team-b" on cluster "prod" is not allowed for dev@x.com; ask a kbridge admin to extend your role`},
+			"kind: Pod\nmetadata:\n  namespace: team-a\n---\nkind: Pod\nmetadata:\n  namespace: team-b\n",
+			`permission denied: the manifest has objects the role of dev@x.com does not cover on cluster "prod": apply pods in namespace "team-b"; ` + manifestTail},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

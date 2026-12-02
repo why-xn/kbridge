@@ -12,12 +12,14 @@ type ConnectorInfo struct {
 	Token       string
 	// TokenID is the id of the connector token it registered with, so revoking
 	// the token can find and drop it.
-	TokenID     string
-	Status      string
+	TokenID      string
+	Status       string
 	RegisteredAt time.Time
-	LastSeen    time.Time
+	LastSeen     time.Time
 	// Capabilities the connector advertised at registration, e.g. "impersonation".
 	Capabilities []string
+	// ProtectedNamespaces are the namespaces its window refuses every command in.
+	ProtectedNamespaces []string
 	// SyncStatus is the connector's last binding sync report; nil until it reports.
 	SyncStatus *SyncStatus
 }
@@ -45,14 +47,15 @@ type replacedConnector struct {
 
 // ConnectorStore manages registered connectors in memory.
 type ConnectorStore struct {
-	mu     sync.RWMutex
+	mu         sync.RWMutex
 	connectors map[string]*ConnectorInfo
 	// validTokens holds pre-configured connector tokens for validation.
 	// In production, this would be stored in a database.
 	validTokens map[string]bool
-	// revoked names clusters whose connector was dropped by token revocation, so
-	// the clusters list shows them disconnected until a connector registers again.
-	revoked map[string]bool
+	// revoked maps clusters whose connector was dropped by token revocation to
+	// that connector's last heartbeat, so the clusters list shows them
+	// disconnected, and why, until a connector registers again.
+	revoked map[string]time.Time
 	// replaced holds ids a newer registration for the same cluster replaced,
 	// with when and for which cluster, so their late calls are refused instead
 	// of re-registering while the replacing connector is connected.
@@ -65,9 +68,9 @@ type ConnectorStore struct {
 // NewConnectorStore creates a new connector store.
 func NewConnectorStore() *ConnectorStore {
 	return &ConnectorStore{
-		connectors:      make(map[string]*ConnectorInfo),
+		connectors:  make(map[string]*ConnectorInfo),
 		validTokens: make(map[string]bool),
-		revoked:     make(map[string]bool),
+		revoked:     make(map[string]time.Time),
 		replaced:    make(map[string]replacedConnector),
 	}
 }
@@ -246,7 +249,7 @@ func (s *ConnectorStore) DropByToken(tokenID string) []string {
 	for id, connector := range s.connectors {
 		if connector.TokenID == tokenID {
 			delete(s.connectors, id)
-			s.revoked[connector.ClusterName] = true
+			s.revoked[connector.ClusterName] = connector.LastSeen
 			dropped = append(dropped, connector)
 			ids = append(ids, id)
 		}
@@ -266,6 +269,15 @@ func (s *ConnectorStore) RevokedClusters() []string {
 		names = append(names, name)
 	}
 	return names
+}
+
+// RevokedHeartbeat is the last heartbeat of the connector a token revocation
+// dropped from cluster, and whether one was dropped and none registered since.
+func (s *ConnectorStore) RevokedHeartbeat(cluster string) (time.Time, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	t, ok := s.revoked[cluster]
+	return t, ok
 }
 
 // notifyDisconnected fires OnDisconnect for each connector; call without the lock.

@@ -6,14 +6,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/why-xn/kbridge/api/proto/connectorpb"
 	"github.com/why-xn/kbridge/internal/auth"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -801,3 +804,31 @@ func TestHeartbeat_ReconnectsAfterStreamDrop(t *testing.T) {
 		t.Fatalf("status after heartbeat = %s, want connected", a.Status)
 	}
 }
+
+// fakeTransportStream names the method a fake server stream was called for.
+type fakeTransportStream struct{ grpc.ServerTransportStream }
+
+func (fakeTransportStream) Method() string { return "/kbridge.agent.v1.AgentService/Register" } // pre-rename: the 0.3.1 service
+
+// A 0.3.1 agent calls a service that no longer exists; the control plane
+// says so in its log instead of answering Unimplemented in silence.
+func TestUnknownServiceIsLogged(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	ctx := grpc.NewContextWithServerTransportStream(context.Background(), fakeTransportStream{})
+	err := logUnknownService(nil, fakeServerStream{ctx: ctx})
+	if status.Code(err) != codes.Unimplemented {
+		t.Fatalf("err = %v, want Unimplemented", err)
+	}
+	if !strings.Contains(buf.String(), "kbridge agent of 0.3.1 or older called /kbridge.agent.v1.AgentService/Register: replace it with kbridge-connector") { // pre-rename
+		t.Errorf("log = %q", buf.String())
+	}
+}
+
+type fakeServerStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (f fakeServerStream) Context() context.Context { return f.ctx }

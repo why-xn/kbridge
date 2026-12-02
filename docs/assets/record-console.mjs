@@ -1,14 +1,20 @@
 #!/usr/bin/env node
-// Records the kbridge admin console flow (sign in, Clusters, Audit Log, Users)
-// as PNG frames at a fixed rate, for assembling into the README GIF with ffmpeg.
+// Records the kbridge admin console tour (Clusters, Audit Log, Connector Tokens,
+// Users with a new AI agent user and its token, Roles) as PNG frames at a fixed
+// rate, for assembling into the README GIF with ffmpeg. It signs in before the
+// clock starts, so the GIF opens on Clusters.
 //
 // Usage:
 //   KB_URL=http://localhost:8081/ KB_EMAIL=admin@kbridge.local KB_PASSWORD=... \
 //   KB_THEME=dark|light KB_FRAMES=./frames-dark node record-console.mjs
-// Optional: KB_FILTER_USER (default dev@example.com), KB_FPS (default 8),
+// Optional: KB_FILTER_USER (default dev@example.com), KB_NEW_USER (default
+//   triage-bot@example.com), KB_FPS (default 8),
 //   KB_WIDTH x KB_HEIGHT viewport (default 1760x1080: Clusters fits with no scroll and the audit table is not clipped with details open),
 //   CHROME (default: newest chrome-headless-shell under ~/.cache/ms-playwright).
-// The demo needs at least one denied row for KB_FILTER_USER, or the run fails.
+// The demo needs at least one denied row for KB_FILTER_USER, and no user
+// KB_NEW_USER yet, or the run fails. The run creates KB_NEW_USER with a real
+// token and shows it: use a throwaway control plane, and revoke the token and
+// delete the user after each run.
 // Run it against a control plane seeded with a few clusters, users and audit
 // rows (none of it real), once per theme, then assemble each frame set:
 //   ffmpeg -framerate 8 -i frames-dark/f%04d.png \
@@ -27,6 +33,7 @@ const PASSWORD = env.KB_PASSWORD;
 const THEME = env.KB_THEME || 'dark';
 const OUT = env.KB_FRAMES || `./frames-${THEME}`;
 const FILTER_USER = env.KB_FILTER_USER || 'dev@example.com';
+const NEW_USER = env.KB_NEW_USER || 'triage-bot@example.com';
 const FPS = Number(env.KB_FPS || 8);
 const W = Number(env.KB_WIDTH || 1760), H = Number(env.KB_HEIGHT || 1080);
 if (!PASSWORD) { console.error('set KB_PASSWORD to the admin password'); process.exit(2); }
@@ -137,12 +144,22 @@ async function main() {
   };
   const addCursor = () => evalJs(CURSOR_JS).then(() => moveTo(mouse, 1));
 
-  // Load and settle before the clock starts, so frame 0 is a finished sign-in page.
+  // Sign in and settle before the clock starts, so frame 0 is a finished Clusters page.
   await c.send('Page.navigate', { url: BASE + '#/login' });
   await waitFor(`!!document.querySelector('input[type=email]')`, 'sign-in form');
-  await sleep(600);
   const theme = await evalJs(`document.documentElement.dataset.theme`);
   if (theme !== THEME) throw new Error(`console is in ${theme} theme, wanted ${THEME}`);
+  await click('input[type=email]');
+  await type(EMAIL, 0);
+  await click('input[type=password]');
+  await type(PASSWORD, 0);
+  await click('button.signin');
+  await waitFor(`location.hash.startsWith('#/clusters') && document.querySelectorAll('section.card > *').length > 0`, 'clusters');
+  if (await evalJs(`!!document.querySelector('.pw-err:not(.hidden), [role=alert]:not(.hidden)')`)) throw new Error('sign-in error shown');
+  const fit = await evalJs(`[document.documentElement.scrollHeight, innerHeight]`);
+  console.log(`clusters page ${fit[0]}px tall in a ${fit[1]}px viewport`);
+  if (fit[0] > fit[1]) throw new Error(`Clusters needs scrolling: raise KB_HEIGHT to at least ${fit[0]}`);
+  await sleep(800);
   await addCursor();
 
   // Frame clock: frame n is the screen at n/FPS seconds; a slow capture repeats the last frame.
@@ -165,28 +182,14 @@ async function main() {
 
   const mark = (what) => console.log(`${((Date.now() - t0) / 1000).toFixed(1)}s ${what}`);
   try {
-    await sleep(300);
-    await click('input[type=email]');
-    await type(EMAIL, 25);
-    await click('input[type=password]');
-    await type(PASSWORD, 25);
-    await sleep(200);
-    mark('typed');
-    await click('button.signin');
-    await waitFor(`location.hash.startsWith('#/clusters') && document.querySelectorAll('section.card > *').length > 0`, 'clusters');
-    if (await evalJs(`!!document.querySelector('.pw-err:not(.hidden), [role=alert]:not(.hidden)')`)) throw new Error('sign-in error shown');
     mark('clusters');
-    await addCursor();
-    const fit = await evalJs(`[document.documentElement.scrollHeight, innerHeight]`);
-    console.log(`clusters page ${fit[0]}px tall in a ${fit[1]}px viewport`);
-    if (fit[0] > fit[1]) throw new Error(`Clusters needs scrolling: raise KB_HEIGHT to at least ${fit[0]}`);
     await moveTo([W - 130, H - 80], 400);
-    await sleep(2200);
+    await sleep(1500);
 
     mark('audit');
     await click('a[href="#/audit"]');
     await waitFor(`document.querySelectorAll('tr.row').length > 0`, 'audit rows');
-    await sleep(900);
+    await sleep(600);
     await click('input[name=user]');
     await type(FILTER_USER, 25);
     await enter();
@@ -203,13 +206,43 @@ async function main() {
     const clip = await evalJs(`(() => { const w = document.querySelector('.scroll'); return w.scrollWidth - w.clientWidth; })()`);
     if (clip > 0) throw new Error(`audit table clipped by ${clip}px with details open: raise KB_WIDTH`);
     await moveTo([W / 2, H - 40], 400);
-    await sleep(2300);
+    await sleep(2000);
+
+    mark('tokens');
+    await click('a[href="#/tokens"]');
+    await waitFor(`!!document.querySelector('.info-banner') && !!document.querySelector('section.card[aria-label="Connector tokens"] tbody tr')`, 'connector tokens');
+    await moveTo([W - 130, H - 60], 400);
+    await sleep(1800);
 
     mark('users');
     await click('a[href="#/users"]');
-    await waitFor(`[...document.querySelectorAll('th')].some((e) => e.textContent === 'Cluster Access') && document.querySelectorAll('tbody tr').length > 1`, 'users');
-    await moveTo([W - 130, H - 60], 400);
+    await waitFor(`[...document.querySelectorAll('th')].some((e) => e.textContent === 'Sign-in') && document.querySelectorAll('tbody tr').length > 1`, 'users');
+    if (await evalJs(`[...document.querySelectorAll('.u-email')].some((e) => e.textContent === ${JSON.stringify(NEW_USER)})`)) throw new Error(`${NEW_USER} exists: delete it first`);
+    await moveTo([W / 2, 420], 500);
+    await sleep(1300);
+    await click('button.pbtn');
+    await waitFor(`!!document.querySelector('dialog[open] input[type=email]')`, 'new user dialog');
+    await click('dialog[open] input[type=text]');
+    await type('Triage bot', 15);
+    await click('dialog[open] input[type=email]');
+    await type(NEW_USER, 10);
+    await click('dialog[open] [data-mode=token]');
+    await sleep(300);
+    mark('create');
+    await click('dialog[open] button[type=submit]');
+    await waitFor(`!!document.querySelector('dialog[open] code.tok')`, 'token dialog');
+    await moveTo([W / 2 + 140, H / 2 + 200], 500);
     await sleep(2200);
+    mark('close');
+    await click('dialog[open] .dactions .primary');
+    await waitFor(`!document.querySelector('dialog[open]')`, 'token dialog closed');
+    await sleep(600);
+
+    mark('roles');
+    await click('a[href="#/roles"]');
+    await waitFor(`document.querySelectorAll('section.card[aria-label^="Role "]').length >= 2`, 'role cards');
+    await moveTo([W - 130, H - 60], 400);
+    await sleep(1800);
   } finally {
     recording = false;
     await capture;

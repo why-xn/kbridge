@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,8 +76,8 @@ func TestServerUIEnabled(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewServer: %v", err)
 			}
-			token, _ := auth.NewJWTManager(cfg.Auth.JWTSecret, time.Hour).
-				GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "admin@x.com", IsAdmin: true})
+			token, _ := mintSession(t, srv.store, auth.NewJWTManager(cfg.Auth.JWTSecret, time.Hour),
+				&auth.UserClaims{UserID: "u1", Email: "admin@x.com", IsAdmin: true})
 			ui := map[bool]int{true: 200, false: 404}[enabled]
 			for path, want := range map[string]int{"/": ui, "/assets/app.js": ui, "/ui/": 404, "/api/v1/admin/clusters": 200} {
 				r := httptest.NewRequest(http.MethodGet, path, nil)
@@ -87,5 +89,44 @@ func TestServerUIEnabled(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestConsoleScript holds the console script to the rules its CSP and its
+// handling of one-time tokens rely on.
+func TestConsoleScript(t *testing.T) {
+	src, err := consoleFiles.ReadFile("console/assets/app.js")
+	if err != nil {
+		t.Fatalf("reading app.js: %v", err)
+	}
+	js := string(src)
+	for _, banned := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"} {
+		if strings.Contains(js, banned) {
+			t.Errorf("app.js contains %s", banned)
+		}
+	}
+	// Only the session pair and the theme are ever stored: a token shown
+	// once must not land in browser storage.
+	allowed := map[string]bool{"sessionStorage kb.access": true, "sessionStorage kb.refresh": true, "localStorage kb.theme": true}
+	calls := regexp.MustCompile(`\.setItem\(`).FindAllStringIndex(js, -1)
+	keyed := regexp.MustCompile(`(sessionStorage|localStorage)\.setItem\('([^']*)'`).FindAllStringSubmatch(js, -1)
+	if len(calls) != len(keyed) {
+		t.Errorf("%d setItem calls, %d with a literal storage key", len(calls), len(keyed))
+	}
+	for _, m := range keyed {
+		if !allowed[m[1]+" "+m[2]] {
+			t.Errorf("app.js stores %s in %s", m[2], m[1])
+		}
+	}
+	for _, want := range []string{"['roles', 'Roles']", "roles: rolesScreen"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js has no %s", want)
+		}
+	}
+}
+
+func TestConsoleCSPUnchanged(t *testing.T) {
+	if consoleCSP != wantCSP {
+		t.Errorf("consoleCSP = %q, want %q", consoleCSP, wantCSP)
 	}
 }

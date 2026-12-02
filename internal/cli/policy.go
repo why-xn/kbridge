@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+	"github.com/why-xn/kbridge/internal/kubeargs"
 	"github.com/why-xn/kbridge/internal/policy"
 )
 
@@ -98,11 +99,16 @@ func runPolicyTest(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	req := policy.ParseAccessRequest(policyCluster, args, policyNamespace)
-	decision := p.Evaluate(policyUser, req, policyReason)
-	fmt.Fprint(cmd.OutOrStdout(), formatDecision(policyUser, req, decision))
-	if !decision.Allowed() {
-		os.Exit(exitPolicyRefused)
+	if err := kubeargs.Check(args); err != nil {
+		return lineRefusal(err) // the control plane refuses it before any policy
+	}
+	// One check per resource the command names, as the control plane makes them.
+	for _, req := range policy.ParseAccessRequests(policyCluster, args, policyNamespace) {
+		decision := p.Evaluate(policyUser, req, policyReason)
+		fmt.Fprint(cmd.OutOrStdout(), formatDecision(policyUser, req, decision))
+		if !decision.Allowed() {
+			os.Exit(exitPolicyRefused)
+		}
 	}
 	return nil
 }

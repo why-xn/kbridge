@@ -176,3 +176,22 @@ func TestParse_RejectsBindingNameCollisions(t *testing.T) {
 		})
 	}
 }
+
+// Subjects match whatever the case, and the binding names the account's
+// stored spelling: the same string the connector impersonates.
+func TestDesiredBindings_SubjectCase(t *testing.T) {
+	e := engineFor(t, strings.Replace(accessPolicy, "subject: alice", "subject: Alice@Example.com", 1))
+	for _, stored := range []string{"alice@example.com", "ALICE@example.COM"} {
+		t.Run(stored, func(t *testing.T) {
+			want := "kbridge:" + stored
+			for _, b := range e.DesiredBindings("dev-1", []string{stored}, nil) {
+				if b.ClusterRole == "edit" && (len(b.Users) != 1 || b.Users[0] != want) {
+					t.Fatalf("edit binding users = %v, want [%s]", b.Users, want)
+				}
+				if b.ClusterRole == "view" {
+					t.Fatalf("a bound subject got the default role: %+v", b)
+				}
+			}
+		})
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/why-xn/kbridge/api/proto/connectorpb"
@@ -29,13 +30,26 @@ var connectorKeepalive = []grpc.ServerOption{
 	grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
 }
 
+// logUnknownService logs a call to a service this control plane does not
+// serve, which gRPC otherwise answers Unimplemented without a word. The
+// agent of 0.3.1 and older is the expected caller.
+func logUnknownService(_ any, stream grpc.ServerStream) error {
+	method, _ := grpc.MethodFromServerStream(stream)
+	if strings.HasPrefix(method, "/kbridge.agent.") {
+		log.Printf("a kbridge agent of 0.3.1 or older called %s: replace it with kbridge-connector (CHANGELOG, Upgrading from 0.3.1-alpha.1)", method)
+	} else {
+		log.Printf("unknown gRPC method %q called", method)
+	}
+	return status.Errorf(codes.Unimplemented, "unknown method %s", method)
+}
+
 // GRPCServer handles gRPC requests from connectors.
 type GRPCServer struct {
 	connectorpb.UnimplementedConnectorServiceServer
-	connectors   *ConnectorStore
-	cmdQueue *CommandQueue
-	authn    *ConnectorAuthenticator
-	sessions *SessionManager
+	connectors *ConnectorStore
+	cmdQueue   *CommandQueue
+	authn      *ConnectorAuthenticator
+	sessions   *SessionManager
 	// policy computes desired cluster bindings; nil means no policy is loaded.
 	policy *PolicyEngine
 }
@@ -46,10 +60,10 @@ type GRPCServer struct {
 // sessions for connectors that have opened a persistent stream.
 func NewGRPCServer(connectors *ConnectorStore, cmdQueue *CommandQueue, authn *ConnectorAuthenticator, sessions *SessionManager) *GRPCServer {
 	return &GRPCServer{
-		connectors:   connectors,
-		cmdQueue: cmdQueue,
-		authn:    authn,
-		sessions: sessions,
+		connectors: connectors,
+		cmdQueue:   cmdQueue,
+		authn:      authn,
+		sessions:   sessions,
 	}
 }
 
@@ -89,11 +103,12 @@ func (s *GRPCServer) Register(ctx context.Context, req *connectorpb.RegisterRequ
 
 	// Build connector info from request
 	info := &ConnectorInfo{
-		ID:          connectorID,
-		ClusterName: cluster.Name,
-		Token:       req.GetConnectorToken(),
-		TokenID:     tokenID,
-		Capabilities: req.GetCapabilities(),
+		ID:                  connectorID,
+		ClusterName:         cluster.Name,
+		Token:               req.GetConnectorToken(),
+		TokenID:             tokenID,
+		Capabilities:        req.GetCapabilities(),
+		ProtectedNamespaces: req.GetProtectedNamespaces(),
 	}
 
 	// Persist the cluster's connected state, then track the connector in memory
@@ -111,7 +126,7 @@ func (s *GRPCServer) Register(ctx context.Context, req *connectorpb.RegisterRequ
 	}
 
 	return &connectorpb.RegisterResponse{
-		Success: true,
+		Success:     true,
 		ConnectorId: connectorID,
 	}, nil
 }
@@ -157,6 +172,8 @@ func registrationErrorMessage(err error) string {
 		return "connector token expired"
 	case errors.Is(err, ErrClusterMismatch):
 		return "token not valid for requested cluster"
+	case errors.Is(err, ErrUserTokenAsConnector):
+		return ErrUserTokenAsConnector.Error()
 	default:
 		return "invalid connector token"
 	}
@@ -199,21 +216,18 @@ func (s *GRPCServer) GetPendingCommands(ctx context.Context, req *connectorpb.Ge
 		return nil, s.notRegistered(connectorID, codes.NotFound)
 	}
 
-	// Get pending commands for this connector
-	pending := s.cmdQueue.GetPendingForConnector(connectorID)
+	pending := s.cmdQueue.TakePending(connectorID)
+	now := time.Now()
 
 	// Convert to protobuf format
 	commands := make([]*connectorpb.CommandRequest, 0, len(pending))
 	for _, cmd := range pending {
-		// Mark as running so it's not returned again
-		s.cmdQueue.MarkRunning(cmd.RequestID)
-
 		commands = append(commands, &connectorpb.CommandRequest{
 			RequestId:      cmd.RequestID,
-			ConnectorId:        cmd.ConnectorID,
+			ConnectorId:    cmd.ConnectorID,
 			Command:        cmd.Command,
 			Namespace:      cmd.Namespace,
-			TimeoutSeconds: cmd.TimeoutSeconds,
+			TimeoutSeconds: cmd.secondsLeft(now), // the wait for a slot counts
 			Stdin:          cmd.Stdin,
 			Identity:       identityFor(cmd.User),
 		})
@@ -238,11 +252,13 @@ func (s *GRPCServer) SubmitCommandResult(ctx context.Context, req *connectorpb.S
 	log.Printf("Received command result: request_id=%s, exit_code=%d", requestID, req.GetExitCode())
 
 	result := &CommandResult{
-		RequestID:    requestID,
-		Stdout:       req.GetStdout(),
-		Stderr:       req.GetStderr(),
-		ExitCode:     req.GetExitCode(),
-		ErrorMessage: req.GetErrorMessage(),
+		RequestID:     requestID,
+		Stdout:        req.GetStdout(),
+		Stderr:        req.GetStderr(),
+		ExitCode:      req.GetExitCode(),
+		ErrorMessage:  req.GetErrorMessage(),
+		TimedOut:      req.GetTimedOut(),
+		RefusedReason: req.GetRefusedReason(),
 	}
 
 	if req.GetErrorMessage() != "" {

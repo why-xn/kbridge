@@ -7,8 +7,8 @@ on operator workstations.
 ## What you will have at the end
 
 ```text
-users: kb, browser ─── HTTPS ─── control-plane.example.com:443  ────┐
-                                                                    ├── LoadBalancer Service ── control plane
+users: kb, browser ─── HTTPS ─── control-plane.example.com:443  ────────┐
+                                                                        ├── LoadBalancer Service ── control plane
 connectors in target clusters ─ gRPC ─ control-plane.example.com:9090 ──┘
 ```
 
@@ -170,19 +170,22 @@ rbac:
 
 ```bash
 helm install kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
-  -n kbridge --version 0.3.1-alpha.1 -f values-control-plane.yaml
+  -n kbridge --version 0.4.0-alpha.1 -f values-control-plane.yaml
 ```
 
 With `tls.enabled` the pod serves HTTPS on 8080 and TLS on 9090 with the same
 certificate. The chart mounts the Secret at `/etc/kbridge/tls/` and passes the
 paths as `cert_file` / `key_file` in the generated config.
 
-Never upgrade this release with `--set` flags alone, or with `--reuse-values`
-(it fails when the chart version changes; see
-[Helm upgrade](operations.md#helm-upgrade)). Without
-`-f values-control-plane.yaml` Helm resets every other value to the chart
-defaults: TLS is turned off and `auth.existingSecret` is dropped, so the upgrade fails: the
-chart requires `auth.jwtSecret` or `auth.existingSecret`.
+Always upgrade this release with `-f values-control-plane.yaml`:
+
+- **Not with `--set` flags alone.** Without the file Helm resets every other
+  value to the chart defaults: TLS is turned off and `auth.existingSecret` is
+  dropped, so the upgrade fails, because the chart requires `auth.jwtSecret`
+  or `auth.existingSecret`.
+- **Not with `--reuse-values`.** On a new chart version it keeps the old
+  chart's defaults, its image tag included; see
+  [Helm upgrade](operations.md#helm-upgrade).
 
 ### 3c. Expose it with a LoadBalancer Service
 
@@ -229,7 +232,7 @@ Verify control plane is up:
 
 ```bash
 curl https://control-plane.example.com/health
-# {"status":"healthy","version":"v0.3.1-alpha.1"}
+# {"status":"healthy","version":"v0.4.0-alpha.1"}
 ```
 
 With a private CA, curl needs the CA: add `--cacert ca.crt`. A cert-manager
@@ -266,7 +269,7 @@ ends TLS:
 
    ```bash
    helm upgrade kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
-     -n kbridge --version 0.3.1-alpha.1 -f values-control-plane.yaml
+     -n kbridge --version 0.4.0-alpha.1 -f values-control-plane.yaml
    ```
 
 4. **Users** keep their `https://` URL. If the certificate's CA changed, they
@@ -278,7 +281,7 @@ ends TLS:
    ```bash
    helm get values kbridge-connector -n kbridge -o yaml > connector-values.yaml
    helm upgrade kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
-     -n kbridge --version 0.3.1-alpha.1 -f connector-values.yaml \
+     -n kbridge --version 0.4.0-alpha.1 -f connector-values.yaml \
      --set controlPlane.url=control-plane.example.com:9090 \
      --set controlPlane.tls.enabled=true --set controlPlane.tls.caCert="$(cat ca.crt)" \
      --set 'networkPolicy.controlPlaneTo[0].ipBlock.cidr=<EXTERNAL-IP>/32'
@@ -400,13 +403,13 @@ verification and exposes connector tokens to interception.
 
 ## 6. Bootstrap: Create a Connector Token
 
-Log in as the admin user that was seeded from the `admin_password` secret:
+Log in as the admin user that was seeded from the `admin_password` secret.
+`kb login` asks for the control plane URL (`https://control-plane.example.com`),
+the email (`admin@example.com`) and the password (the `admin_password` key of
+`kbridge-control-plane-secrets`):
 
 ```bash
 kb login
-# Control plane URL: https://control-plane.example.com
-# Email: admin@example.com
-# Password: <value of admin_password key from kbridge-control-plane-secrets>
 ```
 
 Read the seeded password with
@@ -449,7 +452,7 @@ at `/etc/kbridge-token/token`, passing it via `KBRIDGE_CONNECTOR_TOKEN_FILE`.
 ```bash
 # Still in the target cluster context
 helm install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
-  -n kbridge --version 0.3.1-alpha.1 \
+  -n kbridge --version 0.4.0-alpha.1 \
   --set controlPlane.url=control-plane.example.com:9090 \
   --set controlPlane.existingSecret=kbridge-connector-secrets \
   --set controlPlane.tls.enabled=true \
@@ -459,47 +462,50 @@ helm install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
   --set "networkPolicy.apiServerCIDRs={$(kubectl -n default get endpointslice kubernetes -o jsonpath='{range .endpoints[*].addresses[*]}{@}/32,{end}' | sed 's/,$//')}"
 ```
 
-`<EXTERNAL-IP>` is the external IP of the §3c Service (with the ingress-nginx
-passthrough setup: of the Service connectors reach on 9090, the controller's with
-`tcp-services`, or §3c's). If the Service shows a host name instead of an IP,
-as some clouds do, use each address behind it (`dig +short <hostname>`) as its
-own peer (`--set 'networkPolicy.controlPlaneTo[1].ipBlock.cidr=<second-IP>/32'`),
-or leave `networkPolicy` off where those addresses can change.
+Adjust the command to your setup:
 
-The connector's ServiceAccount token is not mounted at the default path; the chart
-projects it with the cluster CA and namespace at `/var/run/kbridge/sa`
-(`defaultMode: 0400`, readable only by the connector user through `fsGroup: 10001`,
-rotated every `serviceAccountToken.expirationSeconds`, default 600). kubectl
-itself runs with no credential and reaches the cluster only through the connector.
+- **Private CA:** add `--set controlPlane.tls.caCert="$(cat ca.crt)"`.
+- **`<EXTERNAL-IP>`** is the external IP of the §3c Service (with the
+  ingress-nginx passthrough setup: of the Service connectors reach on 9090,
+  the controller's with `tcp-services`, or §3c's). If the Service shows a host
+  name instead of an IP, as some clouds do, use each address behind it
+  (`dig +short <hostname>`) as its own peer
+  (`--set 'networkPolicy.controlPlaneTo[1].ipBlock.cidr=<second-IP>/32'`), or
+  leave `networkPolicy` off where those addresses can change.
+- **Control plane in the same cluster:** the release namespace is always
+  protected, so users cannot run commands in it through kbridge. Install the
+  connector in the control plane's namespace (`kbridge`), or protect that
+  namespace too: `--set 'protectedNamespaces={<control-plane-namespace>}'`.
 
-The NetworkPolicy limits the connector's egress to the API server
-(`networkPolicy.apiServerCIDRs` on `networkPolicy.apiServerPorts`, default
-443 and 6443), the control plane (`networkPolicy.controlPlaneTo`, a
-NetworkPolicyPeer list, on `networkPolicy.controlPlanePort`, default 9090) and
-`kube-dns` in `kube-system`. It is off by default; when enabled, both lists are
-required and the render fails without them. It needs a CNI that enforces
-NetworkPolicy.
-
-The release namespace is always protected: users cannot run commands in it
-through kbridge. If the control plane also runs in this cluster, install the
-connector in the control plane's namespace (`kbridge`), or protect that namespace
-too: `--set 'protectedNamespaces={<control-plane-namespace>}'`.
-
-Label each namespace where kbridge will grant `edit`:
+Then label each namespace where kbridge will grant `edit`:
 `kubectl label ns <ns> pod-security.kubernetes.io/enforce=baseline`. Without
 it the connector refuses the binding and `kb admin rbac status` shows the fix.
 
-For a private CA add `--set controlPlane.tls.caCert="$(cat ca.crt)"`.
+What the chart sets up:
 
-Every command runs as `kbridge:<email>`, and Kubernetes RBAC bound to that
-user decides what it may do. The connector creates those bindings from the
-policy's `clusterAccess`, up to the chart's `accessCeiling` (default: `view`,
-`edit` and `cluster-admin`, ClusterRoleBindings allowed; the default policy maps
-`admin` to `cluster-admin` and `viewer` to `view`). To limit what any kbridge
-policy can grant in a cluster, lower the ceiling, for example
-`--set 'accessCeiling.clusterRoles={view,edit}' --set accessCeiling.clusterWide=false`,
-and check `kb admin rbac status` after install (see
-[security.md](security.md#binding-kbridge-users-in-the-cluster)).
+- **No credential for kubectl.** The connector's ServiceAccount token is not
+  mounted at the default path; the chart projects it with the cluster CA and
+  namespace at `/var/run/kbridge/sa` (`defaultMode: 0400`, readable only by
+  the connector user through `fsGroup: 10001`, rotated every
+  `serviceAccountToken.expirationSeconds`, default 600). kubectl itself runs
+  with no credential and reaches the cluster only through the connector.
+- **Egress limits.** The NetworkPolicy limits the connector's egress to the
+  API server (`networkPolicy.apiServerCIDRs` on `networkPolicy.apiServerPorts`,
+  default 443 and 6443), the control plane (`networkPolicy.controlPlaneTo`, a
+  NetworkPolicyPeer list, on `networkPolicy.controlPlanePort`, default 9090)
+  and `kube-dns` in `kube-system`. It is off by default; when enabled, both
+  lists are required and the render fails without them. It needs a CNI that
+  enforces NetworkPolicy.
+- **Bindings up to a ceiling.** Every command runs as `kbridge:<email>`, and
+  Kubernetes RBAC bound to that user decides what it may do. The connector
+  creates those bindings from the policy's `clusterAccess`, up to the chart's
+  `accessCeiling` (default: `view`, `edit` and `cluster-admin`,
+  ClusterRoleBindings allowed; the default policy maps `admin` to
+  `cluster-admin` and `viewer` to `view`). To limit what any kbridge policy
+  can grant in a cluster, lower the ceiling, for example
+  `--set 'accessCeiling.clusterRoles={view,edit}' --set accessCeiling.clusterWide=false`,
+  and check `kb admin rbac status` after install (see
+  [security.md](security.md#binding-kbridge-users-in-the-cluster)).
 
 ## 8. Verify the Deployment
 

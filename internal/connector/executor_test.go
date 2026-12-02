@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,7 +18,7 @@ func TestKubectlExecutor_Execute(t *testing.T) {
 	e := windowedExecutor(t, "echo")
 
 	ctx := context.Background()
-	result := e.Execute(ctx, testID, []string{"hello", "world"}, "", 5*time.Second)
+	result := e.Execute(ctx, testID, []string{"version", "hello", "world"}, "", 5*time.Second)
 
 	if result.Error != nil {
 		t.Fatalf("unexpected error: %v", result.Error)
@@ -61,7 +62,7 @@ func TestKubectlExecutor_ExecuteWithStdin_NilStdin(t *testing.T) {
 	e := windowedExecutor(t, "echo")
 
 	ctx := context.Background()
-	result := e.ExecuteWithStdin(ctx, testID, []string{"no stdin"}, "", 5*time.Second, nil)
+	result := e.ExecuteWithStdin(ctx, testID, []string{"version", "no stdin"}, "", 5*time.Second, nil)
 
 	if result.Error != nil {
 		t.Fatalf("unexpected error: %v", result.Error)
@@ -98,13 +99,12 @@ func TestKubectlExecutor_ExecuteWithStdin_EmptyStdin(t *testing.T) {
 	}
 }
 
-
 func TestKubectlExecutor_Execute_Timeout(t *testing.T) {
 	// Use 'sleep' to test timeout
 	e := windowedExecutor(t, "sleep")
 
 	ctx := context.Background()
-	result := e.Execute(ctx, testID, []string{"10"}, "", 100*time.Millisecond)
+	result := e.Execute(ctx, testID, []string{"version", "10"}, "", 100*time.Millisecond)
 
 	// Should have non-zero exit code due to timeout
 	if result.ExitCode == 0 {
@@ -140,10 +140,10 @@ func TestNewKubectlExecutor(t *testing.T) {
 
 func TestKubectlExecutor_ExecuteStream(t *testing.T) {
 	// Point the executor at /bin/sh and pass a script via args to emit two lines.
-	e := windowedExecutor(t, "/bin/sh")
+	e := windowedExecutor(t, "/bin/sh -c")
 	var got []byte
 	code, err := e.ExecuteStream(context.Background(),
-		testID, []string{"-c", "printf 'a\\nb\\n'"}, "",
+		testID, []string{"version", "printf 'a\\nb\\n'"}, "",
 		func(stdout bool, data []byte) { got = append(got, data...) })
 	if err != nil {
 		t.Fatalf("execute stream: %v", err)
@@ -203,11 +203,11 @@ func containsAt(s, substr string) bool {
 }
 
 func TestKubectlExecutor_ExecuteStream_Cancel(t *testing.T) {
-	e := windowedExecutor(t, "/bin/sh")
+	e := windowedExecutor(t, "/bin/sh -c")
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(200 * time.Millisecond); cancel() }()
 	start := time.Now()
-	_, _ = e.ExecuteStream(ctx, testID, []string{"-c", "sleep 10"}, "", func(bool, []byte) {})
+	_, _ = e.ExecuteStream(ctx, testID, []string{"version", "sleep 10"}, "", func(bool, []byte) {})
 	if time.Since(start) > 3*time.Second {
 		t.Error("expected cancel to kill the process quickly")
 	}
@@ -307,7 +307,9 @@ func windowedExecutor(t *testing.T, prog string) *KubectlExecutor {
 	t.Helper()
 	w, _, _ := windowFixture(t)
 	script := filepath.Join(t.TempDir(), "kubectl")
-	body := "#!/bin/sh\nshift 3\nexec " + prog + " \"$@\"\n"
+	// It drops the window's three args, and "version", which stands in for a verb so the args
+	// pass kubeargs.Check: "kubectl version 3" runs "sleep 3".
+	body := "#!/bin/sh\nshift 3\n[ \"$1\" = version ] && shift\nexec " + prog + " \"$@\"\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatalf("writing stand-in kubectl: %v", err)
 	}
@@ -492,5 +494,115 @@ func TestExecutor_ReleasesNonce(t *testing.T) {
 				t.Errorf("status after run = %d, want 401", r.status)
 			}
 		})
+	}
+}
+
+func TestExecuteTimedOut(t *testing.T) {
+	tests := []struct {
+		name, prog string
+		args       []string
+		want       bool
+	}{
+		{"killed at its timeout", "sleep", []string{"version", "10"}, true},
+		{"exits non-zero on its own", "false", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := windowedExecutor(t, tt.prog).Execute(context.Background(), testID, tt.args, "", 200*time.Millisecond)
+			if r.TimedOut != tt.want || r.Error != nil {
+				t.Errorf("TimedOut = %v, Error = %v, want TimedOut %v and no error", r.TimedOut, r.Error, tt.want)
+			}
+		})
+	}
+}
+
+// kubectl's errors can quote its whole argv, as its plugin lookup does; the
+// connector's own leading args must not reach the user.
+func TestExecute_StripsWindowArgsFromStderr(t *testing.T) {
+	e := windowedExecutor(t, "true")
+	script := filepath.Join(t.TempDir(), "kubectl")
+	body := "#!/bin/sh\necho \"error: flags cannot be placed before plugin name: $1 $2 $3\" >&2\nexit 1\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.kubectlPath = script
+	r := e.Execute(context.Background(), testID, []string{"get", "pods"}, "", time.Second)
+	for _, leak := range []string{"--server=", "--certificate-authority=", "--token="} {
+		if strings.Contains(string(r.Stderr), leak) {
+			t.Errorf("stderr %q carries %s", r.Stderr, leak)
+		}
+	}
+	if !strings.Contains(string(r.Stderr), "flags cannot be placed before plugin name") {
+		t.Errorf("stderr %q lost kubectl's message", r.Stderr)
+	}
+}
+
+// One-shot output travels in one gRPC message, so the connector caps it: a
+// command that prints more is killed at once and refused, never lost.
+func TestExecute_CapsOutput(t *testing.T) {
+	e := windowedExecutor(t, "true")
+	script := filepath.Join(t.TempDir(), "kubectl")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nshift 4\nexec head -c \"$1\" /dev/zero\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.kubectlPath = script
+	tests := []struct {
+		name    string
+		size    int
+		refused bool
+	}{
+		{"at the limit", maxOneShotOutput, false},
+		{"one byte over", maxOneShotOutput + 1, true},
+		{"no end in sight", 1 << 40, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			start := time.Now()
+			r := e.Execute(context.Background(), testID, []string{"version", strconv.Itoa(tt.size)}, "", 30*time.Second)
+			if took := time.Since(start); took > 5*time.Second {
+				t.Errorf("took %s", took)
+			}
+			if !tt.refused {
+				if r.ExitCode != 0 || r.Refused != "" || len(r.Stdout) != tt.size {
+					t.Errorf("exit %d, refused %q, %d bytes; want all %d bytes", r.ExitCode, r.Refused, len(r.Stdout), tt.size)
+				}
+				return
+			}
+			if r.ExitCode == 0 || !strings.Contains(r.Refused, "larger than 3 MiB") || !strings.Contains(r.Refused, "kb exec -i") || strings.Contains(r.Refused, "no limit") {
+				t.Errorf("exit %d, refused %q; want a failure that names the limit and kb exec -i", r.ExitCode, r.Refused)
+			}
+			if len(r.Stdout)+len(r.Stderr) != 0 {
+				t.Errorf("returned %d bytes of a cut-off output", len(r.Stdout)+len(r.Stderr))
+			}
+		})
+	}
+}
+
+// kubectl attach runs on the interactive path, with and without a TTY, and
+// only there: a one-shot attach would hold a slot for as long as the container runs.
+func TestExecutor_AttachOnlyInteractive(t *testing.T) {
+	e := windowedExecutor(t, "echo")
+	args := []string{"attach", "-i", "web", "-c", "app"}
+	noStdin := make(chan []byte)
+	tests := []struct {
+		name string
+		run  func() (int, error)
+	}{
+		{"interactive, no TTY", func() (int, error) {
+			return e.ExecuteInteractiveNoTTY(context.Background(), testID, args, "team-a", noStdin, func(bool, []byte) {})
+		}},
+		{"interactive, TTY", func() (int, error) {
+			return e.ExecuteInteractive(context.Background(), testID, args, "team-a", 24, 80, noStdin, nil, func([]byte) {})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if code, err := tt.run(); code != 0 || err != nil {
+				t.Errorf("exit %d, err %v; want attach to run", code, err)
+			}
+		})
+	}
+	if r := e.Execute(context.Background(), testID, args, "team-a", time.Second); r.Error == nil || !strings.Contains(r.Error.Error(), "kb attach -i POD") {
+		t.Errorf("one-shot attach: %+v; want it refused", r)
 	}
 }

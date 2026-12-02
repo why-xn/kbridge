@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/viper"
 	"github.com/why-xn/kbridge/internal/execframe"
+	"github.com/why-xn/kbridge/internal/kubeargs"
 	"golang.org/x/net/http2"
 	"golang.org/x/term"
 )
@@ -28,71 +29,73 @@ type execTarget struct {
 	tty       bool
 	stdin     bool
 	reason    string
+	attach    bool // kubectl attach, which joins the container's own process: no command
 }
 
-// parseExecArgs recognizes an interactive `exec` (has -i and/or -t). It returns
-// ok=false for non-interactive exec (handled by the one-shot path) and non-exec.
-func parseExecArgs(args []string) (execTarget, bool) {
-	if len(args) == 0 || args[0] != "exec" {
-		return execTarget{}, false
+// execUsage and attachUsage are the forms the interactive path runs.
+const (
+	execUsage   = "kb exec [-n NAMESPACE] [-c CONTAINER] -i|-t POD -- COMMAND..."
+	attachUsage = "kb attach [-n NAMESPACE] [-c CONTAINER] -i|-t POD"
+)
+
+// parseExecArgs reads an interactive exec or attach (-i and/or -t), with
+// kubectl's own flag tables. ok is false for any other line and for a
+// non-interactive exec, which the one-shot path runs (attach is refused there).
+// A flag the interactive path does not carry is refused: dropping it would run
+// another command than the one typed.
+func parseExecArgs(args []string) (execTarget, bool, error) {
+	line, err := kubeargs.Parse(args)
+	if err != nil || (line.Verb() != "exec" && line.Verb() != "attach") || !(flagSet(line, "--stdin") || flagSet(line, "--tty")) {
+		return execTarget{}, false, nil
 	}
-	var tgt execTarget
-	rest := args[1:]
-	var positional []string
-	for i := 0; i < len(rest); i++ {
-		a := rest[i]
-		switch {
-		case a == "--":
-			tgt.command = rest[i+1:]
-			i = len(rest)
-		case a == "-i" || a == "--stdin":
-			tgt.stdin = true
-		case a == "-t" || a == "--tty":
-			tgt.tty = true
-		case a == "-it" || a == "-ti":
-			tgt.stdin, tgt.tty = true, true
-		case a == "-n" || a == "--namespace":
-			if i+1 < len(rest) {
-				tgt.namespace = rest[i+1]
-				i++
-			}
-		case strings.HasPrefix(a, "--namespace="):
-			tgt.namespace = strings.TrimPrefix(a, "--namespace=")
-		case a == "-c" || a == "--container":
-			if i+1 < len(rest) {
-				tgt.container = rest[i+1]
-				i++
-			}
-		case strings.HasPrefix(a, "-c="):
-			tgt.container = strings.TrimPrefix(a, "-c=")
+	tgt := execTarget{stdin: flagSet(line, "--stdin"), tty: flagSet(line, "--tty"), command: line.Dash, attach: line.Verb() == "attach"}
+	if err := tgt.readFlags(line.Flags); err != nil {
+		return execTarget{}, true, err
+	}
+	switch {
+	case tgt.attach && (len(line.Words) != 1 || line.HasDash):
+		return execTarget{}, true, &failure{kindUsage, "kb attach needs one pod and no command: " + attachUsage}
+	case !tgt.attach && (len(line.Words) != 1 || len(tgt.command) == 0):
+		return execTarget{}, true, &failure{kindUsage, "kb exec needs one pod, and the command after --: " + execUsage}
+	}
+	tgt.pod = line.Words[0]
+	return tgt, true, nil
+}
+
+// readFlags takes the namespace and container, and refuses any flag the interactive path does not carry.
+func (tgt *execTarget) readFlags(flags []kubeargs.Flag) error {
+	for _, f := range flags {
+		switch f.Name {
+		case "--namespace":
+			tgt.namespace = f.Value
+		case "--container":
+			tgt.container = f.Value
+		case "--stdin", "--tty":
 		default:
-			positional = append(positional, a)
+			if tgt.attach {
+				return &failure{kindUsage, fmt.Sprintf("flag %s is not supported by kb attach: %s", f.Name, attachUsage)}
+			}
+			return &failure{kindUsage, fmt.Sprintf("flag %s is not supported by an interactive kb exec: %s", f.Name, execUsage)}
 		}
 	}
-	if len(positional) > 0 {
-		tgt.pod = positional[0]
-	}
-	if !tgt.stdin && !tgt.tty {
-		return execTarget{}, false // non-interactive: let the one-shot path handle it
-	}
-	return tgt, true
+	return nil
 }
 
 func httpStatusError(resp *http.Response) error {
 	body, _ := io.ReadAll(resp.Body)
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
-		return fmt.Errorf("authentication required, run kb login")
+		return refusedAuth(body, "authentication required, run kb login")
 	case http.StatusForbidden:
-		return policyRejectionError(body)
+		return httpFailure(resp.StatusCode, body, policyRejectionError(body).Error())
 	case http.StatusNotFound:
-		return fmt.Errorf("cluster not found")
+		return clusterNotFound(resp.StatusCode, body, currentCluster())
 	case http.StatusServiceUnavailable:
-		return fmt.Errorf("cluster connector is disconnected")
+		return httpFailure(resp.StatusCode, body, "cluster connector is disconnected")
 	case http.StatusTooManyRequests:
-		return fmt.Errorf("too many concurrent sessions")
+		return httpFailure(resp.StatusCode, body, "too many concurrent sessions")
 	default:
-		return fmt.Errorf("exec failed: %s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return httpFailure(resp.StatusCode, body, fmt.Sprintf("exec failed: %s: %s", resp.Status, strings.TrimSpace(string(body))))
 	}
 }
 
@@ -160,7 +163,7 @@ func runExecInteractive(controlPlaneURL, cluster, token string, tgt execTarget, 
 
 	if resp.StatusCode == http.StatusUnauthorized {
 		resp.Body.Close()
-		refreshToken := viper.GetString(ConfigKeyRefreshToken)
+		refreshToken := storedRefreshToken()
 		if refreshToken != "" {
 			newAccess, newRefresh, rerr := refreshTokenViaHTTP(controlPlaneURL, refreshToken, insecure)
 			if rerr == nil {
@@ -242,7 +245,7 @@ func runExecInteractive(controlPlaneURL, cluster, token string, tgt execTarget, 
 	for {
 		t, payload, derr := execframe.Decode(resp.Body)
 		if derr != nil {
-			return nil // stream closed
+			return sessionEnd(-1, "") // closed without an exit frame
 		}
 		switch t {
 		case execframe.Stdout:
@@ -254,15 +257,32 @@ func runExecInteractive(controlPlaneURL, cluster, token string, tgt execTarget, 
 			if restore != nil {
 				restore()
 			}
-			if msg != "" {
+			if code >= 0 && msg != "" {
 				fmt.Fprintln(os.Stderr, msg)
 			}
-			if code != 0 {
-				os.Exit(int(code))
-			}
-			return nil
+			return sessionEnd(code, msg)
 		}
 	}
+}
+
+// connectorGone is the control plane's reason for a session or stream whose
+// connector went away, its one cluster_unavailable reason.
+const connectorGone = "connector disconnected"
+
+// sessionEnd is the result of an interactive session's exit code and message.
+// A session that never finished (-1) failed as a cut stream does.
+func sessionEnd(code int32, msg string) error {
+	switch {
+	case code == 0:
+		return nil
+	case code > 0:
+		return exitCode(code)
+	case msg == connectorGone:
+		return &failure{kindClusterUnavailable, msg}
+	case msg == "":
+		return &failure{kindUnavailable, "the session ended before the command finished; run it again"}
+	}
+	return &failure{kindUnavailable, msg}
 }
 
 func execURL(controlPlaneURL, cluster string, tgt execTarget, rows, cols uint16) string {
@@ -282,6 +302,9 @@ func execURL(controlPlaneURL, cluster string, tgt execTarget, rows, cols uint16)
 	}
 	if tgt.reason != "" {
 		q.Set("reason", tgt.reason)
+	}
+	if tgt.attach {
+		q.Set("verb", "attach")
 	}
 	q.Set("rows", strconv.Itoa(int(rows)))
 	q.Set("cols", strconv.Itoa(int(cols)))
@@ -308,17 +331,29 @@ func http2Client(controlPlaneURL string, insecure bool) (*http.Client, error) {
 	}}, nil
 }
 
+// stdinIsTerminal is a variable so tests do not depend on the runner's terminal.
+var stdinIsTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+
+// withoutTTY drops a TTY request that no terminal can serve, keeping -i.
+func withoutTTY(tgt execTarget, warn io.Writer) execTarget {
+	if tgt.tty && !stdinIsTerminal() {
+		tgt.tty = false
+		fmt.Fprintln(warn, "warning: no terminal on stdin, running without -t")
+	}
+	return tgt
+}
+
 // execInteractiveFromConfig reads viper config and delegates to runExecInteractive.
 func execInteractiveFromConfig(tgt execTarget) error {
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
-	if controlPlaneURL == "" {
-		return errNoControlPlaneURL()
+	controlPlaneURL, err := requireURL()
+	if err != nil {
+		return err
 	}
-	currentCluster := viper.GetString(ConfigKeyCurrentCluster)
-	if currentCluster == "" {
-		return fmt.Errorf("no cluster selected. Run 'kb clusters use <name>' first")
+	selected := currentCluster()
+	if selected == "" {
+		return errNoCluster()
 	}
-	token := viper.GetString(ConfigKeyToken)
+	token := currentToken()
 	insecure := viper.GetBool(ConfigKeyInsecure)
-	return runExecInteractive(controlPlaneURL, currentCluster, token, tgt, insecure)
+	return runExecInteractive(controlPlaneURL, selected, token, withoutTTY(tgt, os.Stderr), insecure)
 }

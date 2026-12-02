@@ -139,7 +139,7 @@ func TestHandleStreamCommand_ExitCodeTrailer(t *testing.T) {
 				}
 			}()
 
-			token, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
+			token, _ := mintSession(t, store, jm, &auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
 			body, _ := json.Marshal(ExecRequest{Command: []string{"logs", "-f", "web"}})
 			ts := httptest.NewServer(srv.Handler())
 			defer ts.Close()

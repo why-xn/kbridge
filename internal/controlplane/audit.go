@@ -10,7 +10,8 @@ import (
 const (
 	AuditStatusSuccess  = "success"
 	AuditStatusFailed   = "failed"
-	AuditStatusDenied   = "denied"
+	AuditStatusDenied   = "denied"  // the policy refused the user
+	AuditStatusRefused  = "refused" // kbridge runs it for nobody: a flag, verb or path it refuses
 	AuditStatusTimeout  = "timeout"
 	AuditStatusCanceled = "canceled"
 	// AuditStatusBlocked marks a command a guardrail rejected: the user's role
@@ -25,6 +26,12 @@ const (
 	AuditStatusGrantDenied    = "grant-denied"
 	AuditStatusGrantRevoked   = "grant-revoked"
 )
+
+// auditStatuses are the status filter's values; "" filters nothing.
+var auditStatuses = map[string]bool{"": true, AuditStatusSuccess: true, AuditStatusFailed: true,
+	AuditStatusDenied: true, AuditStatusRefused: true, AuditStatusTimeout: true, AuditStatusCanceled: true,
+	AuditStatusBlocked: true, AuditStatusGrantRequested: true, AuditStatusGrantApproved: true,
+	AuditStatusGrantDenied: true, AuditStatusGrantRevoked: true}
 
 // auditWriteTimeout bounds how long an audit insert may take.
 const auditWriteTimeout = 5 * time.Second

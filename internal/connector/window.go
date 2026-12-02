@@ -44,8 +44,9 @@ type Window struct {
 	protected []string
 	caPath    string
 
-	mu     sync.Mutex
-	nonces map[string]Identity
+	mu       sync.Mutex
+	nonces   map[string]Identity
+	refusals map[string]string // first refusal per nonce, so the result can say why kubectl failed
 }
 
 // NewWindow starts a TLS listener on 127.0.0.1:0 and writes its CA to <dir>/window-ca.crt.
@@ -58,7 +59,7 @@ func NewWindow(up Upstream, protected []string, dir string) (*Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &Window{listener: ln, up: up, protected: protected, caPath: caPath, nonces: map[string]Identity{}}
+	w := &Window{listener: ln, up: up, protected: protected, caPath: caPath, nonces: map[string]Identity{}, refusals: map[string]string{}}
 	w.proxy = newUpstreamProxy(target, up)
 	w.server = &http.Server{Handler: http.HandlerFunc(w.serveHTTP)}
 	go func() { _ = w.server.Serve(ln) }()
@@ -137,6 +138,7 @@ func (w *Window) Register(id Identity) (string, func()) {
 	release := func() {
 		w.mu.Lock()
 		delete(w.nonces, nonce)
+		delete(w.refusals, nonce)
 		w.mu.Unlock()
 	}
 	return nonce, release
@@ -152,24 +154,43 @@ func (w *Window) KubectlArgs(nonce string) []string {
 	}
 }
 
-func (w *Window) lookup(r *http.Request) (Identity, bool) {
+func (w *Window) lookup(r *http.Request) (string, Identity, bool) {
 	nonce, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok {
-		return Identity{}, false
+		return "", Identity{}, false
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	id, ok := w.nonces[nonce]
-	return id, ok
+	return nonce, id, ok
+}
+
+// recordRefusal keeps the first refusal of a registered nonce's command.
+func (w *Window) recordRefusal(nonce, msg string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, live := w.nonces[nonce]; live && w.refusals[nonce] == "" {
+		w.refusals[nonce] = msg
+	}
+}
+
+// TakeRefusal returns the refusal recorded for nonce's command, or "", and clears it.
+func (w *Window) TakeRefusal(nonce string) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	msg := w.refusals[nonce]
+	delete(w.refusals, nonce)
+	return msg
 }
 
 func (w *Window) serveHTTP(rw http.ResponseWriter, r *http.Request) {
-	id, ok := w.lookup(r)
+	nonce, id, ok := w.lookup(r)
 	if !ok {
 		refuse(rw, "unknown command token", http.StatusUnauthorized)
 		return
 	}
 	if msg := w.refusal(r); msg != "" {
+		w.recordRefusal(nonce, msg)
 		refuse(rw, msg, http.StatusForbidden)
 		return
 	}

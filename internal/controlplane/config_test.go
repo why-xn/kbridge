@@ -479,9 +479,9 @@ func TestConfig_Validate_Database(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:    "postgres driver is valid",
+			name:    "postgres driver is refused: sqlite is the only one",
 			modify:  func(c *Config) { c.Database.Driver = "postgres" },
-			wantErr: false,
+			wantErr: true,
 		},
 		{
 			name:    "empty jwt secret",
@@ -555,5 +555,71 @@ func TestUIEnabled(t *testing.T) {
 				t.Errorf("Enabled = %v, want %v", cfg.UI.Enabled, tt.want)
 			}
 		})
+	}
+}
+
+// A config the operator believes is applied must not start: each refusal
+// names the key and what to set.
+func TestConfig_Validate_FailsClosed(t *testing.T) {
+	tests := []struct {
+		name   string
+		modify func(*Config)
+		want   string // "" for a config that is valid
+	}{
+		{"defaults", func(c *Config) {}, ""},
+		{"keep audit forever", func(c *Config) { c.Audit.RetentionDays = 0 }, ""},
+		{"refresh equal to access", func(c *Config) { c.Auth.RefreshTokenExpiry = c.Auth.AccessTokenExpiry }, ""},
+		{"postgres", func(c *Config) { c.Database.Driver = "postgres" }, `database.driver must be sqlite`},
+		{"no database path", func(c *Config) { c.Database.Path = "" }, "database.path must be set"},
+		{"negative max_concurrent", func(c *Config) { c.Streams.MaxConcurrent = -1 }, "streams.max_concurrent must be 0 or more"},
+		{"negative retention", func(c *Config) { c.Audit.RetentionDays = -3 }, "audit.retention_days must be 0 or more"},
+		{"zero cleanup interval", func(c *Config) { c.Audit.CleanupInterval = 0 }, "audit.cleanup_interval must be a positive duration"},
+		{"negative cleanup interval", func(c *Config) { c.Audit.CleanupInterval = -time.Hour }, "audit.cleanup_interval must be a positive duration"},
+		{"refresh shorter than access", func(c *Config) { c.Auth.RefreshTokenExpiry = time.Minute }, "auth.refresh_token_expiry (1m0s) must be at least auth.access_token_expiry (24h0m0s)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := validConfig()
+			tt.modify(&cfg)
+			err := cfg.Validate()
+			if tt.want == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+				t.Fatalf("error = %v, want one containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// A misspelt key used to be dropped in silence, leaving its default applied.
+func TestLoadConfig_RefusesUnknownKeys(t *testing.T) {
+	tests := []struct {
+		name, yaml, want string
+	}{
+		{"misspelt nested key", "auth:\n  acess_token_expiry: 5m\n", "acess_token_expiry"},
+		{"unknown section", "databse:\n  path: x.db\n", "databse"},
+		{"known keys", "auth:\n  access_token_expiry: 5m\n", ""},
+		{"empty file", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "cp.yaml")
+			os.WriteFile(p, []byte(tt.yaml), 0o600)
+			_, err := LoadConfig(p)
+			if tt.want == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), p)) {
+				t.Fatalf("error = %v, want one naming %q and the file", err, tt.want)
+			}
+		})
+	}
+}
+
+// Every key the shipped example config and the chart set must be known.
+func TestLoadConfig_ShippedConfigsAreKnown(t *testing.T) {
+	if _, err := LoadConfig("../../configs/control-plane.yaml"); err != nil {
+		t.Fatalf("configs/control-plane.yaml: %v", err)
 	}
 }

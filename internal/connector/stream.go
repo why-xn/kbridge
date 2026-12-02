@@ -92,7 +92,9 @@ func (a *Connector) openAndServeStream(ctx context.Context, client connectorpb.C
 		case *connectorpb.ControlPlaneStreamMessage_Resize:
 			sessions.resizeTo(v.Resize.GetSessionId(), uint16(v.Resize.GetRows()), uint16(v.Resize.GetCols()))
 		case *connectorpb.ControlPlaneStreamMessage_Cancel:
+			// The id names a stream session or a one-shot command whose client went away.
 			sessions.cancel(v.Cancel.GetSessionId())
+			a.commands.cancel(v.Cancel.GetSessionId())
 		case *connectorpb.ControlPlaneStreamMessage_PfStart:
 			sctx, cancel := context.WithCancel(ctx)
 			sid := v.PfStart.GetSessionId()

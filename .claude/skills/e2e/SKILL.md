@@ -6,8 +6,10 @@ description: Use when running, iterating on, or debugging kbridge end-to-end tes
 # Running e2e correctly
 
 `scripts/e2e-kind.sh` owns the whole environment: Kind cluster
-`kbridge-e2e-test`, control plane and connector as host processes, a fixed dev
-connector token, and a CLI config it writes over `~/.kbridge/config.yaml`. The Go
+`kbridge-e2e-test`, the control plane as a host process, the connector in the
+cluster from `charts/connector` (image built from `build/connector.Dockerfile`),
+a fixed dev connector token, and a CLI config it writes over
+`~/.kbridge/config.yaml`. The Go
 tests in `tests/e2e/` (build tag `e2e`) drive `bin/kb` against that.
 
 ## Quick reference
@@ -18,7 +20,7 @@ tests in `tests/e2e/` (build tag `e2e`) drive `bin/kb` against that.
 | Ports 8080/9090 busy | prefix any command with `CONTROL_PLANE_PORT=18080 GRPC_PORT=19090` (`NOTIFY_PORT` for 18999) |
 | Keep the environment up to iterate | `make e2e-setup` ... `make e2e-teardown` |
 | One test against a running environment | `go test -v -count=1 -tags=e2e ./tests/e2e/ -run '^TestName$' -control-plane-url=http://localhost:$CONTROL_PLANE_PORT -grpc-addr=localhost:$GRPC_PORT` |
-| Logs | `tests/e2e/logs/control-plane.log`, `tests/e2e/logs/connector.log` |
+| Logs | `tests/e2e/logs/control-plane.log`; connector: `kubectl -n kbridge logs deploy/kbridge-connector` |
 | Stale cluster | `kind delete cluster --name kbridge-e2e-test` |
 
 The test flags default to 8080/9090, so pass them whenever the ports were
@@ -29,7 +31,7 @@ overridden. The old name `CENTRAL_PORT` does nothing.
 1. `make e2e-setup` once.
 2. Edit, then rebuild only what changed: `make build-cli` for CLI code. A
    control plane or connector change needs `make e2e-teardown` and `make e2e-setup`
-   again, since the script starts them from `bin/`.
+   again, since setup builds and starts both.
 3. Run the one test with `-run`. Use `-count=1` so Go does not cache a pass.
 4. Finish with a full `make test-e2e` on a fresh cluster before claiming done.
 

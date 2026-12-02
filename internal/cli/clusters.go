@@ -41,15 +41,23 @@ func init() {
 	rootCmd.AddCommand(clustersCmd)
 	clustersCmd.AddCommand(clustersListCmd)
 	clustersCmd.AddCommand(clustersUseCmd)
+	addOutputFlag(clustersListCmd)
 }
 
 func runClustersList(cmd *cobra.Command, args []string) error {
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
-	if controlPlaneURL == "" {
-		return errNoControlPlaneURL()
+	asJSON, err := wantJSON(cmd)
+	if err != nil {
+		return err
+	}
+	controlPlaneURL, err := requireURL()
+	if err != nil {
+		return err
 	}
 
 	client := newAuthenticatedClient(controlPlaneURL)
+	if asJSON {
+		return printAPI(client, "/api/v1/clusters")
+	}
 	clusters, err := client.ListClusters()
 	if err != nil {
 		return fmt.Errorf("failed to list clusters: %w", err)
@@ -60,7 +68,7 @@ func runClustersList(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	currentCluster := viper.GetString(ConfigKeyCurrentCluster)
+	selected := currentCluster()
 
 	// Print clusters in table format
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -68,7 +76,7 @@ func runClustersList(cmd *cobra.Command, args []string) error {
 
 	for _, c := range clusters {
 		current := ""
-		if c.Name == currentCluster {
+		if c.Name == selected {
 			current = "*"
 		}
 
@@ -82,9 +90,9 @@ func runClustersList(cmd *cobra.Command, args []string) error {
 func runClustersUse(cmd *cobra.Command, args []string) error {
 	clusterName := args[0]
 
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
-	if controlPlaneURL == "" {
-		return errNoControlPlaneURL()
+	controlPlaneURL, err := requireURL()
+	if err != nil {
+		return err
 	}
 
 	// Verify cluster exists and is connected

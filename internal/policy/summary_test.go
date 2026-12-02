@@ -17,6 +17,7 @@ func TestRolesFor(t *testing.T) {
 		isDefault bool
 	}{
 		{"bound", withDefault, "x@dev.corp.com", []string{"developer"}, false},
+		{"bound, email in another case", withDefault, "X@Dev.Corp.COM", []string{"developer"}, false},
 		{"unbound with default", withDefault, "stranger@x.com", []string{"viewer"}, true},
 		{"unbound no default", noDefault, "stranger@x.com", nil, false},
 		{"nil engine", nil, "a@x.com", nil, false},
@@ -71,8 +72,9 @@ bindings:
 		{"no match", engineFor(t, policy(rule(`["eu-*"]`, `["*"]`, `[get]`))), "u@x.com", []AccessSummary{}},
 		{"unbound", engineFor(t, policy(rule(`["*"]`, `["*"]`, `[get]`))), "z@x.com", []AccessSummary{}},
 		{"nil engine", nil, "u@x.com", nil},
-		{"auth writes rbac", engineFor(t, policy(rule(`["*"]`, `["*"]`, `[get, auth]`))), "u@x.com",
-			[]AccessSummary{{"*", []string{"*"}, "read-write"}}},
+		// auth reconcile is checked as apply, so auth only asks: the default viewer is read-only
+		{"auth only asks", engineFor(t, policy(rule(`["*"]`, `["*"]`, `[get, list, watch, describe, logs, auth]`))), "u@x.com",
+			[]AccessSummary{{"*", []string{"*"}, "read-only"}}},
 		{"read-only verbs", engineFor(t, policy(rule(`["*"]`, `["*"]`, `[get, list, logs, top]`))), "u@x.com",
 			[]AccessSummary{{"*", []string{"*"}, "read-only"}}},
 		{"empty namespaces allow nothing", engineFor(t, policy(rule(`["*"]`, `[]`, `[get]`))), "u@x.com", []AccessSummary{}},

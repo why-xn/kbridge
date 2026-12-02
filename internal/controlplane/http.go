@@ -2,6 +2,8 @@ package controlplane
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
@@ -9,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/why-xn/kbridge/internal/auth"
@@ -36,13 +39,21 @@ type ExecRequest struct {
 	// its own grant would defeat the approval.
 	GrantID string `json:"-"`
 	User    string `json:"-"` // set from verified JWT claims by authorizeExec, never from the body
+
+	portForward bool // the port-forward route's own request: the one path that may run port-forward
+	interactive bool // the interactive route's own request: the one path that may run attach
 }
 
 // ExecResponse represents a command execution response.
 type ExecResponse struct {
-	Output   string `json:"output"`
-	ExitCode int32  `json:"exit_code"`
-	Error    string `json:"error,omitempty"`
+	Output string `json:"output"` // kubectl's stdout
+	// OutputBytes is kubectl's stdout again, base64 in JSON, when it is not
+	// UTF-8: JSON text would replace those bytes. Older clients read Output.
+	OutputBytes []byte `json:"output_bytes,omitempty"`
+	Stderr      string `json:"stderr,omitempty"` // kubectl's stderr; a control plane before v0.4.0 merged it into output
+	ExitCode    int32  `json:"exit_code"`
+	Error       string `json:"error,omitempty"`
+	Kind        string `json:"kind,omitempty"` // set only when the command did not run to its own end
 }
 
 // DefaultExecTimeout is the default timeout for command execution.
@@ -110,6 +121,15 @@ func WithGrants(svc *GrantService, limits GrantsConfig) HTTPOption {
 	}
 }
 
+// userTokens is the user token sign-in, or nil when the server has no store.
+// It returns the interface, not *UserTokens, so nil stays a nil interface.
+func (s *HTTPServer) userTokens() auth.TokenAuthenticator {
+	if s.adminHandlers == nil {
+		return nil
+	}
+	return s.adminHandlers.tokens
+}
+
 // Handler returns the HTTP handler for the server.
 func (s *HTTPServer) Handler() http.Handler {
 	return s.router
@@ -120,7 +140,7 @@ func (s *HTTPServer) setupRoutes() {
 
 	// Auth routes (no auth required for login/refresh)
 	if s.authHandlers != nil {
-		authGroup := s.router.Group("/auth")
+		authGroup := s.router.Group("/auth", noStore)
 		authGroup.Use(loginRateLimitMiddleware(s.loginLimiter))
 		authGroup.Use(bodyLimitMiddleware(1 << 20))
 		{
@@ -130,15 +150,15 @@ func (s *HTTPServer) setupRoutes() {
 	}
 
 	// Protected API routes
-	api := s.router.Group("/api/v1")
+	api := s.router.Group("/api/v1", noStore)
 	if s.jwtManager != nil {
-		api.Use(auth.AuthMiddleware(s.jwtManager))
+		api.Use(auth.AuthMiddleware(s.jwtManager, s.userTokens()))
 	}
 	{
 		api.GET("/clusters", s.handleListClusters)
 		api.POST("/clusters/:name/exec", bodyLimitMiddleware(1<<20), s.handleExecCommand)
 		if s.sessions != nil {
-			api.POST("/clusters/:name/stream", s.handleStreamCommand)
+			api.POST("/clusters/:name/stream", bodyLimitMiddleware(1<<20), s.handleStreamCommand)
 			api.POST("/clusters/:name/exec/attach", s.handleExecAttach)
 			api.POST("/clusters/:name/port-forward", s.handlePortForward)
 		}
@@ -151,11 +171,14 @@ func (s *HTTPServer) setupRoutes() {
 
 		// Auth routes that require authentication
 		if s.authHandlers != nil {
-			api.POST("/auth/logout", s.authHandlers.HandleLogout)
-			api.POST("/auth/change-password", s.authHandlers.HandleChangePassword)
+			api.POST("/auth/logout", bodyLimitMiddleware(1<<20), s.authHandlers.HandleLogout)
+			api.POST("/auth/change-password", bodyLimitMiddleware(1<<20), s.authHandlers.HandleChangePassword)
+		}
+		if s.adminHandlers != nil {
+			api.GET("/me", s.adminHandlers.HandleMe)
 		}
 
-		// Admin routes require the admin role.
+		// Admin routes require the admin account.
 		if s.adminHandlers != nil {
 			admin := api.Group("/admin")
 			if s.jwtManager != nil {
@@ -171,6 +194,8 @@ func (s *HTTPServer) setupRoutes() {
 				admin.POST("/users", s.adminHandlers.HandleCreateUser)
 				admin.PUT("/users/:id", s.adminHandlers.HandleUpdateUser)
 				admin.DELETE("/users/:id", s.adminHandlers.HandleDeleteUser)
+				admin.POST("/users/:id/token", s.adminHandlers.HandleRotateUserToken)
+				admin.DELETE("/users/:id/token", s.adminHandlers.HandleRevokeUserToken)
 
 				admin.GET("/audit", s.adminHandlers.HandleListAuditLogs)
 
@@ -181,6 +206,7 @@ func (s *HTTPServer) setupRoutes() {
 					admin.DELETE("/grants/:id", s.grantHandlers.HandleRevokeGrant)
 				}
 				admin.GET("/rbac/status", s.handleRBACStatus)
+				admin.GET("/policy", func(c *gin.Context) { c.JSON(http.StatusOK, s.policy.View()) })
 
 				admin.GET("/clusters", s.handleAdminClusters)
 			}
@@ -202,7 +228,7 @@ func (s *HTTPServer) handleListClusters(c *gin.Context) {
 	statuses, err := s.clusterStatuses(c.Request.Context())
 	if err != nil {
 		log.Printf("listing clusters: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	clusters := make([]ClusterResponse, 0, len(statuses))
@@ -220,7 +246,10 @@ type AdminCluster struct {
 	Status        string     `json:"status"`
 	LastHeartbeat *time.Time `json:"last_heartbeat"`
 	EverConnected bool       `json:"ever_connected"`
-	CreatedAt     time.Time  `json:"created_at"`
+	// TokenRevoked is set while the cluster is down because its connector's
+	// token was revoked; LastHeartbeat is then that connector's last one.
+	TokenRevoked bool      `json:"token_revoked,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 // handleAdminClusters lists every known cluster with its connector's last
@@ -230,13 +259,13 @@ func (s *HTTPServer) handleAdminClusters(c *gin.Context) {
 	statuses, err := s.clusterStatuses(ctx)
 	if err != nil {
 		log.Printf("listing admin clusters: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	persisted, err := s.adminHandlers.store.ListClusters(ctx)
 	if err != nil {
 		log.Printf("listing admin clusters: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"clusters": s.adminClusters(statuses, persisted)})
@@ -257,6 +286,8 @@ func (s *HTTPServer) adminClusters(statuses map[string]string, persisted []*Clus
 		}
 		if connector, ok := s.connectorStore.GetByClusterName(name); ok {
 			ac.LastHeartbeat = &connector.LastSeen
+		} else if seen, ok := s.connectorStore.RevokedHeartbeat(name); ok {
+			ac.LastHeartbeat, ac.TokenRevoked = &seen, true
 		}
 		clusters = append(clusters, ac)
 	}
@@ -299,17 +330,17 @@ func (s *HTTPServer) connectedConnector(c *gin.Context, clusterName string, req 
 		statuses, err := s.clusterStatuses(c.Request.Context())
 		if err != nil {
 			log.Printf("looking up cluster %s: %v", clusterName, err)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 			return nil, false
 		}
 		if _, known := statuses[clusterName]; !known {
-			c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+			respondError(c, http.StatusNotFound, KindClusterUnavailable, "cluster not found")
 			return nil, false
 		}
 	}
 	if !exists || connector.Status != ConnectorStatusConnected {
 		s.recordExecAudit(c, clusterName, req, AuditStatusFailed, nil, nil, "connector is disconnected")
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "cluster connector is disconnected"})
+		respondError(c, http.StatusServiceUnavailable, KindClusterUnavailable, "cluster connector is disconnected")
 		return nil, false
 	}
 	return connector, true
@@ -321,18 +352,13 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 
 	// Parse request body
 	var req ExecRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "invalid request: " + err.Error(),
-		})
+	if !bindJSON(c, &req) {
 		return
 	}
 
 	// Validate command
 	if len(req.Command) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "command is required",
-		})
+		respondError(c, http.StatusBadRequest, KindUsage, "command is required")
 		return
 	}
 
@@ -342,7 +368,7 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 	}
 
 	// Enforce RBAC before routing the command to the connector.
-	if !requireImpersonation(c, connector) || !s.authorizeExec(c, clusterName, &req) {
+	if !requireImpersonation(c, connector) || !s.authorizeExec(c, connector, clusterName, &req) {
 		return
 	}
 
@@ -367,9 +393,7 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 	)
 	if err != nil {
 		log.Printf("Failed to queue command: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "failed to queue command",
-		})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "failed to queue command")
 		return
 	}
 
@@ -386,15 +410,16 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 	defer s.commandQueue.Remove(requestID)
 
 	if err != nil {
-		log.Printf("Command %s timed out or failed: %v", requestID, err)
-		dur := time.Since(start).Milliseconds()
-		s.recordExecAudit(c, clusterName, req, AuditStatusTimeout, nil, &dur, "command execution timed out")
-		c.JSON(http.StatusGatewayTimeout, gin.H{
-			"error": "command execution timed out",
-		})
+		// The connector stops its kubectl, so the command does not hold the cluster's
+		// queue after nobody waits for it.
+		s.sessions.CancelCommand(connector.ID, requestID)
+		s.recordUnanswered(c, clusterName, req, err, timeout, time.Since(start).Milliseconds())
 		return
 	}
 
+	if s.respondUnfinished(c, clusterName, req, result, timeout, time.Since(start).Milliseconds()) {
+		return
+	}
 	s.recordExecResult(c, clusterName, req, result, time.Since(start).Milliseconds())
 
 	// Build response
@@ -402,22 +427,77 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 		ExitCode: result.ExitCode,
 	}
 
-	// Combine stdout and stderr for output
-	if len(result.Stdout) > 0 {
-		response.Output = string(result.Stdout)
-	}
-	if len(result.Stderr) > 0 {
-		if response.Output != "" {
-			response.Output += "\n"
-		}
-		response.Output += string(result.Stderr)
+	// kubectl's stderr stays apart from its stdout, so -o json output parses.
+	response.Output, response.Stderr = string(result.Stdout), string(result.Stderr)
+	if !utf8.Valid(result.Stdout) {
+		response.OutputBytes = result.Stdout
 	}
 
 	if result.ErrorMessage != "" {
 		response.Error = result.ErrorMessage
+		response.Kind = KindUnavailable
+		if result.ConnectorGone {
+			response.Kind = KindClusterUnavailable
+		}
 	}
 
 	c.JSON(http.StatusOK, response)
+}
+
+// recordUnanswered audits and answers a one-shot command nobody waits for any
+// more: its client went away (canceled), it outlived its timeout, or it never
+// got a free slot on the connector within it (busy).
+func (s *HTTPServer) recordUnanswered(c *gin.Context, cluster string, req ExecRequest, err error, timeout time.Duration, durationMs int64) {
+	if errors.Is(c.Request.Context().Err(), context.Canceled) {
+		s.recordExecAudit(c, cluster, req, AuditStatusCanceled, nil, &durationMs, "the client went away")
+		return
+	}
+	msg := "command execution timed out"
+	if errors.Is(err, ErrClusterBusy) {
+		msg = fmt.Sprintf("the cluster is busy: it already runs %d commands and none ended within %s; try again shortly", maxRunningPerConnector, timeout)
+	}
+	log.Printf("Command on cluster %s: %s", cluster, msg)
+	s.recordExecAudit(c, cluster, req, AuditStatusTimeout, nil, &durationMs, msg)
+	respondError(c, http.StatusGatewayTimeout, KindTimeout, msg)
+}
+
+// respondUnfinished answers and audits a command the connector killed at its
+// timeout (504) or whose request the window refused (403), and reports
+// whether it did. Neither is a 200: a CLI that knows no kind still fails.
+func (s *HTTPServer) respondUnfinished(c *gin.Context, cluster string, req ExecRequest, result *CommandResult, timeout time.Duration, durationMs int64) bool {
+	exitCode := result.ExitCode
+	switch {
+	case result.TimedOut:
+		msg := fmt.Sprintf("command timed out after %s", timeout)
+		s.recordExecAudit(c, cluster, req, AuditStatusTimeout, &exitCode, &durationMs, msg)
+		respondError(c, http.StatusGatewayTimeout, KindTimeout, msg)
+	// A refused path that kubectl got past is not a failed command: the refused
+	// request returned no data and kubectl decided it did not need it, so exit 0
+	// is reported as the success it is.
+	case result.RefusedReason != "" && exitCode != 0:
+		s.recordExecAudit(c, cluster, req, AuditStatusRefused, &exitCode, &durationMs, result.RefusedReason)
+		respondError(c, http.StatusForbidden, KindRefused, result.RefusedReason)
+	default:
+		return false
+	}
+	return true
+}
+
+// checkCommand refuses arguments the connector must not run, and replaces a
+// stdin manifest with the objects kbridge read from it, so the policy below
+// checks exactly what kubectl receives.
+func checkCommand(req *ExecRequest) error {
+	check := kubeargs.Check
+	switch {
+	case req.portForward:
+		check = kubeargs.CheckPortForward
+	case req.interactive:
+		check = kubeargs.CheckInteractive
+	}
+	if err := check(req.Command); err != nil {
+		return err
+	}
+	return forwardManifest(req)
 }
 
 // authorizeExec checks the requesting user's RBAC permissions for the command.
@@ -425,10 +505,14 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 // must be rejected. When no authorizer is configured it allows the request.
 // On success it sets req.User from the verified claims, so the connector runs the
 // command as that user.
-func (s *HTTPServer) authorizeExec(c *gin.Context, clusterName string, req *ExecRequest) bool {
-	if err := kubeargs.Check(req.Command); err != nil {
-		s.recordExecAudit(c, clusterName, *req, AuditStatusDenied, nil, nil, err.Error())
-		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+func (s *HTTPServer) authorizeExec(c *gin.Context, connector *ConnectorInfo, clusterName string, req *ExecRequest) bool {
+	err := checkCommand(req)
+	if err == nil {
+		err = reservedNamespace(connector, accessRequests(clusterName, *req))
+	}
+	if err != nil {
+		s.recordExecAudit(c, clusterName, *req, AuditStatusRefused, nil, nil, err.Error())
+		respondError(c, http.StatusForbidden, KindRefused, err.Error())
 		return false
 	}
 	claims := auth.GetUserFromContext(c)
@@ -441,16 +525,34 @@ func (s *HTTPServer) authorizeExec(c *gin.Context, clusterName string, req *Exec
 	return true
 }
 
-// policyAllows enforces role rules, guardrails and grants for every access the
-// command needs, writing the 401/403 response and the audit entry when it
+// reservedNamespace refuses a check in a namespace the connector refuses every
+// command in, with the connector's own message: no role can unblock it, so the
+// policy must not answer first and send the user to an admin.
+func reservedNamespace(connector *ConnectorInfo, checks []AccessRequest) error {
+	for _, access := range checks {
+		if slices.Contains(connector.ProtectedNamespaces, access.Namespace) {
+			return fmt.Errorf("namespace %q is reserved for the kbridge connector", access.Namespace)
+		}
+	}
+	return nil
+}
+
+// policyAllows enforces role rules, then guardrails and grants, for every access
+// the command needs, writing the 401/403 response and the audit entry when it
 // refuses. An accepted justification is written back into req so the caller
 // audits it alongside the command.
 func (s *HTTPServer) policyAllows(c *gin.Context, clusterName string, req *ExecRequest, claims *auth.UserClaims) bool {
 	if claims == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "not authenticated"})
+		respondError(c, http.StatusUnauthorized, KindUnauthenticated, "not authenticated")
 		return false
 	}
-	for _, access := range accessRequests(clusterName, *req) {
+	checks := accessRequests(clusterName, *req)
+	if msg := s.denial(claims.Email, checks); msg != "" {
+		s.recordExecAudit(c, clusterName, *req, AuditStatusDenied, nil, nil, msg)
+		respondError(c, http.StatusForbidden, KindDenied, msg)
+		return false
+	}
+	for _, access := range checks {
 		decision := s.policy.Evaluate(claims.Email, access, req.Reason)
 		req.Reason = decision.Reason
 		if decision.Allowed() || s.admitByGrant(c, req, claims.Email, access, decision) {
@@ -460,6 +562,41 @@ func (s *HTTPServer) policyAllows(c *gin.Context, clusterName string, req *ExecR
 		return false
 	}
 	return true
+}
+
+// denial is the message for the first check the command names that the policy
+// refuses, else for every manifest object it refuses; "" when all are allowed.
+func (s *HTTPServer) denial(email string, checks []AccessRequest) string {
+	var objects []AccessRequest
+	for _, access := range checks {
+		if s.policy.Allows(email, access) {
+			continue
+		}
+		log.Printf("RBAC denied: user=%s cluster=%s verb=%s resource=%s namespace=%s",
+			email, access.Cluster, access.Verb, access.Resource, access.Namespace)
+		if !access.FromManifest {
+			return access.DenialMessage(email) + s.plainNameHint(email, access)
+		}
+		objects = append(objects, access)
+	}
+	if len(objects) > 0 {
+		return policy.ManifestDenial(objects, email)
+	}
+	return ""
+}
+
+// plainNameHint points a denied group-qualified name (deployments.apps) at the
+// built-in plain name the role allows: rules match a name as written.
+func (s *HTTPServer) plainNameHint(email string, access AccessRequest) string {
+	short, _, dotted := strings.Cut(access.Resource, ".")
+	plain, builtin := policy.BuiltinResource(short)
+	if !dotted || !builtin {
+		return ""
+	}
+	if access.Resource = plain; !s.policy.Allows(email, access) {
+		return ""
+	}
+	return fmt.Sprintf(" (a rule matches a resource name as written: try %q)", plain)
 }
 
 // admitByGrant lets an approved, unexpired grant satisfy a require-approval
@@ -490,11 +627,12 @@ func (s *HTTPServer) rejectExec(c *gin.Context, clusterName string, req ExecRequ
 	c.JSON(http.StatusForbidden, execRejection(d))
 }
 
-// execRejection renders a refused decision as a response body. The extra fields
-// let the CLI tell "you may not do this" apart from "say why you are doing
-// this", which it can act on by prompting for a reason.
+// execRejection renders a refused decision as a response body. A guardrail is
+// the policy refusing, so its kind is denied; the extra fields let the CLI tell
+// "you may not do this" apart from "say why you are doing this", which it can
+// act on by prompting for a reason.
 func execRejection(d PolicyDecision) gin.H {
-	body := gin.H{"error": d.Message}
+	body := gin.H{"error": d.Message, "kind": KindDenied}
 	if d.Guardrail != "" {
 		body["guardrail"] = d.Guardrail
 	}
@@ -556,34 +694,34 @@ func (s *HTTPServer) recordExecResult(c *gin.Context, cluster string, req ExecRe
 func (s *HTTPServer) handleStreamCommand(c *gin.Context) {
 	clusterName := c.Param("name")
 	var req ExecRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request: " + err.Error()})
+	if !bindJSON(c, &req) {
 		return
 	}
 	if len(req.Command) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "command is required"})
+		respondError(c, http.StatusBadRequest, KindUsage, "command is required")
 		return
 	}
+	req.Stdin = "" // a stream starts kubectl without stdin, so stdin must not shape the check
 	connector, ok := s.connectedConnector(c, clusterName, req)
 	if !ok {
 		return
 	}
-	if !requireImpersonation(c, connector) || !s.authorizeExec(c, clusterName, &req) {
+	if !requireImpersonation(c, connector) || !s.authorizeExec(c, connector, clusterName, &req) {
 		return
 	}
 
 	sess, err := s.sessions.Start(connector.ID, req.User, req.Command, req.Namespace)
 	if err != nil {
 		if err == ErrTooManyStreams {
-			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many concurrent streams"})
+			respondError(c, http.StatusTooManyRequests, KindUnavailable, "too many concurrent streams")
 			return
 		}
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "streaming unavailable for this cluster"})
+		respondError(c, http.StatusServiceUnavailable, KindClusterUnavailable, "streaming unavailable for this cluster")
 		return
 	}
 
 	c.Header("Content-Type", "text/plain; charset=utf-8")
-	c.Header("Trailer", exitCodeTrailer+", "+errorTrailer)
+	c.Header("Trailer", exitCodeTrailer+", "+errorTrailer+", "+errorKindTrailer)
 	c.Status(http.StatusOK)
 	flusher, _ := c.Writer.(http.Flusher)
 	start := time.Now()
@@ -594,6 +732,7 @@ func (s *HTTPServer) handleStreamCommand(c *gin.Context) {
 	c.Writer.Header().Set(exitCodeTrailer, strconv.Itoa(int(exitCode)))
 	if errMsg != "" {
 		c.Writer.Header().Set(errorTrailer, errMsg)
+		c.Writer.Header().Set(errorKindTrailer, streamErrorKind(errMsg))
 	}
 	status := AuditStatusSuccess
 	if c.Request.Context().Err() != nil {
@@ -612,6 +751,14 @@ const exitCodeTrailer = "X-Kbridge-Exit-Code"
 // errorTrailer reports why a stream ended without a result (e.g. the connector
 // went away), so the CLI can say so; older CLIs ignore it.
 const errorTrailer = "X-Kbridge-Error"
+
+// streamErrorKind classifies why a stream ended without a result.
+func streamErrorKind(errMsg string) string {
+	if errMsg == errConnectorDisconnected {
+		return KindClusterUnavailable
+	}
+	return KindUnavailable
+}
 
 // streamSessionToClient copies session output to the response until the session
 // ends or the client disconnects (which cancels the session).
@@ -654,7 +801,12 @@ func accessLogMiddleware() gin.HandlerFunc {
 	}
 }
 
-// bodyLimitMiddleware caps the request body size for non-streaming routes.
+// bodyLimitMiddleware caps the request body size. /stream streams its response,
+// but its request is one JSON command like /exec's.
+// noStore keeps every response that may carry a session or a token out of
+// browser and proxy caches, refusals included.
+func noStore(c *gin.Context) { c.Header("Cache-Control", "no-store") }
+
 func bodyLimitMiddleware(max int64) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, max)

@@ -92,6 +92,11 @@ The edit tests use mock editor scripts via the `KUBE_EDITOR` environment variabl
 - **TestKubectlEditInvalidYAML** - Introduce invalid YAML, verify rejection and data preservation
 - **TestKubectlEditNamespaceFlags** - Test `--namespace=` flag format
 
+### Console
+- **TestConsole** - the console's HTTP routes and static assets. CI checks
+  nothing in the browser: that a new token is shown once and never lands in
+  browser storage is checked by hand, in a headless browser, before a release.
+
 ## Logs
 
 When running tests, logs are stored in `tests/e2e/logs/`:

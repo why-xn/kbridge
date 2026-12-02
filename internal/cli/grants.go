@@ -128,12 +128,13 @@ func grantRow(g GrantInfo, withSubject bool) string {
 	if g.Namespace != "" {
 		scope += "/" + g.Namespace
 	}
+	// other users' input: never raw to an admin's terminal
 	if withSubject {
-		return fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s",
-			g.ID, g.Subject, scope, g.DisplayStatus, expiryText(g), dashIfEmpty(g.DecidedBy), g.Reason)
+		return fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", safeCell(g.ID), safeCell(g.Subject), safeCell(scope),
+			safeCell(g.DisplayStatus), expiryText(g), safeCell(dashIfEmpty(g.DecidedBy)), safeCell(g.Reason))
 	}
 	return fmt.Sprintf("%s\t%s\t%s\t%s\t%s",
-		g.ID, scope, g.DisplayStatus, expiryText(g), g.Reason)
+		safeCell(g.ID), safeCell(scope), safeCell(g.DisplayStatus), expiryText(g), safeCell(g.Reason))
 }
 
 // expiryText renders how much of a live grant is left, which is what someone

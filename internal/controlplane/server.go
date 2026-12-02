@@ -58,7 +58,7 @@ func NewServer(cfg *Config) (*Server, error) {
 	// Open SQLite store
 	dbStore, err := NewSQLiteStore(cfg.Database.Path)
 	if err != nil {
-		return nil, fmt.Errorf("opening database: %w", err)
+		return nil, fmt.Errorf("opening database %q: %w (check that its directory exists and the control plane can write it, or set database.path)", cfg.Database.Path, err)
 	}
 
 	// Run migrations
@@ -114,13 +114,14 @@ func NewServer(cfg *Config) (*Server, error) {
 	grpcHandler := NewGRPCServer(connectorStore, commandQueue, authenticator, sessionManager)
 	grpcHandler.policy = policy
 	adminHandlers.SetPolicy(policy)
+	adminHandlers.SetSeededAdmin(cfg.Auth.AdminEmail)
 
 	grpcOpts, err := grpcServerOptions(cfg.TLS)
 	if err != nil {
 		dbStore.Close()
 		return nil, fmt.Errorf("configuring grpc tls: %w", err)
 	}
-	grpcSrv := grpc.NewServer(append(grpcOpts, connectorKeepalive...)...)
+	grpcSrv := grpc.NewServer(append(append(grpcOpts, connectorKeepalive...), grpc.UnknownServiceHandler(logUnknownService))...)
 	grpcHandler.RegisterWithServer(grpcSrv)
 
 	var httpHandlerFunc http.Handler = httpHandler.Handler()

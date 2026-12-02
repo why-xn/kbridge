@@ -19,6 +19,8 @@ func TestRewriteArgs(t *testing.T) {
 		{"cluster alias untouched", []string{"cluster", "use", "prod"}, []string{"cluster", "use", "prod"}},
 		{"login untouched", []string{"login"}, []string{"login"}},
 		{"logout untouched", []string{"logout"}, []string{"logout"}},
+		{"whoami untouched", []string{"whoami"}, []string{"whoami"}},
+		{"auth whoami goes to kubectl", []string{"auth", "whoami"}, []string{"kubectl", "auth", "whoami"}},
 		{"status untouched", []string{"status"}, []string{"status"}},
 		{"explicit kubectl untouched", []string{"kubectl", "get", "pods"}, []string{"kubectl", "get", "pods"}},
 		{"explicit k untouched", []string{"k", "get", "pods"}, []string{"k", "get", "pods"}},

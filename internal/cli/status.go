@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 )
 
 // statusCmd represents the status command
@@ -20,11 +19,19 @@ var statusCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(statusCmd)
+	addOutputFlag(statusCmd)
 }
 
 func runStatus(cmd *cobra.Command, args []string) error {
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
-	currentCluster := viper.GetString(ConfigKeyCurrentCluster)
+	asJSON, err := wantJSON(cmd)
+	if err != nil {
+		return err
+	}
+	controlPlaneURL := currentURL()
+	selected := currentCluster()
+	if asJSON {
+		return printJSON(statusReport(controlPlaneURL, selected))
+	}
 
 	fmt.Println("kbridge Status")
 	fmt.Println("-----------")
@@ -45,15 +52,15 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	// Current cluster
-	if currentCluster == "" {
+	if selected == "" {
 		fmt.Println("Cluster:  (none selected)")
 	} else {
-		fmt.Printf("Cluster:  %s\n", currentCluster)
+		fmt.Printf("Cluster:  %s\n", selected)
 
 		// If we have control plane URL, fetch cluster status
 		if controlPlaneURL != "" {
 			client := newAuthenticatedClient(controlPlaneURL)
-			cluster, err := client.GetCluster(currentCluster)
+			cluster, err := client.GetCluster(selected)
 			if err != nil {
 				fmt.Printf("          (cluster not found: %v)\n", err)
 			} else {
@@ -63,4 +70,21 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+// statusReport is the status as data: there is no API response to print, so
+// it is built from the same checks as the text form.
+func statusReport(controlPlaneURL, selected string) map[string]any {
+	out := map[string]any{"control_plane": controlPlaneURL, "cluster": selected}
+	if controlPlaneURL == "" {
+		return out
+	}
+	client := newAuthenticatedClient(controlPlaneURL)
+	out["connected"] = client.CheckHealth() == nil
+	if selected != "" {
+		if cluster, err := client.GetCluster(selected); err == nil {
+			out["cluster_status"] = cluster.Status
+		}
+	}
+	return out
 }

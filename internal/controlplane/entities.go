@@ -2,6 +2,12 @@ package controlplane
 
 import "time"
 
+// How a user signs in: with a password, or with a user token.
+const (
+	SignInPassword = "password"
+	SignInToken    = "token"
+)
+
 type User struct {
 	ID           string    `json:"id"`
 	Email        string    `json:"email"`
@@ -9,6 +15,7 @@ type User struct {
 	Name         string    `json:"name"`
 	IsActive     bool      `json:"is_active"`
 	IsAdmin      bool      `json:"is_admin"`
+	SignIn       string    `json:"sign_in"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }
@@ -73,4 +80,15 @@ type AuditLogFilter struct {
 	To          *time.Time
 	Page        int
 	PerPage     int
+}
+
+type UserToken struct {
+	ID          string
+	UserID      string
+	TokenHash   string
+	TokenPrefix string
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
+	LastUsedAt  *time.Time
+	RevokedAt   *time.Time
 }

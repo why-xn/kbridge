@@ -8,12 +8,14 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 
 	"github.com/spf13/viper"
+	"github.com/why-xn/kbridge/internal/kubeargs"
 	"github.com/why-xn/kbridge/internal/pfframe"
 )
 
@@ -22,44 +24,76 @@ type portMapping struct{ local, remote uint16 }
 type pfTarget struct {
 	namespace string
 	pod       string
+	addresses []string // the local addresses kb listens on
 	mappings  []portMapping
 	reason    string
 }
 
-// parsePortForwardArgs recognizes `port-forward <pod> [LOCAL:REMOTE|REMOTE|:REMOTE ...]`.
-func parsePortForwardArgs(args []string) (pfTarget, bool) {
-	if len(args) == 0 || args[0] != "port-forward" {
-		return pfTarget{}, false
+// pfUsage is the form kb port-forward runs.
+const pfUsage = "kb port-forward [-n NAMESPACE] [--address ADDR,...] POD [LOCAL:]REMOTE..."
+
+// parsePortForwardArgs reads a port-forward line: ok is false for any other
+// verb. kb listens on this machine, so it reads --address itself and refuses
+// every other flag rather than pass one on: the one-shot path would run
+// kubectl port-forward on the connector pod.
+func parsePortForwardArgs(args []string) (pfTarget, bool, error) {
+	line, err := kubeargs.Parse(args)
+	if line.Verb() != "port-forward" {
+		return pfTarget{}, false, nil
 	}
-	var tgt pfTarget
-	var positional []string
-	rest := args[1:]
-	for i := 0; i < len(rest); i++ {
-		a := rest[i]
-		switch {
-		case a == "-n" || a == "--namespace":
-			if i+1 < len(rest) {
-				tgt.namespace = rest[i+1]
-				i++
-			}
-		case strings.HasPrefix(a, "--namespace="):
-			tgt.namespace = strings.TrimPrefix(a, "--namespace=")
-		default:
-			positional = append(positional, a)
+	if err != nil {
+		return pfTarget{}, true, lineRefusal(err)
+	}
+	tgt := pfTarget{addresses: []string{"127.0.0.1"}}
+	for _, f := range line.Flags {
+		if err := tgt.setFlag(f); err != nil {
+			return pfTarget{}, true, err
 		}
 	}
+	positional := append(slices.Clip(line.Words), line.Dash...)
 	if len(positional) < 2 {
-		return pfTarget{}, false
+		return pfTarget{}, true, &failure{kindUsage, "kb port-forward needs a pod and a port: " + pfUsage}
 	}
 	tgt.pod = positional[0]
 	for _, spec := range positional[1:] {
 		m, ok := parsePortSpec(spec)
 		if !ok {
-			return pfTarget{}, false
+			return pfTarget{}, true, &failure{kindUsage, fmt.Sprintf("invalid port %q: give LOCAL:REMOTE, :REMOTE or PORT", spec)}
 		}
 		tgt.mappings = append(tgt.mappings, m)
 	}
-	return tgt, true
+	return tgt, true, nil
+}
+
+func (tgt *pfTarget) setFlag(f kubeargs.Flag) error {
+	switch f.Name {
+	case "--namespace":
+		tgt.namespace = f.Value
+	case "--address":
+		addrs, err := listenAddresses(f.Value)
+		tgt.addresses = addrs
+		return err
+	default:
+		return &failure{kindUsage, fmt.Sprintf("flag %s is not supported by kb port-forward: %s", f.Name, pfUsage)}
+	}
+	return nil
+}
+
+// listenAddresses reads --address as kubectl does: IP addresses or localhost,
+// separated by commas.
+func listenAddresses(value string) ([]string, error) {
+	var out []string
+	for _, a := range strings.Split(value, ",") {
+		switch {
+		case a == "localhost":
+			out = append(out, "127.0.0.1")
+		case net.ParseIP(a) != nil:
+			out = append(out, a)
+		default:
+			return nil, &failure{kindUsage, fmt.Sprintf("--address %s: give IP addresses or localhost, separated by commas", value)}
+		}
+	}
+	return out, nil
 }
 
 func parsePortSpec(spec string) (portMapping, bool) {
@@ -118,7 +152,7 @@ func runPortForward(controlPlaneURL, cluster, token string, tgt pfTarget, insecu
 
 	if resp.StatusCode == http.StatusUnauthorized {
 		resp.Body.Close()
-		refreshToken := viper.GetString(ConfigKeyRefreshToken)
+		refreshToken := storedRefreshToken()
 		if refreshToken != "" {
 			newAccess, newRefresh, rerr := refreshTokenViaHTTP(controlPlaneURL, refreshToken, insecure)
 			if rerr == nil {
@@ -166,25 +200,44 @@ func runPortForward(controlPlaneURL, cluster, token string, tgt pfTarget, insecu
 	case <-readyCh:
 	case <-reg.done:
 		if reg.sessErr != "" {
-			return fmt.Errorf("port-forward failed: %s", reg.sessErr)
+			return pfSessionFailed("port-forward failed: ", reg.sessErr)
 		}
 		return nil
 	}
 
 	for _, m := range tgt.mappings {
-		bound, err := reg.listen(m)
-		if err != nil {
-			return err
+		for _, addr := range tgt.addresses {
+			bound, err := reg.listen(addr, m)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("Forwarding from %s -> %d\n", net.JoinHostPort(addr, strconv.Itoa(int(bound))), m.remote)
 		}
-		fmt.Printf("Forwarding from 127.0.0.1:%d -> %d\n", bound, m.remote)
 	}
 
 	// Block until the stream ends.
 	<-reg.done
 	if reg.sessErr != "" {
-		return fmt.Errorf("port-forward ended: %s", reg.sessErr)
+		return pfSessionFailed("port-forward ended: ", reg.sessErr)
 	}
 	return nil
+}
+
+// pfSessionFailed reports a port-forward session error: a connector that went
+// away is cluster_unavailable, as for a stream; anything else is connectorFailed.
+func pfSessionFailed(prefix, msg string) error {
+	if msg == connectorGone {
+		return &failure{kindClusterUnavailable, msg}
+	}
+	return connectorFailed(prefix + msg)
+}
+
+// connectorFailed reports a session error from the connector as the command's own
+// failure, exit 1. shortcut: the connector sends no kind for it yet, so kb cannot
+// say whether kbridge or kubectl stopped it; give it a kind when the connector does.
+func connectorFailed(msg string) error {
+	fmt.Fprintf(os.Stderr, "Error: %s\n", safeText(msg))
+	return exitCode(1)
 }
 
 // pfConnRegistry owns local listeners + a conn_id->net.Conn map and the request pipe.
@@ -205,10 +258,10 @@ func (r *pfConnRegistry) writeFrame(t pfframe.Type, payload []byte) {
 	_ = pfframe.Encode(r.pw, t, payload)
 }
 
-func (r *pfConnRegistry) listen(m portMapping) (uint16, error) {
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", m.local))
+func (r *pfConnRegistry) listen(addr string, m portMapping) (uint16, error) {
+	ln, err := net.Listen("tcp", net.JoinHostPort(addr, strconv.Itoa(int(m.local))))
 	if err != nil {
-		return 0, fmt.Errorf("listen on %d: %w", m.local, err)
+		return 0, fmt.Errorf("listen on %s port %d: %w", addr, m.local, err)
 	}
 	bound := uint16(ln.Addr().(*net.TCPAddr).Port)
 	go func() {
@@ -312,13 +365,13 @@ func (r *pfConnRegistry) shutdown() {
 
 // portForwardFromConfig reads viper config and delegates to runPortForward.
 func portForwardFromConfig(tgt pfTarget) error {
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
-	if controlPlaneURL == "" {
-		return errNoControlPlaneURL()
+	controlPlaneURL, err := requireURL()
+	if err != nil {
+		return err
 	}
-	cluster := viper.GetString(ConfigKeyCurrentCluster)
+	cluster := currentCluster()
 	if cluster == "" {
-		return fmt.Errorf("no cluster selected, run 'kb clusters use <name>' first")
+		return errNoCluster()
 	}
-	return runPortForward(controlPlaneURL, cluster, viper.GetString(ConfigKeyToken), tgt, viper.GetBool(ConfigKeyInsecure))
+	return runPortForward(controlPlaneURL, cluster, currentToken(), tgt, viper.GetBool(ConfigKeyInsecure))
 }

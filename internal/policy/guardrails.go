@@ -70,19 +70,18 @@ type Guardrail struct {
 func (m Match) matches(req AccessRequest) bool {
 	return matchesAny(m.Clusters, req.Cluster) &&
 		matchesAny(m.Namespaces, req.Namespace) &&
-		resourceMatchesAny(m.Resources, req.Resource) &&
+		resourceMatchesAny(m.Resources, req) &&
 		verbMatchesAny(m.Verbs, req.Verb) &&
 		allArgsPresent(m.Args, req.Args) &&
 		noArgPresent(m.ArgsNot, flagArgs(req.Args))
 }
 
-// flagArgs returns the tokens before a real "--". kubectl reads the rest as
-// names or a container's arguments, so they must not exempt a command.
+// flagArgs returns the tokens before a real "--", found the way kubectl reads
+// the line. kubectl reads the rest as names or a container's arguments, so they
+// must not exempt a command.
 func flagArgs(args []string) []string {
-	for i := 1; i < len(args); i++ {
-		if args[i] == "--" && kubeargs.EndsFlags(args[1:i], args[0]) {
-			return args[:i]
-		}
+	if line, _ := kubeargs.Parse(args); line.HasDash {
+		return args[:len(args)-len(line.Dash)-1]
 	}
 	return args
 }
@@ -118,18 +117,25 @@ func matchesAny(patterns []string, value string) bool {
 	return len(patterns) == 0 || anyMatch(patterns, value)
 }
 
-// resourceMatchesAny is matchesAny for resources, additionally tolerating the
-// singular/plural spellings kubectl treats as the same thing, so a guardrail
-// written for "deployments" also catches "delete deployment api".
+// resourceMatchesAny is matchesAny for resources. req.Resource is canonical
+// ("deploy" on the command line is "deployments"), so it matches the way role
+// rules do: each pattern by its canonical name, and a custom kind's other
+// names. On top of that it tolerates the singular/plural spellings kubectl
+// treats as the same thing, so a guardrail written for "deployment" also
+// catches "delete deployments api".
 //
-// This widening is deliberately confined to guardrails, which only take access
-// away. Role rules stay exact: there, a spelling that matched more than the
-// author meant would grant more than they intended.
-func resourceMatchesAny(patterns []string, resource string) bool {
+// The extra spellings are confined to guardrails, which only take access away:
+// a guardrail must not miss a command that a rule admits.
+func resourceMatchesAny(patterns []string, req AccessRequest) bool {
+	resource := req.Resource
 	if len(patterns) == 0 {
 		return true
 	}
-	if anyMatch(patterns, resource) {
+	if anyResource(patterns, resource) || anyName(patterns, req.Names) || anyMatch(patterns, resource) {
+		return true
+	}
+	// deployments.apps is deployments to a guardrail, though a rule must name it as written.
+	if plain, _, dotted := strings.Cut(resource, "."); dotted && anyResource(patterns, canonicalResource(plain)) {
 		return true
 	}
 	for _, alias := range resourceAliases(resource) {

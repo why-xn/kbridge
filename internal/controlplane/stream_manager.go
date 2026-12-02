@@ -14,6 +14,9 @@ var (
 	ErrTooManyStreams    = errors.New("too many concurrent streams")
 )
 
+// errConnectorDisconnected ends every session of a connector whose stream went away.
+const errConnectorDisconnected = "connector disconnected"
+
 // sessionOutputBuffer bounds how many chunks may queue for a slow client.
 const sessionOutputBuffer = 64
 
@@ -149,7 +152,7 @@ func (m *SessionManager) dropConnector(connectorID string, match func(*connector
 	}
 	m.mu.Unlock()
 	for _, sess := range dead {
-		sess.close(-1, "connector disconnected")
+		sess.close(-1, errConnectorDisconnected)
 	}
 	return true
 }
@@ -392,6 +395,25 @@ func (m *SessionManager) Cancel(sessionID string) {
 	}
 	m.dropSession(sessionID)
 	sess.close(-1, "canceled")
+}
+
+// CancelCommand asks the connector to stop the one-shot command requestID, on
+// its stream as a CancelStream with that id; the connector kills its kubectl.
+// A connector that runs no such command, one before v0.4.0 included, ignores
+// the id as it ignores any unknown session, so no capability is needed. Best-effort:
+// without a stream the command runs to its own timeout, as before.
+func (m *SessionManager) CancelCommand(connectorID, requestID string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	conn := m.connectors[connectorID]
+	m.mu.Unlock()
+	if conn != nil {
+		sendLocked(conn, &connectorpb.ControlPlaneStreamMessage{Msg: &connectorpb.ControlPlaneStreamMessage_Cancel{ //nolint:errcheck
+			Cancel: &connectorpb.CancelStream{SessionId: requestID},
+		}})
+	}
 }
 
 func (m *SessionManager) lookup(id string) *Session {

@@ -17,6 +17,10 @@ var (
 	ErrClusterMismatch       = errors.New("token not valid for requested cluster")
 	// ErrConnectorTokenNotFound is returned when revoking an id no token has.
 	ErrConnectorTokenNotFound = errors.New("connector token not found")
+	// ErrUserTokenNotFound is returned when no user token has the hash.
+	ErrUserTokenNotFound = errors.New("user token not found")
+	// ErrUserTokenAsConnector is returned when a user token is presented to connect a cluster.
+	ErrUserTokenAsConnector = errors.New("this is a user token: it signs in a user and cannot connect a cluster")
 )
 
 // ConnectorAuthenticator validates connector registration tokens against the persistent
@@ -47,12 +51,13 @@ func hashConnectorToken(pepper, token string) string {
 // bound to and the token's id. requestedCluster, when non-empty, must match
 // the token's cluster.
 func (a *ConnectorAuthenticator) Authenticate(ctx context.Context, plaintext, requestedCluster string) (*Cluster, string, error) {
-	token, err := a.store.GetConnectorTokenByHash(ctx, hashConnectorToken(a.pepper, plaintext))
+	hash := hashConnectorToken(a.pepper, plaintext)
+	token, err := a.store.GetConnectorTokenByHash(ctx, hash)
 	if err != nil {
 		return nil, "", err
 	}
 	if token == nil {
-		return nil, "", ErrInvalidConnectorToken
+		return nil, "", a.notAConnectorToken(ctx, hash)
 	}
 	if token.IsRevoked {
 		return nil, "", ErrRevokedConnectorToken
@@ -77,4 +82,13 @@ func (a *ConnectorAuthenticator) Authenticate(ctx context.Context, plaintext, re
 	_ = a.store.TouchConnectorToken(ctx, token.ID, time.Now().UTC())
 
 	return cluster, token.ID, nil
+}
+
+// notAConnectorToken names the mistake when the value is a user token, so the
+// person who pasted it learns which token they hold; anything else is invalid.
+func (a *ConnectorAuthenticator) notAConnectorToken(ctx context.Context, hash string) error {
+	if _, err := a.store.GetUserTokenByHash(ctx, hash); err == nil {
+		return ErrUserTokenAsConnector
+	}
+	return ErrInvalidConnectorToken
 }

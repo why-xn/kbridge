@@ -10,14 +10,14 @@ import (
 
 // ClusterAccess grants a role a Kubernetes ClusterRole on matching clusters.
 type ClusterAccess struct {
-	Clusters    []string `yaml:"clusters"`
-	ClusterRole string   `yaml:"clusterRole"`
+	Clusters    []string `yaml:"clusters" json:"clusters"`
+	ClusterRole string   `yaml:"clusterRole" json:"cluster_role"`
 	// Namespaces are literal names, not globs.
-	Namespaces  []string `yaml:"namespaces"`
-	ClusterWide bool     `yaml:"clusterWide"`
+	Namespaces  []string `yaml:"namespaces" json:"namespaces"`
+	ClusterWide bool     `yaml:"clusterWide" json:"cluster_wide"`
 	// RequiresGrant binds only role members who hold an approved, unexpired
 	// grant for the cluster and namespace, in a binding named "...-grant".
-	RequiresGrant bool `yaml:"requiresGrant"`
+	RequiresGrant bool `yaml:"requiresGrant" json:"requires_grant"`
 }
 
 // GrantLookup answers which subjects (bare emails) hold an approved, unexpired

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/creack/pty"
 )
 
 var (
@@ -584,7 +586,8 @@ func TestHelpCommands(t *testing.T) {
 // kubectl edit E2E Tests
 // =============================================================================
 
-// runCLIWithEnv runs the CLI with additional environment variables.
+// runCLIWithEnv runs the CLI with additional environment variables, its stdin
+// a terminal: kb edit refuses to start without one, though the editor here is a script.
 func runCLIWithEnv(t *testing.T, env map[string]string, args ...string) (string, string, int) {
 	t.Helper()
 
@@ -592,6 +595,13 @@ func runCLIWithEnv(t *testing.T, env map[string]string, args ...string) (string,
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		t.Fatalf("open pty: %v", err)
+	}
+	defer ptmx.Close()
+	defer tty.Close()
+	cmd.Stdin = tty
 
 	// Copy current environment and add custom vars
 	cmd.Env = os.Environ()
@@ -599,7 +609,7 @@ func runCLIWithEnv(t *testing.T, env map[string]string, args ...string) (string,
 		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
 	}
 
-	err := cmd.Run()
+	err = cmd.Run()
 
 	exitCode := 0
 	if exitError, ok := err.(*exec.ExitError); ok {

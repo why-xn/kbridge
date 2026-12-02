@@ -1,46 +1,31 @@
-// Package kubeargs refuses kubectl arguments the connector must not run.
+// Package kubeargs reads kubectl command lines the way kubectl does, and refuses the
+// arguments the connector must not run.
 package kubeargs
 
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
-var connectionFlags = []string{"-s", "--server", "--token", "--kubeconfig", "--context", "--cluster",
+var connectionFlags = []string{"--server", "--token", "--kubeconfig", "--context", "--cluster",
 	"--user", "--as", "--as-group", "--as-uid", "--username", "--password",
 	"--certificate-authority", "--client-certificate", "--client-key",
 	"--insecure-skip-tls-verify", "--tls-server-name", "--cache-dir"}
-var fileFlags = []string{"-k", "--kustomize", "--from-file", "--from-env-file", "--cert", "--key",
+var fileFlags = []string{"--kustomize", "--from-file", "--from-env-file", "--cert", "--key",
 	"--patch-file", "--template", "--profile", "--profile-output", "--custom"}
 var refusedVerbs = map[string]bool{"cp": true, "proxy": true, "plugin": true, "config": true, "kustomize": true}
 
 // containerVerbs pass the arguments after a real "--" to a container command, not to kubectl.
 var containerVerbs = map[string]bool{"exec": true, "attach": true, "run": true, "debug": true}
 
-// boolFlags are the boolean flags of each container-command verb at kubectl v1.31.0 (`kubectl <verb> --help`).
-// Any other flag written without "=" just before "--" takes "--" as its value.
-var boolFlags = map[string][]string{
-	"exec":   {"-i", "--stdin", "-t", "--tty", "-q", "--quiet"},
-	"attach": {"-i", "--stdin", "-t", "--tty", "-q", "--quiet"},
-	"run": {"-i", "--stdin", "-t", "--tty", "-q", "--quiet", "-R", "--recursive", "--allow-missing-template-keys",
-		"--attach", "--command", "--expose", "--force", "--leave-stdin-open", "--privileged", "--rm",
-		"--save-config", "--show-managed-fields", "--wait"},
-	"debug": {"-i", "--stdin", "-t", "--tty", "-q", "--quiet", "--arguments-only", "--attach",
-		"--keep-annotations", "--keep-init-containers", "--keep-labels", "--keep-liveness", "--keep-readiness",
-		"--keep-startup", "--replace", "--same-node", "--share-processes"},
+// refusedSubcommands act past kbridge's policy, or on the connector itself: create token returns a
+// cluster credential, and apply edit-last-applied starts an editor on the connector.
+var refusedSubcommands = map[string]map[string]string{
+	"create": {"token": "it returns a service account token, a cluster credential, and kbridge never hands a user one"},
+	"apply":  {"edit-last-applied": "it would start an editor on the connector; use kb edit, which edits on your machine"},
 }
-
-var shortValueFlags = map[byte]bool{'n': true, 'o': true, 'l': true, 'c': true, 'L': true}
-
-// globalValueFlags and globalBoolFlags are kubectl's global options at v1.31.0 (`kubectl options`).
-// Before the verb, cobra lets any other --flag written without "=" take the next token, which hides the verb.
-var globalValueFlags = []string{"--as", "--as-group", "--as-uid", "--cache-dir", "--certificate-authority",
-	"--client-certificate", "--client-key", "--cluster", "--context", "--kubeconfig", "--log-flush-frequency",
-	"--namespace", "--password", "--profile", "--profile-output", "--request-timeout", "--server",
-	"--tls-server-name", "--token", "--user", "--username", "--v", "--vmodule"}
-var globalBoolFlags = []string{"--disable-compression", "--insecure-skip-tls-verify", "--match-server-version",
-	"--warnings-as-errors"}
 
 func connErr(flag string) error {
 	return fmt.Errorf("flag %s is not allowed: kbridge manages the cluster connection", flag)
@@ -52,192 +37,130 @@ func fileErr(flag string) error {
 
 // outputFileErr refuses -o <kind>-file=... with the inline form that would work.
 func outputFileErr(flag, val string) error {
-	kind, _, _ := strings.Cut(strings.TrimPrefix(val, "="), "=")
+	kind, _, _ := strings.Cut(val, "=")
 	return fmt.Errorf("flag %s %s is not allowed: the connector does not read local files; write the template inline with -o %s='...'", flag, kind, strings.TrimSuffix(kind, "-file"))
 }
 
-// Check refuses kubectl arguments that change the connection, read local files,
-// or run verbs that act on the connector's own environment. It never parses manifests.
-// A "--" a flag could take as its value is refused for every verb, since the policy reads the
-// namespace only before a real "--". A real "--" ends the check only for a container-command verb.
-func Check(args []string) error {
-	verb, err := verbOf(args)
+// Check refuses a command line kubectl v1.31 would not run or would read in a way kbridge
+// cannot follow (see Parse), and arguments that change the connection, read local files, or
+// run verbs that act on the connector's own environment. It never parses manifests.
+// port-forward and attach are refused: each runs only on its own path (CheckPortForward,
+// CheckInteractive), since on any other it never ends and holds the cluster's queue.
+func Check(args []string) error { return check(args, "") }
+
+// CheckPortForward is Check for the kubectl port-forward line the port-forward path builds.
+func CheckPortForward(args []string) error { return check(args, "port-forward") }
+
+// CheckInteractive is Check for the exec or attach line the interactive path builds.
+func CheckInteractive(args []string) error { return check(args, "attach") }
+
+// check refuses args; own is the long-running verb the calling path exists for, "" for none.
+func check(args []string, own string) error {
+	line, err := Parse(args)
+	if err := checkPath(line.Path, own); err != nil {
+		return err
+	}
 	if err != nil {
 		return err
 	}
-	if refusedVerbs[verb] {
-		return fmt.Errorf("kubectl %s is not supported through kbridge", verb)
-	}
-	for i, tok := range args {
-		if tok == "--" {
-			if err := checkTerminator(args[:i], verb); err != nil || containerVerbs[verb] {
-				return err
-			}
-		}
-		next := ""
-		if i+1 < len(args) {
-			next = args[i+1]
-		}
-		if err := checkToken(tok, next, verb); err != nil {
+	for _, f := range line.Flags {
+		if err := checkFlag(f, written(f, args)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// verbOf returns the first positional token, skipping flags and their values the way cobra does,
-// and refuses a flag before it that cobra would let swallow the verb.
-func verbOf(args []string) (string, error) {
-	for i := 0; i < len(args); i++ {
-		tok := args[i]
-		switch {
-		case !strings.HasPrefix(tok, "-"):
-			return tok, nil
-		case tok == "--" || strings.Contains(tok, "=") || slices.Contains(globalBoolFlags, tok):
-		case takesNext(tok):
-			i++
-		case strings.HasPrefix(tok, "--"):
-			return "", fmt.Errorf("flag %s must come after the command or be written as %s=<value>", tok, tok)
-		}
+// checkPath refuses the verbs and subcommands kbridge does not run.
+func checkPath(path []string, own string) error {
+	verb := ""
+	if len(path) > 0 {
+		verb = path[0]
 	}
-	return "", nil
-}
-
-// checkTerminator refuses a "--" that the flag just before it would take as its value.
-func checkTerminator(before []string, verb string) error {
-	if len(before) == 0 {
-		return nil
-	}
-	if flag := swallower(before[len(before)-1], verb); flag != "" {
-		return fmt.Errorf("flag %s must be written as %s=<value> before --", flag, flag)
+	switch {
+	case verb == "cp":
+		return fmt.Errorf("kubectl cp is not supported through kbridge: to copy a file out, run 'kb exec -i POD -- cat FILE > FILE'")
+	case refusedVerbs[verb]:
+		return fmt.Errorf("kubectl %s is not supported through kbridge", verb)
+	case verb == "edit": // kb edit fetches, edits locally and applies; it never sends this verb
+		return fmt.Errorf("kubectl edit is not supported through kbridge: it would start an editor on the connector; " +
+			"use kb edit, which edits on your machine, or kb apply -f - without a terminal")
+	case verb == "port-forward" && own != "port-forward":
+		return fmt.Errorf("kubectl port-forward runs only as 'kb port-forward POD [LOCAL:]REMOTE...', which listens on your machine")
+	case verb != "port-forward" && own == "port-forward":
+		return fmt.Errorf("the port-forward path runs only kubectl port-forward, not %q", verb)
+	case verb == "attach" && own != "attach":
+		return fmt.Errorf("kubectl attach runs only as 'kb attach -i POD', which stays attached until you stop it; " +
+			"to watch a container's output, use 'kb logs -f POD'")
+	case len(path) > 1 && refusedSubcommands[verb][path[1]] != "":
+		return fmt.Errorf("kubectl %s %s is not supported through kbridge: %s", verb, path[1], refusedSubcommands[verb][path[1]])
 	}
 	return nil
 }
 
-// EndsFlags reports whether a "--" after before is real: no flag just before it takes it as its value.
-func EndsFlags(before []string, verb string) bool {
-	return checkTerminator(before, verb) == nil
+// written is the flag as the user wrote it: -f, or --filename.
+func written(f Flag, args []string) string {
+	if f.Off > 0 {
+		return "-" + string(args[f.At][f.Off])
+	}
+	return f.Name
 }
 
-// swallower returns the flag in tok that would take the next token as its value, or "".
-func swallower(tok, verb string) string {
+func checkFlag(f Flag, as string) error {
 	switch {
-	case strings.HasPrefix(tok, "--"):
-		if !strings.Contains(tok, "=") && !slices.Contains(boolFlags[verb], tok) {
-			return tok
-		}
-	case len(tok) > 1 && tok[0] == '-':
-		return shortSwallower(tok, verb)
-	}
-	return ""
-}
-
-// shortSwallower finds the first non-boolean letter of a cluster; it takes the next token only when it is last.
-func shortSwallower(tok, verb string) string {
-	for i := 1; i < len(tok); i++ {
-		if f := "-" + string(tok[i]); !slices.Contains(boolFlags[verb], f) {
-			if i == len(tok)-1 {
-				return f
-			}
-			return ""
-		}
-	}
-	return ""
-}
-
-// takesNext reports whether cobra gives tok the next token: any two-letter short flag, or a global value option.
-func takesNext(tok string) bool {
-	return (len(tok) == 2 && tok[1] != '-') || slices.Contains(globalValueFlags, tok)
-}
-
-func checkToken(tok, next, verb string) error {
-	switch {
-	case strings.HasPrefix(tok, "--"):
-		return checkLongFlag(tok, next)
-	case len(tok) > 1 && tok[0] == '-':
-		return walkShortCluster(tok, next, verb)
-	}
-	return nil
-}
-
-func checkLongFlag(tok, next string) error {
-	name, val, hasValue := strings.Cut(tok, "=")
-	if !hasValue {
-		val = next
-	}
-	switch {
-	case slices.Contains(connectionFlags, name):
-		return connErr(name)
-	case slices.Contains(fileFlags, name):
-		return fileErr(name)
-	case name == "--filename":
-		return checkFilename(val)
-	case name == "--output" && strings.Contains(val, "-file="):
-		return outputFileErr(name, val)
-	}
-	return nil
-}
-
-func checkFilename(val string) error {
-	if val != "-" {
+	case slices.Contains(connectionFlags, f.Name):
+		return connErr(as)
+	case slices.Contains(fileFlags, f.Name):
+		return fileErr(as)
+	case f.Next && f.Value == "--": // the policy reads flags only before a real "--"
+		return fmt.Errorf("flag %s must be written as %s=<value> before --", as, as)
+	case f.Name == "--filename" && f.Value != "-":
 		return fmt.Errorf(`-f only accepts "-" on the connector: the kb CLI uploads local files and URLs`)
+	case f.Name == "--edit" && !(f.HasValue && isFalse(f.Value)): // create --edit, replace --edit
+		return fmt.Errorf("flag --edit is not allowed: it would start an editor on the connector; " +
+			"use kb edit, which edits on your machine, or edit the manifest locally and send it with kb apply -f -")
+	case f.Name == "--output-directory":
+		return fmt.Errorf("flag --output-directory is not allowed: the connector does not write local files; " +
+			"without it cluster-info dump prints to stdout")
+	case f.Name == "--raw":
+		return fmt.Errorf("flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; " +
+			"use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'")
+	case f.Name == "--output" && strings.Contains(f.Value, "-file="):
+		return outputFileErr(as, f.Value)
 	}
 	return nil
 }
 
-// walkShortCluster walks a single-dash token letter by letter; a value flag ends the walk.
-func walkShortCluster(tok, next, verb string) error {
-	for i := 1; i < len(tok); i++ {
-		c, rest := tok[i], tok[i+1:]
-		if rest == "" {
-			rest = next
-		}
-		switch {
-		case c == 'f' && verb == "logs":
-		case c == 'f':
-			return checkFilename(rest)
-		case c == 'o' && strings.Contains(rest, "-file="):
-			return outputFileErr("-o", rest)
-		case shortValueFlags[c]:
-			return nil
-		case slices.Contains(connectionFlags, "-"+string(c)):
-			return connErr("-" + string(c))
-		case slices.Contains(fileFlags, "-"+string(c)):
-			return fileErr("-" + string(c))
-		}
-	}
-	return nil
+// isFalse reports a boolean flag value that pflag reads as false.
+func isFalse(val string) bool {
+	b, err := strconv.ParseBool(val)
+	return err == nil && !b
 }
 
-// longValueFlags are the long forms of the short value letters.
-// The policy treats any other long flag before the resource as a value flag, unless IsBoolFlag knows it.
-var longValueFlags = []string{"--output", "--selector", "--container", "--label-columns", "--filename"}
+// VerbAt returns the verb of args and its index; "" and len(args) when there is none.
+func VerbAt(args []string) (string, int) {
+	line, _ := Parse(args)
+	return line.Verb(), line.VerbAt
+}
 
-// TakesValue reports whether flag, written without "=", takes the next token as its value.
-// A short cluster takes it when its first value letter is its last, as in -itn.
-func TakesValue(flag string) bool {
-	switch {
-	case strings.Contains(flag, "=") || slices.Contains(globalBoolFlags, flag):
-		return false
-	case strings.HasPrefix(flag, "--"):
-		return slices.Contains(globalValueFlags, flag) || slices.Contains(longValueFlags, flag) ||
-			slices.Contains(connectionFlags, flag) || slices.Contains(fileFlags, flag)
-	case len(flag) > 1 && flag[0] == '-':
-		for i := 1; i < len(flag); i++ {
-			if valueLetter(flag[i]) {
-				return i == len(flag)-1
-			}
+// IsContainerVerb reports whether verb passes the words after a real "--" to a container command.
+// Every other verb takes them as ordinary arguments: kubectl reads them as resources, never as flags.
+func IsContainerVerb(verb string) bool {
+	return containerVerbs[verb]
+}
+
+// StdinManifest reports whether kubectl reads its stdin as a manifest: a -f - or --filename=-
+// in any form, under a command whose -f is --filename (logs -f is --follow). A line Parse
+// refuses counts as reading it, so a caller that checks the manifest fails closed.
+func StdinManifest(args []string) bool {
+	line, err := Parse(args)
+	if err != nil {
+		return true
+	}
+	for _, f := range line.Flags {
+		if f.Name == "--filename" && f.Value == "-" {
+			return true
 		}
 	}
 	return false
-}
-
-// IsBoolFlag reports whether flag is one of kubectl's boolean global options.
-func IsBoolFlag(flag string) bool {
-	return slices.Contains(globalBoolFlags, flag)
-}
-
-func valueLetter(c byte) bool {
-	f := "-" + string(c)
-	return shortValueFlags[c] || c == 'f' || slices.Contains(connectionFlags, f) || slices.Contains(fileFlags, f)
 }

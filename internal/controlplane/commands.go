@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 )
@@ -45,6 +47,11 @@ type CommandResult struct {
 	ExitCode     int32
 	ErrorMessage string
 	Completed    bool
+	// TimedOut and RefusedReason say why a command did not run to its own end.
+	TimedOut      bool
+	RefusedReason string
+	// ConnectorGone is set when the connector went away before answering.
+	ConnectorGone bool
 }
 
 // CommandQueue manages pending commands for connectors.
@@ -110,6 +117,47 @@ func (q *CommandQueue) GetPendingForConnector(connectorID string) []*PendingComm
 	return pending
 }
 
+// maxRunningPerConnector is how many commands a connector is handed at once:
+// its number of slots (maxConcurrentCommands in internal/connector). The rest
+// wait here, where a caller that goes away or runs out of time drops its
+// command before any connector has seen it.
+const maxRunningPerConnector = 4
+
+// TakePending hands a connector its oldest pending commands, as many as it has
+// free slots, and marks them running in the same step: a command whose caller
+// stopped waiting is never handed out.
+func (q *CommandQueue) TakePending(connectorID string) []*PendingCommand {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	var pending []*PendingCommand
+	free := maxRunningPerConnector
+	for _, cmd := range q.commands {
+		switch {
+		case cmd.ConnectorID != connectorID:
+		case cmd.Status == CommandStatusRunning:
+			free--
+		case cmd.Status == CommandStatusPending:
+			pending = append(pending, cmd)
+		}
+	}
+	slices.SortFunc(pending, func(a, b *PendingCommand) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	pending = pending[:min(len(pending), max(free, 0))]
+	for _, cmd := range pending {
+		cmd.Status = CommandStatusRunning
+	}
+	return pending
+}
+
+// secondsLeft is the command's timeout less its wait in the queue, at least 1
+// second; 0 when it has none, which the connector reads as its default.
+func (cmd *PendingCommand) secondsLeft(now time.Time) int32 {
+	if cmd.TimeoutSeconds == 0 {
+		return 0
+	}
+	left := time.Duration(cmd.TimeoutSeconds)*time.Second - now.Sub(cmd.CreatedAt)
+	return max(1, int32((left+time.Second-1)/time.Second))
+}
+
 // Reassign moves commands still waiting for pickup from one connector to another,
 // so requests queued for a connector that was just replaced are not stranded.
 // Commands the old connector already picked up stay with it. Returns how many moved.
@@ -163,6 +211,10 @@ func (q *CommandQueue) Complete(requestID string, result *CommandResult) bool {
 
 // Fail marks a command as failed with an error message.
 func (q *CommandQueue) Fail(requestID string, errorMessage string) bool {
+	return q.fail(requestID, errorMessage, false)
+}
+
+func (q *CommandQueue) fail(requestID, errorMessage string, connectorGone bool) bool {
 	q.mu.Lock()
 	cmd, exists := q.commands[requestID]
 	if !exists {
@@ -174,10 +226,11 @@ func (q *CommandQueue) Fail(requestID string, errorMessage string) bool {
 	q.mu.Unlock()
 
 	result := &CommandResult{
-		RequestID:    requestID,
-		ErrorMessage: errorMessage,
-		ExitCode:     -1,
-		Completed:    true,
+		RequestID:     requestID,
+		ErrorMessage:  errorMessage,
+		ExitCode:      -1,
+		Completed:     true,
+		ConnectorGone: connectorGone,
 	}
 
 	// Send result to waiting channel (non-blocking)
@@ -202,33 +255,54 @@ func (q *CommandQueue) FailForConnector(connectorID, msg string) int {
 	q.mu.RUnlock()
 
 	for _, id := range ids {
-		q.Fail(id, msg)
+		q.fail(id, msg, true)
 	}
 	return len(ids)
 }
 
-// WaitForResult waits for a command result with timeout.
-func (q *CommandQueue) WaitForResult(ctx context.Context, requestID string) (*CommandResult, error) {
-	q.mu.RLock()
-	cmd, exists := q.commands[requestID]
-	q.mu.RUnlock()
+// ErrClusterBusy is a command that waited its whole timeout for a free slot on
+// its connector, and never started.
+var ErrClusterBusy = errors.New("cluster busy")
 
+// WaitForResult waits for a command's result until ctx ends. A command still
+// waiting for a slot when its timeout passes is dropped with ErrClusterBusy; a
+// running one is left for its connector to time out and report.
+func (q *CommandQueue) WaitForResult(ctx context.Context, requestID string) (*CommandResult, error) {
+	cmd, exists := q.Get(requestID)
 	if !exists {
 		return nil, fmt.Errorf("command not found: %s", requestID)
 	}
-
-	select {
-	case result := <-cmd.resultCh:
-		return result, nil
-	case <-ctx.Done():
-		// Mark as timeout
-		q.mu.Lock()
-		if cmd.Status == CommandStatusPending || cmd.Status == CommandStatusRunning {
-			cmd.Status = CommandStatusTimeout
-		}
-		q.mu.Unlock()
-		return nil, ctx.Err()
+	var notStarted <-chan time.Time
+	if cmd.TimeoutSeconds > 0 {
+		timer := time.NewTimer(time.Duration(cmd.TimeoutSeconds) * time.Second)
+		defer timer.Stop()
+		notStarted = timer.C
 	}
+	for {
+		select {
+		case result := <-cmd.resultCh:
+			return result, nil
+		case <-notStarted:
+			if q.expire(cmd, CommandStatusPending) {
+				return nil, ErrClusterBusy
+			}
+		case <-ctx.Done():
+			q.expire(cmd, CommandStatusPending, CommandStatusRunning)
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// expire marks cmd timed out when its status is one of from, so no connector
+// is handed it after; it reports whether it did.
+func (q *CommandQueue) expire(cmd *PendingCommand, from ...CommandStatus) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !slices.Contains(from, cmd.Status) {
+		return false
+	}
+	cmd.Status = CommandStatusTimeout
+	return true
 }
 
 // Remove removes a command from the queue.

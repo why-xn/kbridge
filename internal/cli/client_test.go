@@ -507,3 +507,20 @@ func TestHTTPStatusError_UsesBody(t *testing.T) {
 		})
 	}
 }
+
+func TestServerErrorUsesTheBodysMessage(t *testing.T) {
+	tests := []struct {
+		name, body, want string
+	}{
+		{"error field", `{"error":"token expiry must be between 1 and 365 days, got 400"}`, "token expiry must be between 1 and 365 days, got 400"},
+		{"no error field", `{}`, "server returned 400: {}"},
+		{"not json", "bad gateway", "server returned 400: bad gateway"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := serverError(400, []byte(tt.body)).Error(); got != tt.want {
+				t.Errorf("serverError = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

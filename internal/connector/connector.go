@@ -155,7 +155,18 @@ type Connector struct {
 	// because taking the cluster back replaces it (see replacedC).
 	replaced   chan struct{}
 	isReplaced bool
+	// commands holds a cancel for each one-shot command handed over, by request id,
+	// for the control plane to stop one whose client went away. cmdSlots bounds
+	// how many run at once; cmdWG waits for them at shutdown.
+	commands *sessionCancels
+	cmdSlots chan struct{}
+	cmdWG    sync.WaitGroup
 }
+
+// maxConcurrentCommands bounds the one-shot commands a connector runs side by
+// side: enough that one user's slow command does not hold the others, few
+// enough that kubectl processes cannot pile up on the connector pod.
+const maxConcurrentCommands = 4
 
 // New creates a new connector with the given configuration.
 func New(cfg *Config) *Connector {
@@ -165,6 +176,8 @@ func New(cfg *Config) *Connector {
 		stopCh:    make(chan struct{}),
 		stoppedCh: make(chan struct{}),
 		replaced:  make(chan struct{}),
+		commands:  newSessionCancels(),
+		cmdSlots:  make(chan struct{}, maxConcurrentCommands),
 	}
 }
 
@@ -408,6 +421,8 @@ func (a *Connector) register(ctx context.Context) error {
 		ConnectorToken: a.config.ControlPlane.Token,
 		ClusterName:    a.config.Cluster.Name,
 		Capabilities:   []string{"impersonation", "rbac-sync"},
+		// The window refuses these; the control plane says so before policy does.
+		ProtectedNamespaces: windowProtected(a.config),
 	}
 
 	// Add timeout for registration
@@ -589,6 +604,7 @@ func (a *Connector) reconnect(ctx context.Context) error {
 func (a *Connector) runCommandPollLoop(ctx, cmdCtx context.Context) error {
 	ticker := time.NewTicker(DefaultPollInterval)
 	defer ticker.Stop()
+	defer a.cmdWG.Wait() // a stopping connector reports its running commands first
 
 	for {
 		select {
@@ -623,9 +639,8 @@ func (a *Connector) pollAndExecuteCommands(cmdCtx context.Context) error {
 		return nil
 	}
 
-	// Poll under cmdCtx, not the loop's ctx: a shutdown that lands while the response is
-	// in flight must not drop a command the control plane has already handed
-	// to this connector. Only a revoked token cancels cmdCtx.
+	// The control plane marks a command running as it answers, so a poll that
+	// shutdown cancelled mid-call would lose it: only a revocation (cmdCtx) may.
 	pollCtx, cancel := context.WithTimeout(cmdCtx, 5*time.Second)
 	defer cancel()
 
@@ -637,36 +652,67 @@ func (a *Connector) pollAndExecuteCommands(cmdCtx context.Context) error {
 		return a.replacedFor(err, connectorID)
 	}
 
-	// Execute each command
 	for _, cmd := range resp.Commands {
-		log.Printf("Executing command %s: %v", cmd.RequestId, cmd.Command)
-		a.executeAndSubmit(cmdCtx, cmd)
+		ctx := a.track(cmdCtx, cmd) // before anything else, so a cancel finds it
+		a.cmdWG.Add(1)
+		go func(cmd *connectorpb.CommandRequest) {
+			defer a.cmdWG.Done()
+			a.submitResult(cmdCtx, cmd, a.runTracked(ctx, cmd))
+		}(cmd)
 	}
 	return nil
 }
 
-// executeAndSubmit executes a command under ctx and submits the result to
-// control plane. ctx is the serve loop's cmdCtx, which shutdown never cancels:
-// a stopping connector (the old pod of a rollout) lets the command finish and
-// reports its real result. The pod's termination grace period bounds that; if
-// SIGKILL comes first, the control plane fails the command when the connector's
-// stream closes. Only a revoked token cancels ctx and kills the command.
-func (a *Connector) executeAndSubmit(ctx context.Context, cmd *connectorpb.CommandRequest) {
-	// Determine timeout
+// track bounds cmd by its timeout from the moment it arrives and registers its
+// cancel by request id, for the control plane to stop one whose client went
+// away (a CancelStream naming it): a command still waiting for a slot is then
+// dropped and never starts.
+func (a *Connector) track(ctx context.Context, cmd *connectorpb.CommandRequest) context.Context {
 	timeout := time.Duration(cmd.TimeoutSeconds) * time.Second
 	if timeout == 0 {
 		timeout = 30 * time.Second
 	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	a.commands.add(cmd.GetRequestId(), cancel, nil, nil)
+	return ctx
+}
 
-	// Execute the kubectl command with optional stdin
-	result := a.executor.ExecuteWithStdin(ctx, Identity{User: cmd.GetIdentity().GetUser(), RequestID: cmd.GetRequestId()}, cmd.Command, cmd.Namespace, timeout, cmd.Stdin)
+// runCommand runs a one-shot command until it ends, times out, or the control
+// plane cancels it, which kills kubectl.
+func (a *Connector) runCommand(ctx context.Context, cmd *connectorpb.CommandRequest) *CommandResult {
+	return a.runTracked(a.track(ctx, cmd), cmd)
+}
 
+// runTracked runs a tracked command once one of the slots is free.
+func (a *Connector) runTracked(ctx context.Context, cmd *connectorpb.CommandRequest) *CommandResult {
+	defer a.commands.cancel(cmd.GetRequestId())
+	select {
+	case a.cmdSlots <- struct{}{}:
+		defer func() { <-a.cmdSlots }()
+	case <-ctx.Done():
+	}
+	if ctx.Err() != nil {
+		return &CommandResult{ExitCode: -1, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
+	}
+	log.Printf("Executing command %s: %v", cmd.RequestId, cmd.Command)
+	return a.executor.ExecuteWithStdin(ctx, Identity{User: cmd.GetIdentity().GetUser(), RequestID: cmd.GetRequestId()}, cmd.Command, cmd.Namespace, 0, cmd.Stdin)
+}
+
+// submitResult reports a command's result to the control plane under ctx, the
+// serve loop's cmdCtx, which shutdown never cancels: a stopping connector (the
+// old pod of a rollout) lets the command finish and reports its real result.
+// The pod's termination grace period bounds that; if SIGKILL comes first, the
+// control plane fails the command when the connector's stream closes. Only a
+// revoked token cancels ctx and kills the command.
+func (a *Connector) submitResult(ctx context.Context, cmd *connectorpb.CommandRequest, result *CommandResult) {
 	// Build result request
 	submitReq := &connectorpb.SubmitCommandResultRequest{
-		RequestId: cmd.RequestId,
-		Stdout:    result.Stdout,
-		Stderr:    result.Stderr,
-		ExitCode:  int32(result.ExitCode),
+		RequestId:     cmd.RequestId,
+		Stdout:        result.Stdout,
+		Stderr:        result.Stderr,
+		ExitCode:      int32(result.ExitCode),
+		TimedOut:      result.TimedOut,
+		RefusedReason: result.Refused,
 	}
 	if result.Error != nil {
 		submitReq.ErrorMessage = result.Error.Error()

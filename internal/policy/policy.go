@@ -6,6 +6,7 @@ package policy
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"os"
@@ -22,10 +23,10 @@ import (
 // Each field is a list of glob patterns ('*' wildcard); a request must match at
 // least one entry in every field.
 type Rule struct {
-	Clusters   []string `yaml:"clusters"`
-	Namespaces []string `yaml:"namespaces"`
-	Resources  []string `yaml:"resources"`
-	Verbs      []string `yaml:"verbs"`
+	Clusters   []string `yaml:"clusters" json:"clusters"`
+	Namespaces []string `yaml:"namespaces" json:"namespaces"`
+	Resources  []string `yaml:"resources" json:"resources"`
+	Verbs      []string `yaml:"verbs" json:"verbs"`
 }
 
 // Role is a named collection of rules.
@@ -49,13 +50,17 @@ type Policy struct {
 	Roles      []Role      `yaml:"roles"`
 	Bindings   []Binding   `yaml:"bindings"`
 	Guardrails []Guardrail `yaml:"guardrails"`
+
+	// version and loadedAt are set when the engine loads the file.
+	version  string
+	loadedAt time.Time
 }
 
 // allows reports whether the rule grants the requested access.
 func (r Rule) allows(req AccessRequest) bool {
 	return anyMatch(r.Clusters, req.Cluster) &&
 		anyMatch(r.Namespaces, req.Namespace) &&
-		anyMatch(r.Resources, req.Resource) &&
+		(anyResource(r.Resources, req.Resource) || anyName(r.Resources, req.Names)) &&
 		anyVerb(r.Verbs, req.Verb)
 }
 
@@ -65,7 +70,7 @@ func (p *Policy) rolesFor(subject string) []string {
 	var roles []string
 	matched := false
 	for _, b := range p.Bindings {
-		if MatchPattern(b.Subject, subject) {
+		if subjectMatches(b.Subject, subject) {
 			roles = append(roles, b.Roles...)
 			matched = true
 		}
@@ -74,6 +79,13 @@ func (p *Policy) rolesFor(subject string) []string {
 		roles = append(roles, p.Default)
 	}
 	return roles
+}
+
+// subjectMatches compares a binding subject with a user's email ignoring
+// case: an email names one account whatever its case. Only the match ignores
+// case; the email is used as stored everywhere else.
+func subjectMatches(pattern, email string) bool {
+	return MatchPattern(strings.ToLower(pattern), strings.ToLower(email))
 }
 
 // allows reports whether subject may perform req under this policy.
@@ -87,7 +99,7 @@ func (p *Policy) allows(subject string, req AccessRequest) bool {
 			continue
 		}
 		for _, rule := range role.Rules {
-			if rule.allows(req) {
+			if rule.allows(req) || (req.orientation() && len(ruleClusters(rule, []string{req.Cluster})) > 0) {
 				return true
 			}
 		}
@@ -148,6 +160,29 @@ func anyMatch(patterns []string, value string) bool {
 	return false
 }
 
+// anyResource matches resource, already canonical, against each pattern by its
+// canonical name, so a rule listing "deploy" admits "deployments". The policy
+// file is left as written.
+func anyResource(patterns []string, resource string) bool {
+	for _, p := range patterns {
+		if MatchPattern(canonicalResource(p), resource) {
+			return true
+		}
+	}
+	return false
+}
+
+// anyName reports whether a pattern matches one of names as written: the other
+// spellings of a custom kind's resource, which canonicalResource does not know.
+func anyName(patterns, names []string) bool {
+	for _, n := range names {
+		if anyMatch(patterns, n) {
+			return true
+		}
+	}
+	return false
+}
+
 func anyVerb(verbs []string, verb string) bool {
 	for _, v := range verbs {
 		if v == "*" || strings.EqualFold(strings.TrimSpace(v), verb) {
@@ -200,7 +235,11 @@ func loadPolicyFile(path string) (*Policy, [sha256.Size]byte, error) {
 		return nil, [sha256.Size]byte{}, fmt.Errorf("reading policy file: %w", err)
 	}
 	p, err := Parse(data)
-	return p, sha256.Sum256(data), err
+	sum := sha256.Sum256(data)
+	if err == nil {
+		p.version, p.loadedAt = hex.EncodeToString(sum[:4]), time.Now().UTC()
+	}
+	return p, sum, err
 }
 
 // Allows reports whether subject may perform req under the current policy.
@@ -314,4 +353,65 @@ func fileHash(path string) [sha256.Size]byte {
 		return [sha256.Size]byte{}
 	}
 	return sha256.Sum256(data)
+}
+
+// NoPolicyVersion is the version served when no RBAC policy is loaded.
+const NoPolicyVersion = "none"
+
+// View is the loaded policy as the admin API shows it.
+type View struct {
+	Version  string     `json:"version"`
+	LoadedAt *time.Time `json:"loaded_at,omitempty"`
+	Default  string     `json:"default"`
+	Roles    []RoleView `json:"roles"`
+}
+
+// RoleView is one role with the binding subjects that hold it.
+type RoleView struct {
+	Name          string          `json:"name"`
+	Rules         []Rule          `json:"rules"`
+	ClusterAccess []ClusterAccess `json:"cluster_access"`
+	Subjects      []string        `json:"subjects"`
+}
+
+// View describes the loaded policy. A nil engine (RBAC off) is version
+// "none" with no roles.
+func (e *Engine) View() View {
+	if e == nil {
+		return View{Version: NoPolicyVersion, Roles: []RoleView{}}
+	}
+	p := e.current.Load()
+	v := View{Version: p.version, Default: p.Default, Roles: []RoleView{}}
+	if !p.loadedAt.IsZero() {
+		v.LoadedAt = &p.loadedAt
+	}
+	for _, r := range p.Roles {
+		v.Roles = append(v.Roles, p.roleView(r))
+	}
+	return v
+}
+
+func (p *Policy) roleView(r Role) RoleView {
+	v := RoleView{Name: r.Name, Rules: []Rule{}, ClusterAccess: []ClusterAccess{}, Subjects: []string{}}
+	for _, rule := range r.Rules {
+		v.Rules = append(v.Rules, Rule{orEmpty(rule.Clusters), orEmpty(rule.Namespaces), orEmpty(rule.Resources), orEmpty(rule.Verbs)})
+	}
+	for _, ca := range r.ClusterAccess {
+		ca.Clusters, ca.Namespaces = orEmpty(ca.Clusters), orEmpty(ca.Namespaces)
+		v.ClusterAccess = append(v.ClusterAccess, ca)
+	}
+	for _, b := range p.Bindings {
+		if anyEqual(b.Roles, r.Name) {
+			v.Subjects = append(v.Subjects, b.Subject)
+		}
+	}
+	return v
+}
+
+// orEmpty keeps a missing list as [] rather than null in JSON.
+func orEmpty(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

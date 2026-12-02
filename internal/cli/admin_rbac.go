@@ -38,12 +38,20 @@ var adminRBACStatusCmd = &cobra.Command{
 func init() {
 	adminCmd.AddCommand(adminRBACCmd)
 	adminRBACCmd.AddCommand(adminRBACStatusCmd)
+	addOutputFlag(adminRBACStatusCmd)
 }
 
 func runAdminRBACStatus(cmd *cobra.Command, args []string) error {
+	asJSON, err := wantJSON(cmd)
+	if err != nil {
+		return err
+	}
 	client, err := adminClient()
 	if err != nil {
 		return err
+	}
+	if asJSON {
+		return printAPI(client, "/api/v1/admin/rbac/status")
 	}
 	rows, err := client.GetRBACStatus()
 	if err != nil {
@@ -133,9 +141,9 @@ func adminStatusError(resp *http.Response) error {
 	case http.StatusOK:
 		return nil
 	case http.StatusForbidden:
-		return fmt.Errorf("admin role required")
+		return errAdminRequired
 	default:
 		b, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("server returned %d: %s", resp.StatusCode, string(b))
+		return serverError(resp.StatusCode, b)
 	}
 }

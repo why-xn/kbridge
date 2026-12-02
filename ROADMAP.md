@@ -1,6 +1,6 @@
 # kbridge Roadmap
 
-_Last updated 2026-11-04. The one place for what is done, what is being built,
+_Last updated 2026-12-02. The one place for what is done, what is being built,
 and what is planned. How each shipped feature was built lives in the git log and
 `CHANGELOG.md`._
 
@@ -176,16 +176,24 @@ at machine speed. An agent does not need SSO or a certificate; it needs a
 bounded command surface, a human who is answerable for it, and a record. That is
 what the three tracks above already build for people, applied to agents.
 
+**Shipped**
+
+- **Agent identity.** An AI agent or a CI job is a kbridge user of its own
+  that signs in with a user token (1 to 365 days, rotated with a grace period,
+  revocable), so it has its own policy bindings and its own identity in the
+  cluster's audit log, and holds no cluster credential. `kb` runs it with no
+  prompt and no config file, and gives it a stable exit code and a JSON error
+  for every failure kbridge produces.
+
 **Planned**
 
 - **MCP server.** Expose kbridge's operations as Model Context Protocol tools so
   agents reach clusters through the same gateway as people. It runs as a mode of
   the control plane and reuses the existing authorization path rather than adding
   a second one, so a guardrail written for humans applies to agents unchanged.
-- **Scoped agent identity.** Each agent is a kbridge user of its own, with a
-  short-lived credential and its own policy bindings, and therefore its own
-  identity in the cluster's audit log. Read-only by default; any mutation goes
-  through the Track 2 approval path to a human.
+- **Scoped agent identity.** Building on the shipped agent identity: a
+  short-lived credential, read-only by default, and any mutation through the
+  Track 2 approval path to a human.
 - **Containment by construction.** Because authority comes from the agent's
   identity and not from anything the agent says, a compromised agent or a prompt
   injection does not by itself grant authority beyond that identity's
