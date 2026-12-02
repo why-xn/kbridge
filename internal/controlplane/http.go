@@ -375,7 +375,7 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 		// The connector stops its kubectl, so the command does not hold the cluster's
 		// queue after nobody waits for it.
 		s.sessions.CancelCommand(connector.ID, requestID)
-		s.recordUnanswered(c, clusterName, req, time.Since(start).Milliseconds())
+		s.recordUnanswered(c, clusterName, req, err, timeout, time.Since(start).Milliseconds())
 		return
 	}
 
@@ -407,15 +407,20 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 }
 
 // recordUnanswered audits and answers a one-shot command nobody waits for any
-// more: its client went away (canceled), or it outlived its timeout.
-func (s *HTTPServer) recordUnanswered(c *gin.Context, cluster string, req ExecRequest, durationMs int64) {
+// more: its client went away (canceled), it outlived its timeout, or it never
+// got a free slot on the connector within it (busy).
+func (s *HTTPServer) recordUnanswered(c *gin.Context, cluster string, req ExecRequest, err error, timeout time.Duration, durationMs int64) {
 	if errors.Is(c.Request.Context().Err(), context.Canceled) {
 		s.recordExecAudit(c, cluster, req, AuditStatusCanceled, nil, &durationMs, "the client went away")
 		return
 	}
-	log.Printf("Command on cluster %s timed out", cluster)
-	s.recordExecAudit(c, cluster, req, AuditStatusTimeout, nil, &durationMs, "command execution timed out")
-	respondError(c, http.StatusGatewayTimeout, KindTimeout, "command execution timed out")
+	msg := "command execution timed out"
+	if errors.Is(err, ErrClusterBusy) {
+		msg = fmt.Sprintf("the cluster is busy: it already runs %d commands and none ended within %s; try again shortly", maxRunningPerConnector, timeout)
+	}
+	log.Printf("Command on cluster %s: %s", cluster, msg)
+	s.recordExecAudit(c, cluster, req, AuditStatusTimeout, nil, &durationMs, msg)
+	respondError(c, http.StatusGatewayTimeout, KindTimeout, msg)
 }
 
 // respondUnfinished answers and audits a command the connector killed at its

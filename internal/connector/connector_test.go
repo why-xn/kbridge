@@ -42,6 +42,7 @@ type mockConnectorService struct {
 	// each result's request id.
 	commands  []*connectorpb.CommandRequest
 	submitted chan string
+	results   chan *connectorpb.SubmitCommandResultRequest // when set, receives each result
 }
 
 func (m *mockConnectorService) Register(ctx context.Context, req *connectorpb.RegisterRequest) (*connectorpb.RegisterResponse, error) {

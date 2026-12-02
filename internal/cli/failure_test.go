@@ -299,3 +299,30 @@ func TestLogoutRevokesAtIssuingServer(t *testing.T) {
 		t.Errorf("issuing server got %q, want one logout with the stored session", issuer)
 	}
 }
+
+// A timeout keeps the control plane's message, which says when the command
+// never started because the cluster was busy.
+func TestTimeoutKeepsTheMessage(t *testing.T) {
+	const busy = "the cluster is busy: it already runs 4 commands and none ended within 5s; try again shortly"
+	tests := []struct{ name, body, want string }{
+		{"busy", `{"error":"` + busy + `","kind":"timeout"}`, busy},
+		{"no body", "", "command execution timed out"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusGatewayTimeout)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer srv.Close()
+			var stderr bytes.Buffer
+			var code int
+			captureStdout(t, func() {
+				code = run([]string{"get", "pods"}, tokenEnv(t, srv.URL, map[string]string{"KBRIDGE_ERROR_FORMAT": "json", "KBRIDGE_CLUSTER": "c"}), &stderr)
+			})
+			if got := parseFailure(t, stderr.String()); code != 15 || got.Kind != "timeout" || !got.Retryable || got.Message != tt.want {
+				t.Errorf("exit %d %+v, want 15 timeout %q", code, got, tt.want)
+			}
+		})
+	}
+}

@@ -78,6 +78,8 @@ func checkPath(path []string, own string) error {
 		verb = path[0]
 	}
 	switch {
+	case verb == "cp":
+		return fmt.Errorf("kubectl cp is not supported through kbridge: to copy a file out, run 'kb exec -i POD -- cat FILE > FILE'")
 	case refusedVerbs[verb]:
 		return fmt.Errorf("kubectl %s is not supported through kbridge", verb)
 	case verb == "edit": // kb edit fetches, edits locally and applies; it never sends this verb

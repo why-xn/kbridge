@@ -155,7 +155,7 @@ type Connector struct {
 	// because taking the cluster back replaces it (see replacedC).
 	replaced   chan struct{}
 	isReplaced bool
-	// commands holds a cancel for each running one-shot command, by request id,
+	// commands holds a cancel for each one-shot command handed over, by request id,
 	// for the control plane to stop one whose client went away. cmdSlots bounds
 	// how many run at once; cmdWG waits for them at shutdown.
 	commands *sessionCancels
@@ -652,41 +652,59 @@ func (a *Connector) pollAndExecuteCommands(cmdCtx context.Context) error {
 		return a.replacedFor(err, connectorID)
 	}
 
-	// Run each command beside the others, waiting for a slot when all are taken.
 	for _, cmd := range resp.Commands {
-		log.Printf("Executing command %s: %v", cmd.RequestId, cmd.Command)
-		a.cmdSlots <- struct{}{}
+		ctx := a.track(cmdCtx, cmd) // before anything else, so a cancel finds it
 		a.cmdWG.Add(1)
 		go func(cmd *connectorpb.CommandRequest) {
-			defer func() { <-a.cmdSlots; a.cmdWG.Done() }()
-			a.executeAndSubmit(cmdCtx, cmd)
+			defer a.cmdWG.Done()
+			a.submitResult(cmdCtx, cmd, a.runTracked(ctx, cmd))
 		}(cmd)
 	}
 	return nil
 }
 
-// runCommand runs a one-shot command until it ends, times out, or the control
-// plane cancels it (a CancelStream naming its request id), which kills kubectl.
-func (a *Connector) runCommand(ctx context.Context, cmd *connectorpb.CommandRequest) *CommandResult {
+// track bounds cmd by its timeout from the moment it arrives and registers its
+// cancel by request id, for the control plane to stop one whose client went
+// away (a CancelStream naming it): a command still waiting for a slot is then
+// dropped and never starts.
+func (a *Connector) track(ctx context.Context, cmd *connectorpb.CommandRequest) context.Context {
 	timeout := time.Duration(cmd.TimeoutSeconds) * time.Second
 	if timeout == 0 {
 		timeout = 30 * time.Second
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	a.commands.add(cmd.GetRequestId(), cancel, nil, nil)
-	defer a.commands.cancel(cmd.GetRequestId())
-	return a.executor.ExecuteWithStdin(ctx, Identity{User: cmd.GetIdentity().GetUser(), RequestID: cmd.GetRequestId()}, cmd.Command, cmd.Namespace, timeout, cmd.Stdin)
+	return ctx
 }
 
-// executeAndSubmit executes a command under ctx and submits the result to
-// control plane. ctx is the serve loop's cmdCtx, which shutdown never cancels:
-// a stopping connector (the old pod of a rollout) lets the command finish and
-// reports its real result. The pod's termination grace period bounds that; if
-// SIGKILL comes first, the control plane fails the command when the connector's
-// stream closes. Only a revoked token cancels ctx and kills the command.
-func (a *Connector) executeAndSubmit(ctx context.Context, cmd *connectorpb.CommandRequest) {
-	result := a.runCommand(ctx, cmd)
+// runCommand runs a one-shot command until it ends, times out, or the control
+// plane cancels it, which kills kubectl.
+func (a *Connector) runCommand(ctx context.Context, cmd *connectorpb.CommandRequest) *CommandResult {
+	return a.runTracked(a.track(ctx, cmd), cmd)
+}
 
+// runTracked runs a tracked command once one of the slots is free.
+func (a *Connector) runTracked(ctx context.Context, cmd *connectorpb.CommandRequest) *CommandResult {
+	defer a.commands.cancel(cmd.GetRequestId())
+	select {
+	case a.cmdSlots <- struct{}{}:
+		defer func() { <-a.cmdSlots }()
+	case <-ctx.Done():
+	}
+	if ctx.Err() != nil {
+		return &CommandResult{ExitCode: -1, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
+	}
+	log.Printf("Executing command %s: %v", cmd.RequestId, cmd.Command)
+	return a.executor.ExecuteWithStdin(ctx, Identity{User: cmd.GetIdentity().GetUser(), RequestID: cmd.GetRequestId()}, cmd.Command, cmd.Namespace, 0, cmd.Stdin)
+}
+
+// submitResult reports a command's result to the control plane under ctx, the
+// serve loop's cmdCtx, which shutdown never cancels: a stopping connector (the
+// old pod of a rollout) lets the command finish and reports its real result.
+// The pod's termination grace period bounds that; if SIGKILL comes first, the
+// control plane fails the command when the connector's stream closes. Only a
+// revoked token cancels ctx and kills the command.
+func (a *Connector) submitResult(ctx context.Context, cmd *connectorpb.CommandRequest, result *CommandResult) {
 	// Build result request
 	submitReq := &connectorpb.SubmitCommandResultRequest{
 		RequestId:     cmd.RequestId,

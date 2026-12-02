@@ -110,6 +110,8 @@ func (e *KubectlExecutor) ExecuteWithStdin(ctx context.Context, id Identity, arg
 		defer cancel()
 	}
 
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	cmd, nonce, release, err := e.command(ctx, id, cmdArgs...)
 	if err != nil {
 		return &CommandResult{ExitCode: 1, Error: err}
@@ -118,9 +120,9 @@ func (e *KubectlExecutor) ExecuteWithStdin(ctx context.Context, id Identity, arg
 	// A child holding stdout open must not keep Run past the timeout or a kill.
 	cmd.WaitDelay = 500 * time.Millisecond
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	out := &cappedOutput{stop: stop}
+	stdout, stderr := &cappedWriter{cappedOutput: out}, &cappedWriter{cappedOutput: out}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 
 	// Set stdin if provided
 	if len(stdin) > 0 {
@@ -129,9 +131,12 @@ func (e *KubectlExecutor) ExecuteWithStdin(ctx context.Context, id Identity, arg
 
 	// Run the command
 	err = cmd.Run()
+	if out.over {
+		return &CommandResult{ExitCode: -1, Refused: outputTooLarge}
+	}
 
-	result.Stdout = stdout.Bytes()
-	result.Stderr = withoutArgs(stderr.Bytes(), e.window.KubectlArgs(nonce))
+	result.Stdout = stdout.buf.Bytes()
+	result.Stderr = withoutArgs(stderr.buf.Bytes(), e.window.KubectlArgs(nonce))
 	result.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	result.Refused = e.window.TakeRefusal(nonce)
 
@@ -145,6 +150,40 @@ func (e *KubectlExecutor) ExecuteWithStdin(ctx context.Context, id Identity, arg
 	}
 
 	return result
+}
+
+// maxOneShotOutput bounds what a one-shot command may print, stdout and stderr
+// together: the result goes back in one gRPC message, which the control plane
+// takes up to 4 MiB.
+const maxOneShotOutput = 3 << 20
+
+var outputTooLarge = fmt.Sprintf("output is larger than %d MiB for a one-shot command; use 'kb exec -i POD -- cat FILE > FILE' "+
+	"(the interactive path streams and has no limit) or narrow the query", maxOneShotOutput>>20)
+
+// cappedOutput counts a command's stdout and stderr together and stops the
+// command at the first byte past maxOneShotOutput.
+type cappedOutput struct {
+	mu   sync.Mutex
+	n    int
+	over bool
+	stop context.CancelFunc
+}
+
+// cappedWriter collects one of the command's outputs under its cappedOutput.
+type cappedWriter struct {
+	*cappedOutput
+	buf bytes.Buffer
+}
+
+func (w *cappedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.n += len(p); w.n > maxOneShotOutput {
+		w.over = true
+		w.stop()
+		return 0, errors.New("one-shot output limit reached")
+	}
+	return w.buf.Write(p)
 }
 
 // withoutArgs removes the window's leading args from kubectl's stderr: an error

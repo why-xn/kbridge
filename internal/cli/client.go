@@ -811,8 +811,14 @@ func (c *ControlPlaneClient) parseExecResponse(resp *http.Response, clusterName 
 	if resp.StatusCode == http.StatusServiceUnavailable {
 		return nil, httpFailure(resp.StatusCode, body, fmt.Sprintf("cluster %q: connector is disconnected", clusterName))
 	}
-	if resp.StatusCode == http.StatusGatewayTimeout {
-		return nil, &failure{kindTimeout, "command execution timed out"}
+	if resp.StatusCode == http.StatusGatewayTimeout { // its message says when the cluster was busy
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(body, &e) != nil || e.Error == "" {
+			e.Error = "command execution timed out"
+		}
+		return nil, &failure{kindTimeout, e.Error}
 	}
 
 	var execResp ExecResponse

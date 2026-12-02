@@ -275,14 +275,21 @@ Other messages you will see:
   `kb exec -i` instead.
 - **A pipe hides `kb`'s exit code**: in `kb describe pod x | tail` the shell
   reports `tail`'s. Use `set -o pipefail`, or redirect to a file.
-- **Binary output** comes through byte for byte on one-shot commands:
-  `kb exec web -- cat /data/dump.gz > dump.gz`.
+- **Copy a file out with `kb exec -i`**, which streams byte for byte with no
+  size limit: `kb exec -i web -- cat /data/dump.gz > dump.gz`. A one-shot
+  command (no `-i`) returns at most 3 MiB of output: one that prints more is
+  stopped at once and refused (exit 13, `output is larger than 3 MiB for a
+  one-shot command`); use `-i`, or narrow the query.
 - **`KBRIDGE_TIMEOUT`** (a duration from `1s` to `5m`, default `5m`) bounds
-  one-shot commands only. Streams have no deadline. A cluster runs at most 4
-  one-shot commands at once, from all users together, so run anything slow
-  with `kb exec -i`. Killing `kb` stops its command on the connector, but not
-  a process that command started in a container: `kb exec web -- sleep 600`
-  leaves `sleep` running after a timeout or a kill. See
+  one-shot commands only, the wait for a free slot included. Streams have no
+  deadline. A cluster runs at most 4 one-shot commands at once, from all users
+  together, so run anything slow with `kb exec -i`; a command that finds no
+  free slot within its `KBRIDGE_TIMEOUT` exits 15 with `the cluster is busy`.
+  Killing `kb` stops its command on the connector, or drops it if it has not
+  started yet, but not a process that command started in a container:
+  `kb exec web -- sleep 600` leaves `sleep` running after a timeout or a kill.
+  A one-shot `kb` writes nothing until its command ends, so a reader that
+  goes away (a closed pipe) is noticed only then. See
   [cli.md](cli.md#running-commands).
 
 ### No terminal

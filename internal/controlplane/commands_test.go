@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -329,5 +330,110 @@ func TestCommandQueue_FailForConnector(t *testing.T) {
 	}
 	if cmd, _ := q.Get(other); cmd.Status != CommandStatusPending {
 		t.Errorf("other connector's command status = %q, want pending", cmd.Status)
+	}
+}
+
+// A connector is handed no more commands than it has slots, oldest first; the
+// rest wait in the queue, where nothing has started them.
+func TestCommandQueue_TakePending(t *testing.T) {
+	q := NewCommandQueue()
+	var ids []string
+	for i := 0; i < maxRunningPerConnector+2; i++ {
+		id, _ := q.Enqueue("connector-1", "c", "", []string{"get", "pods"}, "", 30, nil)
+		ids = append(ids, id)
+		time.Sleep(time.Millisecond) // distinct CreatedAt
+	}
+	q.Enqueue("connector-2", "c2", "", []string{"get", "pods"}, "", 30, nil)
+
+	first := q.TakePending("connector-1")
+	if len(first) != maxRunningPerConnector {
+		t.Fatalf("handed %d, want %d", len(first), maxRunningPerConnector)
+	}
+	for i, cmd := range first {
+		if cmd.RequestID != ids[i] || cmd.Status != CommandStatusRunning {
+			t.Errorf("handed[%d] = %s (%s), want %s running", i, cmd.RequestID, cmd.Status, ids[i])
+		}
+	}
+	if got := q.TakePending("connector-1"); len(got) != 0 {
+		t.Fatalf("handed %d more while every slot is taken", len(got))
+	}
+	q.Remove(ids[0])
+	if got := q.TakePending("connector-1"); len(got) != 1 || got[0].RequestID != ids[maxRunningPerConnector] {
+		t.Fatalf("after one finished: handed %v, want the oldest waiting", got)
+	}
+	if got := q.TakePending("connector-2"); len(got) != 1 {
+		t.Errorf("another connector's commands: handed %d, want 1", len(got))
+	}
+}
+
+// A command nobody waits for any more, or that waited its whole timeout for a
+// slot, is never handed to a connector.
+func TestCommandQueue_UnstartedCommandNeverRuns(t *testing.T) {
+	cases := []struct {
+		name    string
+		cancel  bool
+		wantErr error
+	}{
+		{"caller went away", true, context.Canceled},
+		{"timeout passed before a slot was free", false, ErrClusterBusy},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			q := NewCommandQueue()
+			id, _ := q.Enqueue("connector-1", "c", "", []string{"get", "pods"}, "", 1, nil)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if c.cancel {
+				go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+			}
+			start := time.Now()
+			_, err := q.WaitForResult(ctx, id)
+			if !errors.Is(err, c.wantErr) {
+				t.Fatalf("err = %v, want %v", err, c.wantErr)
+			}
+			if took := time.Since(start); took > 1500*time.Millisecond {
+				t.Errorf("returned after %s, want within the 1 s timeout", took)
+			}
+			if got := q.TakePending("connector-1"); len(got) != 0 {
+				t.Errorf("handed %d commands after their caller stopped waiting", len(got))
+			}
+		})
+	}
+}
+
+// A command a connector is running is not cut off at its timeout by the queue:
+// the connector reports its own timeout, with the exit code.
+func TestCommandQueue_RunningCommandIsNotBusy(t *testing.T) {
+	q := NewCommandQueue()
+	id, _ := q.Enqueue("connector-1", "c", "", []string{"get", "pods"}, "", 1, nil)
+	q.TakePending("connector-1")
+	go func() {
+		time.Sleep(1200 * time.Millisecond)
+		q.Complete(id, &CommandResult{RequestID: id, TimedOut: true})
+	}()
+	res, err := q.WaitForResult(context.Background(), id)
+	if err != nil || !res.TimedOut {
+		t.Fatalf("got %+v, %v; want the connector's timed-out result", res, err)
+	}
+}
+
+// The connector gets what is left of the timeout after the wait in the queue.
+func TestPendingCommand_SecondsLeft(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		timeout int32
+		waited  time.Duration
+		want    int32
+	}{
+		{30, 0, 30},
+		{30, 10500 * time.Millisecond, 20},
+		{30, 40 * time.Second, 1},
+		{0, time.Second, 0},
+	}
+	for _, c := range cases {
+		cmd := &PendingCommand{TimeoutSeconds: c.timeout, CreatedAt: now.Add(-c.waited)}
+		if got := cmd.secondsLeft(now); got != c.want {
+			t.Errorf("timeout %d after %s: %d, want %d", c.timeout, c.waited, got, c.want)
+		}
 	}
 }

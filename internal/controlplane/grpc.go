@@ -216,21 +216,18 @@ func (s *GRPCServer) GetPendingCommands(ctx context.Context, req *connectorpb.Ge
 		return nil, s.notRegistered(connectorID, codes.NotFound)
 	}
 
-	// Get pending commands for this connector
-	pending := s.cmdQueue.GetPendingForConnector(connectorID)
+	pending := s.cmdQueue.TakePending(connectorID)
+	now := time.Now()
 
 	// Convert to protobuf format
 	commands := make([]*connectorpb.CommandRequest, 0, len(pending))
 	for _, cmd := range pending {
-		// Mark as running so it's not returned again
-		s.cmdQueue.MarkRunning(cmd.RequestID)
-
 		commands = append(commands, &connectorpb.CommandRequest{
 			RequestId:      cmd.RequestID,
 			ConnectorId:    cmd.ConnectorID,
 			Command:        cmd.Command,
 			Namespace:      cmd.Namespace,
-			TimeoutSeconds: cmd.TimeoutSeconds,
+			TimeoutSeconds: cmd.secondsLeft(now), // the wait for a slot counts
 			Stdin:          cmd.Stdin,
 			Identity:       identityFor(cmd.User),
 		})

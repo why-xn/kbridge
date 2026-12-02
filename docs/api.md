@@ -126,13 +126,19 @@ lossy copy for older clients:
 A control plane before v0.4.0 has no `stderr` and puts both in `output`. A
 `200` whose `error` is set also carries
 `kind` (`unavailable`, or `cluster_unavailable` when the connector went away
-during the command). The cluster's connector runs up to 4 of these
+during the command). `output` and `stderr` together are at most 3 MiB: a
+command that prints more is killed and answered `403`
+`{"error":"output is larger than 3 MiB for a one-shot command; use 'kb exec -i POD -- cat FILE > FILE' (the interactive path streams and has no limit) or narrow the query","kind":"refused"}`.
+The cluster's connector runs up to 4 of these
 one-shot commands at once, so four long commands (for example
 `exec ... -- sleep 60`) delay every other one-shot command on that cluster
 until one ends; interactive exec and attach, `logs -f`, `get -w` and
-port-forward use the connector's stream and are not delayed. A client that
-disconnects stops its command: the connector kills its kubectl, and the
-attempt is audited as `canceled`. Status codes:
+port-forward use the connector's stream and are not delayed. A command
+waits for a free slot within its `timeout`; one that gets none answers `504`
+`{"error":"the cluster is busy: it already runs 4 commands and none ended within 30s; try again shortly","kind":"timeout"}`
+and never starts. A client that disconnects stops its command, or drops it
+if it has not started: the connector kills its kubectl, and the attempt is
+audited as `canceled`. Status codes:
 
 | Code | Meaning |
 |------|---------|
@@ -140,12 +146,12 @@ attempt is audited as `canceled`. Status codes:
 | 403 | Denied by RBAC policy (`denied`), or an argument or a protected namespace kbridge refuses (`refused`, see below) |
 | 404 | Cluster not found (a known cluster whose connector is not connected is 503) |
 | 503 | Cluster connector disconnected, or the connector does not support impersonation |
-| 504 | The command hit `timeout` and the connector killed it, or the connector did not answer within `timeout` plus 5 s; audited as `timeout`. kubectl's output is not returned |
+| 504 | The command hit `timeout` and the connector killed it, it found no free slot within `timeout`, or the connector did not answer within `timeout` plus 5 s; audited as `timeout`. kubectl's output is not returned |
 
 `timeout` is capped at 300 seconds. A command the connector's loopback proxy
 refused (cluster-wide secrets, the node proxy, or a protected namespace
 on a connector before v0.4.0, which does not report them) answers `403` `{"error":"<reason>","kind":"refused"}` and is
-audited as `denied`; kubectl's output is not returned.
+audited as `refused`; kubectl's output is not returned.
 
 Every call is recorded in the audit log.
 
@@ -163,8 +169,8 @@ connection and file-reading flags, the verbs `cp`,
 `cluster-info dump --output-directory` are refused with `403` and
 `{"error": "<message>", "kind": "refused"}`, for example
 `{"error": "flag --kubeconfig is not allowed: kbridge manages the cluster connection", "kind": "refused"}`
-or `{"error": "kubectl cp is not supported through kbridge", "kind": "refused"}`.
-The attempt is audited as `denied`. The same check, `/stream`, `/exec/attach`,
+or `{"error": "kubectl cp is not supported through kbridge: to copy a file out, run 'kb exec -i POD -- cat FILE > FILE'", "kind": "refused"}`.
+The attempt is audited as `refused`. The same check, `/stream`, `/exec/attach`,
 and `/port-forward` included, runs before RBAC, and so does the refusal of a
 namespace the connector reserves
 (`{"error":"namespace \"kbridge\" is reserved for the kbridge connector","kind":"refused"}`),

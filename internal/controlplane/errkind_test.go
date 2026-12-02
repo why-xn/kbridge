@@ -49,7 +49,11 @@ func newKindFixture(t *testing.T) *kindFixture {
 
 // exec posts a one-shot command; ctx bounds the wait for a result.
 func (f *kindFixture) exec(ctx context.Context, cluster string, command []string) *httptest.ResponseRecorder {
-	body, _ := json.Marshal(ExecRequest{Command: command})
+	return f.execReq(ctx, cluster, ExecRequest{Command: command})
+}
+
+func (f *kindFixture) execReq(ctx context.Context, cluster string, exec ExecRequest) *httptest.ResponseRecorder {
+	body, _ := json.Marshal(exec)
 	req, _ := http.NewRequestWithContext(ctx, "POST", "/api/v1/clusters/"+cluster+"/exec", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+f.token)
@@ -177,6 +181,14 @@ func TestErrorKinds(t *testing.T) {
 			defer cancel()
 			return f.result(f.exec(ctx, "prod", []string{"get", "pods"}))
 		}, kindResult{code: 504, kind: KindTimeout, msg: "command execution timed out", auditState: AuditStatusTimeout}},
+		{"every slot taken until the timeout", func(t *testing.T, f *kindFixture) kindResult {
+			for i := 0; i < maxRunningPerConnector; i++ {
+				_, _ = f.queue.Enqueue("a1", "prod", "", []string{"get", "pods"}, "", 300, nil)
+			}
+			f.queue.TakePending("a1")
+			return f.result(f.execReq(bg, "prod", ExecRequest{Command: []string{"get", "pods"}, Timeout: 1}))
+		}, kindResult{code: 504, kind: KindTimeout, msg: "the cluster is busy: it already runs 4 commands and none ended within 1s; try again shortly",
+			auditState: AuditStatusTimeout}},
 		{"window refused", func(t *testing.T, f *kindFixture) kindResult {
 			f.answer(CommandResult{ExitCode: 1, RefusedReason: `namespace "kbridge" is reserved for the kbridge connector`})
 			return f.result(f.exec(bg, "prod", []string{"get", "pods"}))

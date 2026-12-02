@@ -5,6 +5,7 @@ package e2e
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -31,6 +32,93 @@ func TestOneShot(t *testing.T) {
 	t.Run("a killed client frees the cluster", bot.testKilledClientFreesCluster)
 	t.Run("commands run side by side", bot.testSideBySide)
 	t.Run("attach without -i is refused at once", bot.testAttachRefused)
+	t.Run("a caller waiting for a slot times out on its own timeout", bot.testBusyTimeout)
+	t.Run("eight killed clients, four of them waiting, free the cluster", bot.testKilledWaitingClients)
+	t.Run("output over the one-shot limit fails at once and streams through -i", bot.testLargeOutput)
+}
+
+// holdSlots fills every slot with an exec of sleep seconds and waits until
+// the connector runs them all.
+func (u *agentUser) holdSlots(t *testing.T, seconds string) []*exec.Cmd {
+	t.Helper()
+	var clients []*exec.Cmd
+	for i := 0; i < connectorSlots; i++ {
+		clients = append(clients, u.start(t, "exec", agentSleeperPod, "-n", devNamespace, "--", "sleep", seconds))
+	}
+	waitConnectorKubectls(t, "sleep "+seconds, connectorSlots, 20*time.Second)
+	return clients
+}
+
+func killAll(clients []*exec.Cmd) {
+	for _, c := range clients {
+		_ = c.Process.Kill()
+		_ = c.Wait()
+	}
+}
+
+// testBusyTimeout: with every slot held, a fifth command gives up within its
+// own KBRIDGE_TIMEOUT and says the cluster is busy.
+func (u *agentUser) testBusyTimeout(t *testing.T) {
+	clients := u.holdSlots(t, "304")
+	defer func() { killAll(clients); waitConnectorKubectls(t, "sleep 304", 0, 10*time.Second) }()
+	start := time.Now()
+	_, stderr, code := u.kb(t, map[string]string{"KBRIDGE_URL": *controlPlaneURL, "KBRIDGE_TOKEN": u.token,
+		"KBRIDGE_CLUSTER": *clusterName, "KBRIDGE_ERROR_FORMAT": "json", "KBRIDGE_TIMEOUT": "5s"},
+		"get", "pods", "-n", devNamespace)
+	assertFailure(t, stderr, code, 15, "timeout")
+	if !strings.Contains(stderr, "the cluster is busy") {
+		t.Errorf("the timeout does not say the cluster is busy: %s", stderr)
+	}
+	if took := time.Since(start); took > 8*time.Second {
+		t.Errorf("a 5s timeout took %s while waiting for a slot", took)
+	}
+}
+
+// testKilledWaitingClients kills 8 clients at once, 4 running and 4 waiting
+// for a slot: none of the waiting ones may start after its client is gone.
+func (u *agentUser) testKilledWaitingClients(t *testing.T) {
+	clients := u.holdSlots(t, "300")
+	for i := 0; i < connectorSlots; i++ {
+		clients = append(clients, u.start(t, "exec", agentSleeperPod, "-n", devNamespace, "--", "sleep", "300"))
+	}
+	time.Sleep(3 * time.Second) // the last four wait for a slot
+	killAll(clients)
+	start := time.Now()
+	if _, stderr, code := runCLI(t, "get", "pods", "-n", devNamespace); code != 0 {
+		t.Fatalf("another user's get pods after the kill: exit %d: %s", code, stderr)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("another user's get pods answered %s after the kill", took)
+	}
+	waitConnectorKubectls(t, "sleep 300", 0, 10*time.Second-time.Since(start))
+	time.Sleep(3 * time.Second) // a dropped command that still started would show up now
+	if n := connectorKubectls(t, "sleep 300"); n != 0 {
+		t.Errorf("%d killed commands started after their clients were gone", n)
+	}
+}
+
+// testLargeOutput: one-shot output travels in one message, so more than the
+// connector's limit is refused at once; the interactive path streams it whole.
+func (u *agentUser) testLargeOutput(t *testing.T) {
+	out, err := exec.Command("kubectl", "-n", devNamespace, "exec", agentSleeperPod, "--",
+		"sh", "-c", "head -c 5000000 /dev/urandom > /tmp/big && sha256sum /tmp/big").CombinedOutput()
+	if err != nil {
+		t.Fatalf("writing the file in the pod: %v: %s", err, out)
+	}
+	want := strings.Fields(string(out))[0]
+	start := time.Now()
+	_, stderr, code := u.as(t, u.token, "exec", agentSleeperPod, "-n", devNamespace, "--", "cat", "/tmp/big")
+	assertFailure(t, stderr, code, 13, "refused")
+	if !strings.Contains(stderr, "larger than 3 MiB") || !strings.Contains(stderr, "kb exec -i") {
+		t.Errorf("the refusal does not name the limit and kb exec -i: %s", stderr)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("the refusal took %s", took)
+	}
+	stdout, stderr, code := u.as(t, u.token, "exec", "-i", agentSleeperPod, "-n", devNamespace, "--", "cat", "/tmp/big")
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(stdout))); code != 0 || got != want {
+		t.Errorf("kb exec -i cat: exit %d, %d bytes, sha256 %s, want %s: %s", code, len(stdout), got, want, stderr)
+	}
 }
 
 // testKilledClientFreesCluster fills every slot with a 300 s exec, kills the

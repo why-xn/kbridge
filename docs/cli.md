@@ -194,22 +194,36 @@ is in `kb get pod/x -- secret/y -n team-a`.
 `exec -i`/`-it` is one-shot: the connector runs it and `kb` prints the output when
 it ends, kubectl's stdout on stdout and its stderr (warnings,
 `No resources found`, `Error from server`) on stderr, so
-`kb get pods -o json 2>/dev/null | jq` reads clean JSON. Binary output comes
-through byte for byte: `kb exec web -- cat /data/dump.gz > dump.gz` copies a
-file out (`kb cp` is refused); `kb exec web -- tar cf - /data > data.tar` a
-directory. It may run for up to 5 minutes, or for `KBRIDGE_TIMEOUT` (`1s` to
-`5m`); then the connector stops it and `kb` prints
-`Error: command execution timed out` and exits 15 (`kb admin audit` shows it
+`kb get pods -o json 2>/dev/null | jq` reads clean JSON. Its output, stdout
+and stderr together, may be at most 3 MiB: a command that prints more is
+stopped at once and refused (exit 13) with
+`output is larger than 3 MiB for a one-shot command; use 'kb exec -i POD -- cat FILE > FILE' (the interactive path streams and has no limit) or narrow the query`.
+To copy a file out, use the interactive path, which streams byte for byte with
+no size limit: `kb exec -i web -- cat /data/dump.gz > dump.gz` (`kb cp` is
+refused); `kb exec -i web -- tar cf - /data > data.tar` copies a directory.
+Streams have no flow control yet: a session whose output runs more than
+2 MiB ahead of what `kb` has received is cut with `Error: canceled` (exit 16),
+which can happen to a file of 10 MB or more read from a fast disk. Compare
+`kb exec web -- sha256sum /data/dump.gz` with the copy.
+A one-shot command may run for up to 5 minutes, or for `KBRIDGE_TIMEOUT` (`1s`
+to `5m`); then the connector stops it and `kb` prints
+`Error: command timed out after 5m0s` and exits 15 (`kb admin audit` shows it
 as `timeout`). Output it printed before that is not shown.
 Stopping `kb` (Ctrl-C, or a harness killing it) stops the command too: the
 control plane tells the connector, which kills its kubectl, and the audit log
 shows it as `canceled`. A process the command started in a container keeps
 running after its `kubectl exec` ends, at a timeout too: Kubernetes does not
 stop it. The connector runs up to 4 one-shot commands for a cluster at once;
-a fifth, from any user, waits until one ends (a connector before v0.4.0 runs
-one at a time and lets a stopped command run to its timeout). Run
-anything that may not end quickly, such as a `sleep`, a migration or a
-`tail -f`, with `kb exec -i`. `kb attach` without `-i` or `-t` would never end,
+a fifth, from any user, waits for a free slot, and that wait counts in its
+timeout. A command stopped while it waits never starts. One that finds no
+free slot within its timeout exits 15 with
+`the cluster is busy: it already runs 4 commands and none ended within 5m0s; try again shortly`
+(a connector before v0.4.0 runs one at a time and lets a stopped command run
+to its timeout). A one-shot `kb` writes nothing until its command ends, so a
+reader that goes away (`kb exec web -- tail -f x | head -c0`) is noticed only
+then, at the latest at the timeout; a stream (`logs -f`, `exec -i`) exits at
+its first write after the reader is gone. Run anything that may not end
+quickly, such as a `sleep`, a migration or a `tail -f`, with `kb exec -i`. `kb attach` without `-i` or `-t` would never end,
 so it is refused (exit 13) with
 `kubectl attach runs only as 'kb attach -i POD', which stays attached until you stop it; to watch a container's output, use 'kb logs -f POD'`.
 

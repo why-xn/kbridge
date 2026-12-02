@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -533,5 +534,46 @@ func TestExecute_StripsWindowArgsFromStderr(t *testing.T) {
 	}
 	if !strings.Contains(string(r.Stderr), "flags cannot be placed before plugin name") {
 		t.Errorf("stderr %q lost kubectl's message", r.Stderr)
+	}
+}
+
+// One-shot output travels in one gRPC message, so the connector caps it: a
+// command that prints more is killed at once and refused, never lost.
+func TestExecute_CapsOutput(t *testing.T) {
+	e := windowedExecutor(t, "true")
+	script := filepath.Join(t.TempDir(), "kubectl")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nshift 4\nexec head -c \"$1\" /dev/zero\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.kubectlPath = script
+	tests := []struct {
+		name    string
+		size    int
+		refused bool
+	}{
+		{"at the limit", maxOneShotOutput, false},
+		{"one byte over", maxOneShotOutput + 1, true},
+		{"no end in sight", 1 << 40, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			start := time.Now()
+			r := e.Execute(context.Background(), testID, []string{"version", strconv.Itoa(tt.size)}, "", 30*time.Second)
+			if took := time.Since(start); took > 5*time.Second {
+				t.Errorf("took %s", took)
+			}
+			if !tt.refused {
+				if r.ExitCode != 0 || r.Refused != "" || len(r.Stdout) != tt.size {
+					t.Errorf("exit %d, refused %q, %d bytes; want all %d bytes", r.ExitCode, r.Refused, len(r.Stdout), tt.size)
+				}
+				return
+			}
+			if r.ExitCode == 0 || !strings.Contains(r.Refused, "larger than 3 MiB") || !strings.Contains(r.Refused, "kb exec -i") {
+				t.Errorf("exit %d, refused %q; want a failure that names the limit and kb exec -i", r.ExitCode, r.Refused)
+			}
+			if len(r.Stdout)+len(r.Stderr) != 0 {
+				t.Errorf("returned %d bytes of a cut-off output", len(r.Stdout)+len(r.Stderr))
+			}
+		})
 	}
 }

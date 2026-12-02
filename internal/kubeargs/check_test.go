@@ -12,6 +12,7 @@ const (
 	outMsg         = "flag %s %s is not allowed: the connector does not read local files; write the template inline with -o %s='...'"
 	fMsg           = `-f only accepts "-" on the connector: the kb CLI uploads local files and URLs`
 	verbMsg        = "kubectl %s is not supported through kbridge"
+	cpMsg          = "kubectl cp is not supported through kbridge: to copy a file out, run 'kb exec -i POD -- cat FILE > FILE'"
 	termMsg        = "flag %s must be written as %s=<value> before --"
 	unknownMsg     = "unknown flag %s for kubectl%s: kbridge passes on only the flags kubectl v1.31 has%s; its flags are listed at %s"
 	pfMsg          = "kubectl port-forward runs only as 'kb port-forward POD [LOCAL:]REMOTE...', which listens on your machine"
@@ -53,8 +54,8 @@ func TestCheck(t *testing.T) {
 		{"get pods --token x", sprintf(connMsg, "--token")},
 		{"get pods --kubeconfig /k", sprintf(connMsg, "--kubeconfig")},
 		{"get pods --as=admin", sprintf(connMsg, "--as")},
-		{"--namespace x cp /a b:/c", sprintf(verbMsg, "cp")},
-		{"-v 4 cp /var/run/kbridge/sa/token default/x:/tmp/t", sprintf(verbMsg, "cp")},
+		{"--namespace x cp /a b:/c", cpMsg},
+		{"-v 4 cp /var/run/kbridge/sa/token default/x:/tmp/t", cpMsg},
 		{"--request-timeout 5s config view", sprintf(verbMsg, "config")},
 		{"apply -f /etc/passwd", fMsg},
 		{"apply -f https://x/y.yaml", fMsg},
@@ -68,7 +69,7 @@ func TestCheck(t *testing.T) {
 		{"get pods -ojsonpath-file=/t", sprintf(outMsg, "-o", "jsonpath-file", "jsonpath")},
 		{"get pods --output=custom-columns-file=/t", sprintf(outMsg, "--output", "custom-columns-file", "custom-columns")},
 		{"patch deploy x --patch-file /p", sprintf(fileMsg, "--patch-file")},
-		{"cp /etc/hosts default/x:/tmp/h", sprintf(verbMsg, "cp")},
+		{"cp /etc/hosts default/x:/tmp/h", cpMsg},
 		{"proxy", sprintf(verbMsg, "proxy")},
 		{"config view", sprintf(verbMsg, "config")},
 		{"kustomize ./d", sprintf(verbMsg, "kustomize")},
@@ -86,9 +87,9 @@ func TestCheck(t *testing.T) {
 		{"get pods --sort-by -- -n kube-system", term("--sort-by")},
 		{"-- cp /var/run/kbridge/sa/token default/x:/tmp/t", `the command must come before "--": kubectl reads no command after it`},
 		// cobra gives a flag it does not know before the verb the next word, as cp's --retries here
-		{"--retries 5 cp /var/run/kbridge/sa/token default/x:/tmp/t", sprintf(verbMsg, "cp")},
+		{"--retries 5 cp /var/run/kbridge/sa/token default/x:/tmp/t", cpMsg},
 		{"--port 8001 proxy", sprintf(verbMsg, "proxy")},
-		{"--retries=5 cp a b", sprintf(verbMsg, "cp")},
+		{"--retries=5 cp a b", cpMsg},
 		{"--unknown-flag get pods", unknown("--unknown-flag", "")},
 		// every flag kubectl v1.31 does not have is refused, wherever it is
 		{"get pods --frob", unknown("--frob", "get")},
@@ -110,7 +111,7 @@ func TestCheck(t *testing.T) {
 		{"attach web", attachMsg},
 		{"-n dev attach -i web -c app", attachMsg},
 		{"-p 8001 proxy", sprintf(verbMsg, "proxy")},
-		{"-c 5 cp /var/run/kbridge/sa/token default/x:/tmp/t", sprintf(verbMsg, "cp")},
+		{"-c 5 cp /var/run/kbridge/sa/token default/x:/tmp/t", cpMsg},
 		{"get --raw /api/v1/namespaces/prod/secrets", rawMsg},
 		{"get --raw=/api/v1/namespaces/prod/secrets", rawMsg},
 		{"create --raw /api/v1/namespaces/prod/serviceaccounts/default/token -f -", rawMsg},

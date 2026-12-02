@@ -66,6 +66,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replaced); the response gains an optional `output_bytes` with the raw
   stdout when it is not UTF-8, which `kb` prints. See
   [docs/api.md](docs/api.md#post-apiv1clustersnameexec).
+- **One-shot output is capped at 3 MiB, and more is refused at once.** Output
+  over 4 MiB used to be lost: the connector could not send its result, and
+  `kb` waited the whole timeout and exited 15. Now the connector kills a
+  one-shot command at its 3 MiB of stdout and stderr and `kb` exits 13
+  (`refused`): `output is larger than 3 MiB for a one-shot command; use 'kb
+  exec -i POD -- cat FILE > FILE' (the interactive path streams and has no
+  limit) or narrow the query`. Every page now copies files with `kb exec -i`,
+  and the `kb cp` refusal says so. See
+  [docs/cli.md](docs/cli.md#running-commands).
 - **`stderr` in the one-shot response.** `POST /api/v1/clusters/{name}/exec`
   returns kubectl's stderr in a new optional `stderr` field; `output` holds
   its stdout only. See [docs/api.md](docs/api.md#post-apiv1clustersnameexec).
@@ -190,9 +199,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connector runs up to 4 one-shot commands at once instead of one: a killed
   `kb exec ... -- tail -f /dev/null` used to hold every user's one-shot
   commands on that cluster for 5 minutes. A process the command started in a
-  container still keeps running. A connector before v0.4.0 ignores the cancel
-  and still runs one at a time. See
-  [docs/cli.md](docs/cli.md#running-commands).
+  container still keeps running. A command waits for a free slot in the
+  control plane, which hands a connector no more than 4 at once: one whose
+  client goes away or whose timeout passes while it waits is dropped and never
+  starts, and a caller that gets no slot within its `KBRIDGE_TIMEOUT` exits 15
+  with `the cluster is busy: ...` at that timeout. The connector also drops a
+  command it was handed whose cancel or timeout comes before a slot is free.
+  A connector before v0.4.0 ignores the cancel and still runs one at a time.
+  See [docs/cli.md](docs/cli.md#running-commands).
 - **A connector told to stop no longer drops a command it was being handed.**
   A command the connector was fetching as it got SIGTERM (the old pod of a
   rollout) was already marked running by the control plane but never ran, so
