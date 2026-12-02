@@ -206,6 +206,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says what is wrong with it (`invalid request: cluster_name is required`)
   instead of a bare `invalid request`. `POST /api/v1/admin/users/{id}/token`
   takes no body for its defaults. See [docs/api.md](docs/api.md).
+- **A port-forward kubectl cannot open says why**: a missing pod ends with
+  kubectl's `Error from server (NotFound): pods "nope" not found` after
+  `did not establish all ports`, where it used to give no reason.
 - **`kb attach` runs only as `kb attach -i POD`** (or `-it`), on the
   interactive path, with `-n` and `-c` and no command. Without `-i` it went
   the one-shot path, never ended, and held every user's one-shot commands on

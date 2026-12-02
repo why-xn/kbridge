@@ -271,7 +271,9 @@ your machine instead (IP addresses or `localhost`, separated by commas, as
 kubectl takes them). `-n` may come before or after the verb. Any other flag,
 or a line without a pod and a port, is a usage error (exit 10) that shows the
 form it runs, `kb port-forward [-n NAMESPACE] [--address ADDR,...] POD [LOCAL:]REMOTE...`.
-Press Ctrl-C to stop all listeners.
+Press Ctrl-C to stop all listeners. A forward kubectl cannot open fails with
+kubectl's reason (`Error: port-forward failed: kubectl port-forward did not establish all ports: Error from server (NotFound): pods "nope" not found`,
+exit 1); a connector that goes away ends it with exit 14.
 kbridge sets no inactivity timeout, so the session stays open until you stop
 it; a proxy in front of the control plane may set one (see
 [production install](production-install.md#why-not-an-http-ingress)).

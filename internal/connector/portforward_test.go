@@ -1,7 +1,10 @@
 package connector
 
 import (
+	"bytes"
+	"context"
 	"net"
+	"os/exec"
 	"sync"
 	"testing"
 	"time"
@@ -124,4 +127,27 @@ func TestPfSession_FanOutEchoAndConnError(t *testing.T) {
 	rec.waitForConnError(t, 2)
 
 	s.shutdown()
+}
+
+// A port-forward kubectl refuses (a pod that does not exist) says why, in
+// kubectl's words, with the connector's connection flags taken out.
+func TestEstablishForward_SaysWhy(t *testing.T) {
+	cases := []struct{ name, script, want string }{
+		{"missing pod", `echo 'Error from server (NotFound): pods "nope" not found' >&2; exit 1`,
+			`kubectl port-forward did not establish all ports: Error from server (NotFound): pods "nope" not found`},
+		{"connection flag scrubbed", `echo 'error: --token=secret-nonce rejected' >&2; exit 1`,
+			`kubectl port-forward did not establish all ports: error: [kbridge connection flag] rejected`},
+		{"no reason", `exit 1`, `kubectl port-forward did not establish all ports`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cmd := exec.Command("sh", "-c", c.script)
+			_, err := establishForward(context.Background(), cmd, 1, func(b []byte) []byte {
+				return bytes.ReplaceAll(b, []byte("--token=secret-nonce"), []byte("[kbridge connection flag]"))
+			})
+			if err == nil || err.Error() != c.want {
+				t.Errorf("err = %v, want %q", err, c.want)
+			}
+		})
+	}
 }

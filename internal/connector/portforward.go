@@ -2,9 +2,9 @@ package connector
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net"
 	"os/exec"
 	"regexp"
@@ -161,11 +161,12 @@ func (e *KubectlExecutor) startKubectlPortForward(ctx context.Context, id Identi
 	for _, p := range ports {
 		args = append(args, fmt.Sprintf(":%d", p))
 	}
-	cmd, _, release, err := e.checkedCommand(ctx, id, kubeargs.CheckPortForward, args)
+	cmd, nonce, release, err := e.checkedCommand(ctx, id, kubeargs.CheckPortForward, args)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	m, err := establishForward(ctx, cmd, len(ports))
+	scrub := func(b []byte) []byte { return withoutArgs(b, e.window.KubectlArgs(nonce)) }
+	m, err := establishForward(ctx, cmd, len(ports), scrub)
 	if err != nil {
 		release()
 		return nil, nil, nil, err
@@ -173,15 +174,37 @@ func (e *KubectlExecutor) startKubectlPortForward(ctx context.Context, id Identi
 	return m, cmd, release, nil
 }
 
+// headWriter keeps the first max bytes written to it.
+type headWriter struct {
+	buf []byte
+	max int
+}
+
+func (w *headWriter) Write(p []byte) (int, error) {
+	w.buf = append(w.buf, p[:min(len(p), max(w.max-len(w.buf), 0))]...)
+	return len(p), nil
+}
+
+// withReason appends the first line of kubectl's stderr to err.
+func withReason(err error, stderr []byte) error {
+	line, _, _ := bytes.Cut(bytes.TrimSpace(stderr), []byte("\n"))
+	if len(line) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w: %s", err, line)
+}
+
 // establishForward starts cmd and waits for all n ports to be mapped. On
-// failure the process has exited by the time it returns.
-func establishForward(ctx context.Context, cmd *exec.Cmd, n int) (map[uint16]uint16, error) {
+// failure the process has exited by the time it returns, and the error ends
+// with kubectl's first stderr line, scrubbed of the connector's arguments.
+func establishForward(ctx context.Context, cmd *exec.Cmd, n int, scrub func([]byte) []byte) (map[uint16]uint16, error) {
 	cmd.WaitDelay = 500 * time.Millisecond
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("stdout pipe: %w", err)
 	}
-	cmd.Stderr = io.Discard
+	stderr := &headWriter{max: 4096} // a long session's per-connection errors must not grow it
+	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("starting kubectl port-forward: %w", err)
 	}
@@ -211,7 +234,7 @@ func establishForward(ctx context.Context, cmd *exec.Cmd, n int) (map[uint16]uin
 		if res.err != nil {
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
-			return nil, res.err
+			return nil, withReason(res.err, scrub(stderr.buf))
 		}
 		return res.m, nil
 	case <-time.After(15 * time.Second):
