@@ -1,38 +1,47 @@
 # HTTP API Reference
 
 Base URL: the URL you give `kb login` (`https://control-plane.example.com` in
-the production install, `http://localhost:8080` in the quick start). All `/api/v1/*` routes
-require a `Authorization: Bearer <access_token>` header; `/api/v1/admin/*` also
-requires the kbridge admin account (`is_admin`, the account seeded from
-`auth.admin_*`); the policy's `admin` role does not open it, and anyone else
-gets `403`
-`{"error":"only the kbridge admin account can do this: sign in as it (auth.admin_email) with its password","kind":"denied"}`.
-Tokens come from `POST /auth/login`.
-A token user (an AI agent or a CI job) sends its user token (`kbu_…`) in the
-same header instead; it gets `403` from `/api/v1/admin/*` and from
-`/api/v1/auth/logout` and `/api/v1/auth/change-password`, which are for
-password sign-in. A connector token in the header is refused with `401`
-`{"error":"this is a connector token: it connects a cluster and cannot be used to sign in","kind":"unauthenticated"}`;
-any other bad token gets `401` `{"error":"invalid or expired token","kind":"unauthenticated"}`,
-whatever the reason. A session's account is read on every request: a session
-whose account was deleted or disabled is refused with that same `401` at
-once, and the admin flag is the account's current one. Sessions and streams
-already open are not closed; they end on their own.
+the production install, `http://localhost:8080` in the quick start).
 
-Every `/auth/*` and `/api/v1/*` response, refusals included, carries
-`Cache-Control: no-store`.
+## Authentication and errors
+
+Every `/api/v1/*` route requires an `Authorization: Bearer <access_token>`
+header. Tokens come from `POST /auth/login`.
+
+- **Admin routes.** `/api/v1/admin/*` also requires the kbridge admin account
+  (`is_admin`, the account seeded from `auth.admin_*`); the policy's `admin`
+  role does not open it, and anyone else gets `403`
+  `{"error":"only the kbridge admin account can do this: sign in as it (auth.admin_email) with its password","kind":"denied"}`.
+- **Token users.** A token user (an AI agent or a CI job) sends its user token
+  (`kbu_…`) in the same header instead. It gets `403` from `/api/v1/admin/*`
+  and from `/api/v1/auth/logout` and `/api/v1/auth/change-password`, which are
+  for password sign-in.
+- **Bad tokens.** A connector token in the header is refused with `401`
+  `{"error":"this is a connector token: it connects a cluster and cannot be used to sign in","kind":"unauthenticated"}`;
+  any other bad token gets `401` `{"error":"invalid or expired token","kind":"unauthenticated"}`,
+  whatever the reason.
+- **Sessions.** A session's account is read on every request: a session whose
+  account was deleted or disabled is refused with that same `401` at once,
+  and the admin flag is the account's current one. Sessions and streams
+  already open are not closed; they end on their own.
+- **Caching.** Every `/auth/*` and `/api/v1/*` response, refusals included,
+  carries `Cache-Control: no-store`.
 
 **Error kinds.** Every error the API answers is
-`{"error":"<message>","kind":"<kind>"}`. `kind` is one of `usage` (400, an
-unknown user or token id 404, a conflict 409),
-`unauthenticated` (401), `denied` (a policy refusal or an endpoint a token
-user may not use, 403), `refused` (a
-command or flag kubectl v1.31 does not have, an argument, a manifest or a
-protected namespace kbridge refuses for everyone, 403),
-`cluster_unavailable` (unknown cluster 404, or no connected connector 503),
-`timeout` (504) and `unavailable` (429, 500). The HTTP status codes are the
-same as before; read `kind` to tell two 403s or two 503s apart. A body that
-cannot be read is `400` naming what is wrong:
+`{"error":"<message>","kind":"<kind>"}`. Read `kind` to tell two 403s or two
+503s apart; the HTTP status codes did not change in 0.4.0.
+
+| `kind` | HTTP status | When |
+|---|---|---|
+| `usage` | 400, 404, 409 | a bad request; an unknown user or token id (404); a conflict (409) |
+| `unauthenticated` | 401 | no valid credential |
+| `denied` | 403 | a policy refusal, or an endpoint a token user may not use |
+| `refused` | 403 | a command or flag kubectl v1.31 does not have, an argument, a manifest or a protected namespace kbridge refuses for everyone |
+| `cluster_unavailable` | 404, 503 | an unknown cluster (404), or no connected connector (503) |
+| `timeout` | 504 | the command ran out of time |
+| `unavailable` | 429, 500 | too many requests, or a server error |
+
+A body that cannot be read is `400` naming what is wrong:
 `invalid request: cluster_name is required`, `invalid request: email must be a string`,
 `invalid request: the body is not a JSON object`,
 `invalid request: the body is empty; send a JSON object`, or
@@ -123,22 +132,28 @@ lossy copy for older clients:
 {"output":"","stderr":"Error from server (NotFound): pods \"nosuch\" not found\n","exit_code":1}
 ```
 
-A control plane before v0.4.0 has no `stderr` and puts both in `output`. A
-`200` whose `error` is set also carries
-`kind` (`unavailable`, or `cluster_unavailable` when the connector went away
-during the command). `output` and `stderr` together are at most 3 MiB: a
-command that prints more is killed and answered `403`
-`{"error":"output is larger than 3 MiB for a one-shot command; narrow the query, or to copy a file run 'kb exec -i POD -- cat FILE > FILE' and check it with 'kb exec POD -- sha256sum FILE'","kind":"refused"}`.
-The cluster's connector runs up to 4 of these
-one-shot commands at once, so four long commands (for example
-`exec ... -- sleep 60`) delay every other one-shot command on that cluster
-until one ends; interactive exec and attach, `logs -f`, `get -w` and
-port-forward use the connector's stream and are not delayed. A command
-waits for a free slot within its `timeout`; one that gets none answers `504`
-`{"error":"the cluster is busy: it already runs 4 commands and none ended within 30s; try again shortly","kind":"timeout"}`
-and never starts. A client that disconnects stops its command, or drops it
-if it has not started: the connector kills its kubectl, and the attempt is
-audited as `canceled`. Status codes:
+- **Older control planes:** one before v0.4.0 has no `stderr` and puts both
+  in `output`.
+- **Errors in a `200`:** a `200` whose `error` is set also carries `kind`
+  (`unavailable`, or `cluster_unavailable` when the connector went away
+  during the command).
+- **Output limit:** `output` and `stderr` together are at most 3 MiB. A
+  command that prints more is killed and answered `403`
+  `{"error":"output is larger than 3 MiB for a one-shot command; narrow the query, or to copy a file run 'kb exec -i POD -- cat FILE > FILE' and check it with 'kb exec POD -- sha256sum FILE'","kind":"refused"}`.
+- **4 at once per cluster:** the cluster's connector runs up to 4 of these
+  one-shot commands at once, so four long commands (for example
+  `exec ... -- sleep 60`) delay every other one-shot command on that cluster
+  until one ends. Interactive exec and attach, `logs -f`, `get -w` and
+  port-forward use the connector's stream and are not delayed.
+- **Waiting:** a command waits for a free slot within its `timeout`; one that
+  gets none answers `504`
+  `{"error":"the cluster is busy: it already runs 4 commands and none ended within 30s; try again shortly","kind":"timeout"}`
+  and never starts.
+- **Disconnects:** a client that disconnects stops its command, or drops it
+  if it has not started: the connector kills its kubectl, and the attempt is
+  audited as `canceled`.
+
+Status codes:
 
 | Code | Meaning |
 |------|---------|
