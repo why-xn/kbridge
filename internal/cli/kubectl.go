@@ -77,7 +77,10 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 	}
 
 	// Port-forward needs a bidi HTTP/2 stream with per-connection multiplexing.
-	if tgt, ok := parsePortForwardArgs(args); ok {
+	if tgt, ok, err := parsePortForwardArgs(args); ok {
+		if err != nil {
+			return err
+		}
 		return portForwardFromConfig(tgt)
 	}
 
