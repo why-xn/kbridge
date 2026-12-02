@@ -235,7 +235,7 @@ and `admin_password`. The control plane reads them from the mounted files via
 
 ```yaml
 controlPlane:
-  existingSecret: kbridge-connector-token   # pre-created Secret with key `token`; leave `token` unset
+  existingSecret: kbridge-connector-secrets   # pre-created Secret with key `token`; leave `token` unset
 ```
 
 **Check:** the values Helm stores hold no secret. Both commands print nothing:
