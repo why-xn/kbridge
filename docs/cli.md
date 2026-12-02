@@ -11,7 +11,14 @@ commands `login`, `logout`, `status`, `whoami`, `clusters` (alias `cluster`),
 and `admin` run locally; **anything else is sent to kubectl** on the active cluster. So
 `kb get pods` runs kubectl, while `kb admin users list` runs the admin command.
 Use `kb kubectl …` (or `kb k …`) to force kubectl when a name would otherwise
-collide.
+collide. A first word that is neither a `kb` command nor a kubectl v1.31
+command is refused before anything is sent (exit 13), with the closest of
+each:
+
+```text
+kb logn
+# Error: unknown command "logn": did you mean "kb login" or "kb logs"? Run 'kb --help' for kb's own commands
+```
 
 ## Authentication
 
@@ -66,7 +73,9 @@ curl -X POST https://<control-plane>/api/v1/auth/change-password \
 # {"message":"password changed"}
 ```
 
-A `401` means the access token expired: run `kb login` and try again.
+A `401` `{"error":"current password is incorrect"}` means the current
+password is wrong. A `401` `{"error":"invalid or expired token",…}` means the
+access token expired: run `kb login`, read the token again and retry.
 
 ### `kb logout`
 Invalidates the refresh token on the control plane that issued it, the URL in
@@ -105,7 +114,16 @@ keep their own `--cluster` filter and ignore `KBRIDGE_CLUSTER`.
 ### `kb <args...>` (explicit: `kb kubectl …` / `kb k …`)
 Runs a kubectl command on the active cluster via the control plane. Standard kubectl
 syntax and flags work; access is checked against the RBAC policy. No `kubectl`
-keyword is needed — it's the default for any non-management command.
+keyword is needed — it's the default for any non-management command. `kb`
+reads the line with kubectl v1.31's own flag tables first and refuses
+locally, before it reads a file or sends anything, what the control plane
+would refuse: a flag kubectl v1.31 does not have for that command is exit 13
+(see [rbac.md](rbac.md#flags)):
+
+```text
+kb get pods --frob
+# Error: unknown flag --frob for kubectl get: kbridge passes on only the flags kubectl v1.31 has; check the spelling with 'kubectl get --help'
+```
 
 ```bash
 kb get pods -A
@@ -129,10 +147,22 @@ else changed the object meanwhile the save fails with a `Conflict`: run
 **Local manifests (`-f`).** kubectl runs on the connector, so the CLI reads local
 `-f` inputs — files, directories (`-R` to recurse) and `-` (stdin) — and sends
 their contents along. `http(s)` URLs are fetched by the CLI (10 MiB limit).
-The control plane checks every object's namespace and hands kubectl its own
-copy of the objects, without comments; a manifest it cannot read one way only
-(a duplicate key, a YAML tag) is refused with the line to fix. See
-[rbac.md](rbac.md#manifests--f).
+It does so only where kubectl reads `-f` as `--filename` (`-f x`, `-fx`,
+`-f=x`, `--filename=x`), before a real `--`: `logs -f` is `--follow`, and in
+`kb exec web -- tail -f app.log` the words after `--` reach the container
+untouched and no local file is read. The control plane checks every object as
+its own kind in its own namespace, so a role on deployments can apply a
+Deployment; if one object is not covered, nothing is applied (exit 12). It
+hands kubectl its own copy of the objects, without comments; a manifest it
+cannot read one way only (a duplicate key, a YAML tag) is refused (exit 13)
+with the file and line to fix:
+
+```text
+kb apply -f dup.yaml
+# Error: the manifest in dup.yaml, line 5: the key "name" twice in one mapping; YAML forbids duplicate keys, remove one
+```
+
+See [rbac.md](rbac.md#manifests--f).
 Kustomize (`-k`) is not supported; pipe it instead:
 
 ```bash
@@ -143,13 +173,15 @@ kubectl kustomize ./overlay | kb apply -f -
 
 **Default namespace.** Without `-n`, commands run in the `default` namespace, as
 with plain kubectl. Only kubectl's own `-n`/`--namespace` counts, in any form
-(`-n x`, `-nx`, `--namespace=x`), before or after the verb, and only before
+(`-n x`, `-nx`, `-n=x`, `--namespace=x`), before or after the verb, and only before
 `--`: in `kb exec web -- grep -n web /f` the namespace is `default`, and so it
 is in `kb get pod/x -- secret/y -n team-a`.
 
 **One-shot commands.** A command without a follow/watch flag and without
 `exec -i`/`-it` is one-shot: the connector runs it and `kb` prints the output when
-it ends. It may run for up to 5 minutes, or for `KBRIDGE_TIMEOUT` (`1s` to
+it ends, kubectl's stdout on stdout and its stderr (warnings,
+`No resources found`, `Error from server`) on stderr, so
+`kb get pods -o json 2>/dev/null | jq` reads clean JSON. It may run for up to 5 minutes, or for `KBRIDGE_TIMEOUT` (`1s` to
 `5m`); then the connector stops it and `kb` prints
 `Error: command execution timed out` and exits 15 (`kb admin audit` shows it
 as `timeout`). Output it printed before that is not shown. A process it
@@ -160,13 +192,14 @@ waits. Stopping `kb` (Ctrl-C) does not stop the command on the connector. Run
 anything that may not end quickly, such as a `sleep`, a migration or a
 `tail -f`, with `kb exec -i`.
 
-**`-h` and `--help` belong to `kb`.** Even after `--`, `kb` takes them and
-prints its own help: `kb exec web -- ls -h /` shows `kb` help. Wrap the
-command in a shell to pass them on: `kb exec web -- sh -c 'ls -h /'`.
+**`-h` and `--help` before `--` belong to `kb`**, which prints its own help.
+After `--` they belong to the container command: `kb exec web -- ls -h /`
+runs `ls -h /`.
 
 **Streaming (`logs -f` / `get -w`).** When the command uses a follow/watch flag
 (`logs -f`/`--follow`, or `-w`/`--watch` on any command), the CLI streams output
-live until you stop it with Ctrl-C and exits with kubectl's exit code. An
+live until you stop it with Ctrl-C and exits with kubectl's exit code.
+kubectl's stdout and stderr arrive as one stream, on `kb`'s stdout. An
 HTTP proxy in front of the control plane cuts a stream that is quiet for its
 idle timeout; see [production install](production-install.md#why-not-an-http-ingress):
 
@@ -178,9 +211,18 @@ kb get pods -w                   # watch resource changes
 **Interactive exec (`exec -it`).** `kb exec` opens an interactive session on
 a pod. Use `-it` for a full TTY (terminal resize, full-screen apps like `vim`
 or `htop`); use `-i` alone for stdin-only (no TTY). Both go through the
-interactive path. Without `-i` or `-t`, `kb exec` falls back to the one-shot
-path (same as `kb exec`). The `--` separator is required to pass flags to the
-remote command instead of to `kb` itself. Ctrl-C and Ctrl-D are forwarded to
+interactive path. Without `-i` or `-t`, `kb exec` runs on the one-shot
+path. The interactive path takes `-n` and `-c` in any of kubectl's spellings,
+before or after the verb (`kb -n team exec -it web -- sh`, `-itn team`), and
+the command after `--`, which it needs. Any other flag is a usage error
+(exit 10) that shows the form it runs:
+
+```text
+kb exec -it -q web -- sh
+# Error: flag --quiet is not supported by an interactive kb exec: kb exec [-n NAMESPACE] [-c CONTAINER] -i|-t POD -- COMMAND...
+```
+
+Ctrl-C and Ctrl-D are forwarded to
 the remote shell, not to the CLI. kbridge sets no inactivity timeout on the
 session; a proxy in front of the control plane may (see
 [production install](production-install.md#why-not-an-http-ingress)).
@@ -200,7 +242,12 @@ port spec can be `LOCAL:REMOTE` (fixed local port), bare `REMOTE` (local equals
 remote), or `:REMOTE` (OS-assigned random local port). Multiple ports can be
 forwarded in a single command. List each remote port once: a remote port
 listed twice makes the command hang. Any TCP-based protocol works (Postgres, Redis,
-HTTP, etc.). Binds localhost only (v1). Press Ctrl-C to stop all listeners.
+HTTP, etc.). It listens on `127.0.0.1`; `--address` binds other addresses on
+your machine instead (IP addresses or `localhost`, separated by commas, as
+kubectl takes them). `-n` may come before or after the verb. Any other flag,
+or a line without a pod and a port, is a usage error (exit 10) that shows the
+form it runs, `kb port-forward [-n NAMESPACE] [--address ADDR,...] POD [LOCAL:]REMOTE...`.
+Press Ctrl-C to stop all listeners.
 kbridge sets no inactivity timeout, so the session stays open until you stop
 it; a proxy in front of the control plane may set one (see
 [production install](production-install.md#why-not-an-http-ingress)).
@@ -211,6 +258,7 @@ kb port-forward deploy/redis 6379                # local = remote
 kb port-forward deploy/db :5432 :6379            # random local ports
 kb port-forward deploy/db 5432:5432 -n prod      # specific namespace
 kb port-forward deploy/db 5432:5432 6379:6379    # multiple ports at once
+kb port-forward --address 0.0.0.0 deploy/db 5432 # reachable from other machines
 ```
 
 ### `kb status`
@@ -236,25 +284,30 @@ Error: permission denied: delete pods in namespace "kube-system" on cluster "pro
 Your role does not allow that verb, resource or namespace. The message names
 the resource by its plural and the first one your role does not allow: a
 command is checked for every resource it names (`kb get pods,svc`,
-`kb get pod/a secret/b`), so one of them is enough. Ask a kbridge admin to
-extend your role, and give them the message.
+`kb get pod/a secret/b`), so one of them is enough. A manifest is checked
+object by object, and the denial lists every object your role does not cover
+and ends `nothing was applied: remove these objects from the manifest, or ask
+a kbridge admin to extend your role`. Ask a kbridge admin to extend your
+role, and give them the message.
 
 **A rule kbridge applies to everyone** refused it (exit 13, `refused`): a
-flag, verb or manifest kbridge does not pass on, or a namespace `reserved for
-the kbridge connector`:
+command or flag kubectl v1.31 does not have, a flag, verb or manifest kbridge
+does not pass on, or a namespace `reserved for the kbridge connector`:
 
 ```text
+Error: unknown command "gte": did you mean "kb get"? Run 'kb --help' for kb's own commands
 Error: flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'
-Error: the manifest on stdin, document 1: line 7: the key "namespace" twice in one mapping; YAML forbids duplicate keys, remove one
+Error: the manifest in dup.yaml, line 5: the key "name" twice in one mapping; YAML forbids duplicate keys, remove one
+Error: namespace "kbridge" is reserved for the kbridge connector
 ```
 
-No role change unblocks these. The message says what to do instead: write
-the command another way, or fix the manifest at the line it names.
-[rbac.md](rbac.md#refused-for-everyone) lists them. On a stream (`logs -f`,
-`exec -i`/`-it`, `port-forward`) a refusal by the connector comes from the
-cluster as
-`Error from server (Forbidden): namespace "kbridge" is reserved for the kbridge connector ...`
-and exits 1.
+No role change unblocks these. The message says what to do instead: fix the
+spelling, write the command another way, or fix the manifest at the line it
+names. [rbac.md](rbac.md#refused-for-everyone) lists them. A reserved
+namespace is refused this way on every path, streams included. A refusal by
+the connector inside a stream (`logs -f`, `get -w`), such as the cluster-wide
+secrets watch, comes from the cluster as kubectl's own error and exits 1:
+`Error from server (Forbidden): reading secrets across all namespaces is not allowed through kbridge (get secrets)`.
 
 **The cluster's RBAC** refused it after kbridge allowed it (kubectl's own
 error, exit 1):
@@ -267,17 +320,10 @@ Your role allows it, but the cluster has no binding that lets
 `kbridge:<your email>` do it there. Ask the admin to add `clusterAccess` for
 that namespace to your role.
 
-Before you ask, check three things:
+Before you ask, check two things:
 
 - **Put `-n` before `--`.** After `--` nothing is a flag, as in kubectl:
   `kb get pod/x -- secret/y -n team-a` runs, and is checked, in `default`.
-- **Write a flag kbridge does not know as `--flag=value`**, or put it after
-  the resource. Before the resource, kbridge cannot tell whether such a flag
-  took the next word, so only a role with `resources: ["*"]` admits the
-  command, and the denial ends
-  `(write flags as --flag=value or put them after the resource)`. kubectl's
-  common flags (`--no-headers`, `--sort-by`, `--timeout`, …) are known. See
-  [rbac.md](rbac.md#flags).
 - **See who the cluster thinks you are** (the default `viewer` role allows
   it):
 
@@ -372,8 +418,10 @@ kb admin audit --cluster prod --limit 100
 | `--status` | `success` / `failed` / `denied` / `timeout` / `canceled` | — |
 | `--limit` | Max entries | 50 |
 
-What each status means, and which fields only the API returns, is in the
-[admin guide](admin.md#audit-logs).
+Control characters in a cell, a tab or newline included, are written as
+`\xNN`, so another user's command text cannot rewrite the admin's terminal
+or forge a row. What each status means, and which fields the table leaves
+out, is in the [admin guide](admin.md#audit-logs).
 `-o json` prints the API response.
 
 ### `kb admin rbac status`
@@ -387,8 +435,14 @@ prints the API response. See
 
 ## Global behaviour
 
-- A `401` response means your token expired — run `kb login` again.
+- A `401` response means you are not signed in or your session ended: run
+  `kb login` again. `kb` refreshes the access token on its own while the
+  refresh token is valid.
 - A `403` is a policy denial or a refusal for everyone; see [When a command is refused](#when-a-command-is-refused).
+- A control character in a message `kb` prints, such as an escape sequence
+  in a name you typed, is written as `\xNN`
+  (`namespace "e2e\x1b[2K-dev"`), so it cannot rewrite your terminal.
+  kubectl's own output is printed as kubectl wrote it.
 
 ### Exit codes
 
@@ -407,8 +461,10 @@ command ran. When kbridge stopped it, the code says why:
 
 An error on your own machine that `kb` cannot classify, such as an editor that
 fails or a manifest file that cannot be read, also exits 10: `kb` could not run
-the command locally. A manifest that kbridge cannot parse is refused by the
-control plane instead (13, with the line to fix). Read the message and fix the command; do not retry it
+the command locally. A command line kubectl v1.31 cannot read (an unknown
+command or flag) is refused by `kb` itself, 13, before anything is sent. A
+manifest that kbridge cannot parse is refused by the control plane (13, with
+the file and line to fix). Read the message and fix the command; do not retry it
 unchanged.
 
 `KBRIDGE_ERROR_FORMAT=json` prints such a failure as one JSON object, the last
