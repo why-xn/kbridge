@@ -19,9 +19,9 @@ cluster credential, and you do not need one.
 - Warnings and errors are on stderr, so `-o json` output parses; streams
   (`logs -f`, `get -w`) mix both on stdout. A pipe hides `kb`'s exit code:
   use `set -o pipefail`, or write the output to a file and read it after.
-- Copy a file out with `kb exec -i <pod> -- cat <file> > <file>`, byte for
-  byte (`kb cp` is refused). A command without `-i` that prints more than
-  3 MiB is stopped with exit 13: use `-i`, or narrow the query.
+- Copy a file out with `kb exec -i <pod> -- cat <file> > <file>` (`kb cp` is
+  refused), then compare `sha256sum`; on `Error: canceled` retry or `gzip -c`.
+  Without `-i`, output over 3 MiB is refused (exit 13): use `-i`, or narrow.
 
 `kb whoami -o json` shows your roles and where kbridge's policy lets you act
 (`read-write` means some writes, not every one). `kb auth can-i <verb>

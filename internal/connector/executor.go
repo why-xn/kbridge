@@ -164,8 +164,8 @@ func (e *KubectlExecutor) ExecuteWithStdin(ctx context.Context, id Identity, arg
 // takes up to 4 MiB.
 const maxOneShotOutput = 3 << 20
 
-var outputTooLarge = fmt.Sprintf("output is larger than %d MiB for a one-shot command; use 'kb exec -i POD -- cat FILE > FILE' "+
-	"(the interactive path streams and has no limit) or narrow the query", maxOneShotOutput>>20)
+var outputTooLarge = fmt.Sprintf("output is larger than %d MiB for a one-shot command; narrow the query, or to copy a file run "+
+	"'kb exec -i POD -- cat FILE > FILE' and check it with 'kb exec POD -- sha256sum FILE'", maxOneShotOutput>>20)
 
 // cappedOutput counts a command's stdout and stderr together and stops the
 // command at the first byte past maxOneShotOutput.

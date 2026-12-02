@@ -197,13 +197,14 @@ it ends, kubectl's stdout on stdout and its stderr (warnings,
 `kb get pods -o json 2>/dev/null | jq` reads clean JSON. Its output, stdout
 and stderr together, may be at most 3 MiB: a command that prints more is
 stopped at once and refused (exit 13) with
-`output is larger than 3 MiB for a one-shot command; use 'kb exec -i POD -- cat FILE > FILE' (the interactive path streams and has no limit) or narrow the query`.
-To copy a file out, use the interactive path, which streams byte for byte with
-no size limit: `kb exec -i web -- cat /data/dump.gz > dump.gz` (`kb cp` is
-refused); `kb exec -i web -- tar cf - /data > data.tar` copies a directory.
-Streams have no flow control yet: a session whose output runs more than
-2 MiB ahead of what `kb` has received is cut with `Error: canceled` (exit 16),
-which can happen to a file of 10 MB or more read from a fast disk. Compare
+`output is larger than 3 MiB for a one-shot command; narrow the query, or to copy a file run 'kb exec -i POD -- cat FILE > FILE' and check it with 'kb exec POD -- sha256sum FILE'`.
+To copy a file out, use the interactive path, which streams byte for byte:
+`kb exec -i web -- cat /data/dump.gz > dump.gz` (`kb cp` is refused);
+`kb exec -i web -- tar cf - /data > data.tar` copies a directory. Streams have
+no flow control yet: copying a large file can stop with `Error: canceled`
+(exit 16) when the file is read faster than `kb` receives it, which can happen
+to a file of 10 MB or more read from a fast disk. Retry, compress first
+(`gzip -c FILE`), or split the file, and always compare
 `kb exec web -- sha256sum /data/dump.gz` with the copy.
 A one-shot command may run for up to 5 minutes, or for `KBRIDGE_TIMEOUT` (`1s`
 to `5m`); then the connector stops it and `kb` prints

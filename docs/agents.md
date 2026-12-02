@@ -279,8 +279,10 @@ Other messages you will see:
   `kb exec -i` instead.
 - **A pipe hides `kb`'s exit code**: in `kb describe pod x | tail` the shell
   reports `tail`'s. Use `set -o pipefail`, or redirect to a file.
-- **Copy a file out with `kb exec -i`**, which streams byte for byte with no
-  size limit: `kb exec -i web -- cat /data/dump.gz > dump.gz`. A one-shot
+- **Copy a file out with `kb exec -i`**, which streams byte for byte:
+  `kb exec -i web -- cat /data/dump.gz > dump.gz`. A large file can stop with
+  `Error: canceled` (exit 16); retry, `gzip -c` it first, or split it, and
+  compare `kb exec web -- sha256sum` of the file with the copy. A one-shot
   command (no `-i`) returns at most 3 MiB of output: one that prints more is
   stopped at once and refused (exit 13, `output is larger than 3 MiB for a
   one-shot command`); use `-i`, or narrow the query.

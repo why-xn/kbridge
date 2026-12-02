@@ -485,6 +485,11 @@ match it to the Kubernetes audit event by email, cluster and time.
 
 ### Known limits
 
+- **Copying a large file through `kb exec -i` can stop.** Streams have no flow
+  control yet, so a file read faster than the client receives it ends with
+  `Error: canceled` (exit 16), at roughly 10 MB or more. Retry, compress first
+  (`gzip -c FILE`), or split it, and always compare checksums with
+  `kb exec POD -- sha256sum FILE`.
 - **A compromised control plane can bind the ceiling roles to anyone** in any
   namespace that is not protected: it decides who holds which role, and it
   can name any `kbridge:` user and send commands as that user. The connector only

@@ -70,10 +70,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   over 4 MiB used to be lost: the connector could not send its result, and
   `kb` waited the whole timeout and exited 15. Now the connector kills a
   one-shot command at its 3 MiB of stdout and stderr and `kb` exits 13
-  (`refused`): `output is larger than 3 MiB for a one-shot command; use 'kb
-  exec -i POD -- cat FILE > FILE' (the interactive path streams and has no
-  limit) or narrow the query`. Every page now copies files with `kb exec -i`,
-  and the `kb cp` refusal says so. See
+  (`refused`): `output is larger than 3 MiB for a one-shot command; narrow the query, or
+  to copy a file run 'kb exec -i POD -- cat FILE > FILE' and check it with 'kb
+  exec POD -- sha256sum FILE'`. Every page now copies files with `kb exec -i`,
+  and the `kb cp` refusal says so. A very large file can stop with `Error:
+  canceled` (exit 16): retry, compress or split it, and compare checksums. See
   [docs/cli.md](docs/cli.md#running-commands).
 - **`stderr` in the one-shot response.** `POST /api/v1/clusters/{name}/exec`
   returns kubectl's stderr in a new optional `stderr` field; `output` holds

@@ -568,7 +568,7 @@ func TestExecute_CapsOutput(t *testing.T) {
 				}
 				return
 			}
-			if r.ExitCode == 0 || !strings.Contains(r.Refused, "larger than 3 MiB") || !strings.Contains(r.Refused, "kb exec -i") {
+			if r.ExitCode == 0 || !strings.Contains(r.Refused, "larger than 3 MiB") || !strings.Contains(r.Refused, "kb exec -i") || strings.Contains(r.Refused, "no limit") {
 				t.Errorf("exit %d, refused %q; want a failure that names the limit and kb exec -i", r.ExitCode, r.Refused)
 			}
 			if len(r.Stdout)+len(r.Stderr) != 0 {

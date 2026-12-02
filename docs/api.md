@@ -128,7 +128,7 @@ A control plane before v0.4.0 has no `stderr` and puts both in `output`. A
 `kind` (`unavailable`, or `cluster_unavailable` when the connector went away
 during the command). `output` and `stderr` together are at most 3 MiB: a
 command that prints more is killed and answered `403`
-`{"error":"output is larger than 3 MiB for a one-shot command; use 'kb exec -i POD -- cat FILE > FILE' (the interactive path streams and has no limit) or narrow the query","kind":"refused"}`.
+`{"error":"output is larger than 3 MiB for a one-shot command; narrow the query, or to copy a file run 'kb exec -i POD -- cat FILE > FILE' and check it with 'kb exec POD -- sha256sum FILE'","kind":"refused"}`.
 The cluster's connector runs up to 4 of these
 one-shot commands at once, so four long commands (for example
 `exec ... -- sleep 60`) delay every other one-shot command on that cluster
