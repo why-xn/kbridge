@@ -28,14 +28,14 @@ if ! command -v protoc &> /dev/null; then
 fi
 
 # Create output directory
-mkdir -p api/proto/agentpb
+mkdir -p api/proto/connectorpb
 
 echo "Generating Go code from proto files..."
-protoc --go_out=api/proto/agentpb --go_opt=paths=source_relative \
-       --go-grpc_out=api/proto/agentpb --go-grpc_opt=paths=source_relative \
+protoc --go_out=api/proto/connectorpb --go_opt=paths=source_relative \
+       --go-grpc_out=api/proto/connectorpb --go-grpc_opt=paths=source_relative \
        --proto_path=api/proto \
-       agent.proto
+       connector.proto
 
 echo "Proto generation complete!"
 echo "Generated files:"
-ls -la api/proto/agentpb/
+ls -la api/proto/connectorpb/

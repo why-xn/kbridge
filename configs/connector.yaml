@@ -1,0 +1,30 @@
+control_plane:
+  url: localhost:9090
+  token: dev-token
+  # tls secures the gRPC connection to control plane. When enabled, set ca_file to the
+  # server's CA (the dev cert from `make certs`), or insecure: true to skip
+  # verification (development only).
+  tls:
+    enabled: false
+    ca_file: "certs/tls.crt"
+    insecure: false
+
+cluster:
+  name: dev-cluster
+
+# kubernetes tells the connector how to reach its own API server. In a pod the
+# defaults below apply and nothing needs setting.
+#   server:     https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT
+#   ca_file:    /var/run/kbridge/sa/ca.crt
+#   token_file: /var/run/kbridge/sa/token
+# For local development only, use a kubeconfig instead (it overrides the three
+# keys above). Use an absolute path: "~" is not expanded. exec and
+# auth-provider users are not supported.
+# kubernetes:
+#   kubeconfig: /home/you/.kube/config   # your ~/.kube/config, written out in full
+
+# Namespaces kubectl through kbridge may not touch (the connector's own is always protected).
+protected_namespaces: []
+
+sync:
+  interval: 60s   # how often role bindings are re-checked against policy

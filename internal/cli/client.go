@@ -392,9 +392,9 @@ func (c *ControlPlaneClient) ListAuditLogs(filters map[string]string) ([]AuditLo
 	return out.Logs, out.Total, nil
 }
 
-// AgentTokenInfo represents an agent token returned by the admin API. The
-// plaintext Token is only populated by CreateAgentToken.
-type AgentTokenInfo struct {
+// ConnectorTokenInfo represents a connector token returned by the admin API. The
+// plaintext Token is only populated by CreateConnectorToken.
+type ConnectorTokenInfo struct {
 	ID          string `json:"id"`
 	ClusterName string `json:"cluster_name"`
 	TokenPrefix string `json:"token_prefix"`
@@ -404,9 +404,9 @@ type AgentTokenInfo struct {
 	CreatedAt   string `json:"created_at"`
 }
 
-// CreateAgentToken generates a new agent token for a cluster. The returned
+// CreateConnectorToken generates a new connector token for a cluster. The returned
 // Token is the plaintext secret, shown only once.
-func (c *ControlPlaneClient) CreateAgentToken(cluster, description string, expiresInDays int) (*AgentTokenInfo, error) {
+func (c *ControlPlaneClient) CreateConnectorToken(cluster, description string, expiresInDays int) (*ConnectorTokenInfo, error) {
 	payload := map[string]any{"cluster_name": cluster}
 	if description != "" {
 		payload["description"] = description
@@ -416,7 +416,7 @@ func (c *ControlPlaneClient) CreateAgentToken(cluster, description string, expir
 	}
 	body, _ := json.Marshal(payload)
 
-	req, err := newJSONRequest(http.MethodPost, c.baseURL+"/api/v1/admin/agent-tokens", body)
+	req, err := newJSONRequest(http.MethodPost, c.baseURL+"/api/v1/admin/connector-tokens", body)
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
 	}
@@ -429,7 +429,7 @@ func (c *ControlPlaneClient) CreateAgentToken(cluster, description string, expir
 
 	switch resp.StatusCode {
 	case http.StatusCreated:
-		var tok AgentTokenInfo
+		var tok ConnectorTokenInfo
 		if err := json.NewDecoder(resp.Body).Decode(&tok); err != nil {
 			return nil, fmt.Errorf("decoding response: %w", err)
 		}
@@ -442,9 +442,9 @@ func (c *ControlPlaneClient) CreateAgentToken(cluster, description string, expir
 	}
 }
 
-// ListAgentTokens lists agent tokens, optionally filtered by cluster.
-func (c *ControlPlaneClient) ListAgentTokens(cluster string) ([]AgentTokenInfo, error) {
-	reqURL := c.baseURL + "/api/v1/admin/agent-tokens"
+// ListConnectorTokens lists connector tokens, optionally filtered by cluster.
+func (c *ControlPlaneClient) ListConnectorTokens(cluster string) ([]ConnectorTokenInfo, error) {
+	reqURL := c.baseURL + "/api/v1/admin/connector-tokens"
 	if cluster != "" {
 		reqURL += "?cluster=" + url.QueryEscape(cluster)
 	}
@@ -466,7 +466,7 @@ func (c *ControlPlaneClient) ListAgentTokens(cluster string) ([]AgentTokenInfo, 
 		return nil, fmt.Errorf("server returned %d: %s", resp.StatusCode, string(b))
 	}
 	var out struct {
-		Tokens []AgentTokenInfo `json:"tokens"`
+		Tokens []ConnectorTokenInfo `json:"tokens"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return nil, fmt.Errorf("decoding response: %w", err)
@@ -477,9 +477,9 @@ func (c *ControlPlaneClient) ListAgentTokens(cluster string) ([]AgentTokenInfo, 
 // errTokenNotFound is the control plane's 404 for revoking an unknown token id.
 var errTokenNotFound = errors.New("token not found")
 
-// RevokeAgentToken revokes an agent token by ID.
-func (c *ControlPlaneClient) RevokeAgentToken(id string) error {
-	req, err := http.NewRequest(http.MethodDelete, c.baseURL+"/api/v1/admin/agent-tokens/"+url.PathEscape(id), nil)
+// RevokeConnectorToken revokes a connector token by ID.
+func (c *ControlPlaneClient) RevokeConnectorToken(id string) error {
+	req, err := http.NewRequest(http.MethodDelete, c.baseURL+"/api/v1/admin/connector-tokens/"+url.PathEscape(id), nil)
 	if err != nil {
 		return fmt.Errorf("creating request: %w", err)
 	}
@@ -652,7 +652,7 @@ func (c *ControlPlaneClient) ExecCommandWithStdin(clusterName string, command []
 const exitCodeTrailer = "X-Kbridge-Exit-Code"
 
 // errorTrailer carries why a stream ended without a kubectl exit code, e.g.
-// the agent went away.
+// the connector went away.
 const errorTrailer = "X-Kbridge-Error"
 
 // StreamCommand runs a streaming kubectl command, copying the chunked response
@@ -763,7 +763,7 @@ func (c *ControlPlaneClient) parseExecResponse(resp *http.Response, clusterName 
 		return nil, fmt.Errorf("cluster %q not found", clusterName)
 	}
 	if resp.StatusCode == http.StatusServiceUnavailable {
-		return nil, fmt.Errorf("cluster %q: agent is disconnected", clusterName)
+		return nil, fmt.Errorf("cluster %q: connector is disconnected", clusterName)
 	}
 	if resp.StatusCode == http.StatusGatewayTimeout {
 		return nil, fmt.Errorf("command execution timed out")

@@ -43,7 +43,7 @@ func accessRequests(cluster string, req ExecRequest) []AccessRequest {
 	return policy.AccessRequests(cluster, req.Command, req.Namespace, req.Stdin)
 }
 
-// BindingsVersion is the hash agents compare their sync state against.
+// BindingsVersion is the hash connectors compare their sync state against.
 func BindingsVersion(b []DesiredBinding) string {
 	return policy.BindingsVersion(b)
 }

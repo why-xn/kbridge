@@ -15,7 +15,7 @@ import (
 
 // harnessRoles mirrors the roles, bindings and clusterAccess the e2e harness
 // installs (scripts/e2e-kind.sh). A test policy must keep them: a policy
-// without clusterAccess makes the agent prune every kbridge RoleBinding.
+// without clusterAccess makes the connector prune every kbridge RoleBinding.
 const harnessRoles = `default: viewer
 roles:
   - name: admin

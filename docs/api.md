@@ -44,19 +44,19 @@ Runs a kubectl command. Body:
 { "command": ["get","pods"], "namespace": "default", "timeout": 30, "stdin": "" }
 ```
 
-Returns `{output, exit_code, error}`. The cluster's agent runs these one-shot
+Returns `{output, exit_code, error}`. The cluster's connector runs these one-shot
 commands one at a time, so a long command (for example `exec ... -- sleep 60`)
 delays every other one-shot command on that cluster until it ends; interactive
-exec, `logs -f`, `get -w` and port-forward use the agent's stream and are not
+exec, `logs -f`, `get -w` and port-forward use the connector's stream and are not
 delayed. Status codes:
 
 | Code | Meaning |
 |------|---------|
 | 200 | Command executed (check `exit_code`). A command that hits `timeout` is killed and returns `exit_code` `-1`, audited as `failed` |
 | 403 | Denied by RBAC policy, or an argument kbridge refuses (see below) |
-| 404 | Cluster not found (a known cluster whose agent is not connected is 503) |
-| 503 | Cluster agent disconnected, or the agent does not support impersonation |
-| 504 | The agent did not answer within `timeout` plus 5 s; audited as `timeout` |
+| 404 | Cluster not found (a known cluster whose connector is not connected is 503) |
+| 503 | Cluster connector disconnected, or the connector does not support impersonation |
+| 504 | The connector did not answer within `timeout` plus 5 s; audited as `timeout` |
 
 Every call is recorded in the audit log.
 
@@ -69,8 +69,8 @@ audited as `denied`. The same check, `/stream`, `/exec/attach`, and
 `/port-forward` included, runs before RBAC.
 
 **Impersonation.** Commands run in the cluster as `kbridge:<email>`. For a
-cluster whose agent lacks the capability the response is `503`
-`{"error": "agent does not support impersonation: upgrade the agent for cluster <name>"}`.
+cluster whose connector lacks the capability the response is `503`
+`{"error": "connector does not support impersonation: upgrade the connector for cluster <name>"}`.
 
 ### `POST /api/v1/clusters/{name}/stream`
 Streams a follow/watch command (`logs -f`, `get -w`). Same request body as
@@ -78,8 +78,8 @@ Streams a follow/watch command (`logs -f`, `get -w`). Same request body as
 returns `200` with a chunked response body that streams stdout/stderr until the
 command ends or the client disconnects (which cancels it). Status codes: `403`
 denied by RBAC or a refused argument (see `/exec`), `404` cluster not found,
-`503` agent disconnected, no open stream, or agent without impersonation
-(`agent does not support impersonation: upgrade the agent for cluster <name>`),
+`503` connector disconnected, no open stream, or connector without impersonation
+(`connector does not support impersonation: upgrade the connector for cluster <name>`),
 `429` over `streams.max_concurrent`. The outcome is audited as `success`,
 `failed`, or `canceled`.
 
@@ -117,7 +117,7 @@ The stream ends when the remote process exits or the client disconnects.
 | 403 | Denied by RBAC policy, or a refused argument (see `/exec`) |
 | 404 | Cluster not found |
 | 429 | Over `streams.max_concurrent` limit |
-| 503 | Cluster agent disconnected, or agent without impersonation (`agent does not support impersonation: upgrade the agent for cluster <name>`) |
+| 503 | Cluster connector disconnected, or connector without impersonation (`connector does not support impersonation: upgrade the connector for cluster <name>`) |
 
 Every session is recorded in the audit log with outcome `success`, `failed`,
 `denied`, or `canceled`.
@@ -125,7 +125,7 @@ Every session is recorded in the audit log with outcome `success`, `failed`,
 ### `POST /api/v1/clusters/{name}/port-forward`
 Opens a port-forward session over an HTTP/2 bidirectional stream. Local TCP
 connections made by the CLI are multiplexed over this single stream and tunneled
-through the control plane to the agent, which forwards them to the pod via kubectl.
+through the control plane to the connector, which forwards them to the pod via kubectl.
 
 **Query parameters:**
 
@@ -159,23 +159,23 @@ identifies the individual TCP connection. Frame types:
 | 403 | Denied by RBAC policy, or a refused argument (see `/exec`) |
 | 404 | Cluster not found |
 | 429 | Over `streams.max_concurrent` limit |
-| 503 | Cluster agent disconnected, or agent without impersonation (`agent does not support impersonation: upgrade the agent for cluster <name>`) |
+| 503 | Cluster connector disconnected, or connector without impersonation (`connector does not support impersonation: upgrade the connector for cluster <name>`) |
 
 Every session is recorded in the audit log.
 
-## Admin — agent tokens
+## Admin — connector tokens
 
-### `POST /api/v1/admin/agent-tokens`
+### `POST /api/v1/admin/connector-tokens`
 Body: `{"cluster_name","description?","expires_in_days?"}`. Creates (and, if
 needed, registers) the cluster and returns the token **once**:
 `{id, token, cluster_name, token_prefix, expires_at, created_at}`.
 `expires_in_days` of `0`, omitted, or negative means the token never expires
 (`expires_at` is left out).
 
-### `GET /api/v1/admin/agent-tokens[?cluster=<name>]`
+### `GET /api/v1/admin/connector-tokens[?cluster=<name>]`
 Lists token metadata (never the secret).
 
-### `DELETE /api/v1/admin/agent-tokens/{id}`
+### `DELETE /api/v1/admin/connector-tokens/{id}`
 Revokes a token (idempotent).
 
 ## Admin — users
@@ -213,15 +213,15 @@ Every known cluster, sorted by name. Returns:
 { "clusters": [ {
   "name": "prod",
   "status": "connected",
-  "last_heartbeat": "<RFC3339 of the agent's last heartbeat; null when no agent is registered>",
+  "last_heartbeat": "<RFC3339 of the connector's last heartbeat; null when no connector is registered>",
   "ever_connected": true,
   "created_at": "<RFC3339>"
 } ] }
 ```
 
 `status` follows the same rule as `GET /api/v1/clusters`. `ever_connected` is
-false until an agent first registers, so `disconnected` with
-`ever_connected: false` means the cluster is waiting for its agent.
+false until a connector first registers, so `disconnected` with
+`ever_connected: false` means the cluster is waiting for its connector.
 
 ## Admin — RBAC sync
 
@@ -231,7 +231,7 @@ Binding sync state of each connected cluster, sorted by cluster name. Returns:
 ```json
 { "clusters": [ {
   "cluster": "prod",
-  "version": "<version the agent last applied; omitted before its first report>",
+  "version": "<version the connector last applied; omitted before its first report>",
   "desired_version": "<version policy asks for>",
   "state": "in sync",
   "errors": ["<per-binding errors; omitted when none>"],
@@ -239,7 +239,7 @@ Binding sync state of each connected cluster, sorted by cluster name. Returns:
 } ] }
 ```
 
-`state` is `in sync` (agent reports in sync at `desired_version`), `drift`, or
+`state` is `in sync` (connector reports in sync at `desired_version`), `drift`, or
 `unreported` (no report yet). Same data as `kb admin rbac status`.
 
 ## Admin — audit

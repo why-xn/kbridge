@@ -11,7 +11,7 @@ These tasks are driven primarily through the `kb admin …` CLI (run
 `kb login` as an admin first); the equivalent HTTP API is shown as a
 secondary option. See the [CLI reference](cli.md) and [API reference](api.md).
 
-Admins can also see clusters, the audit log, agent tokens, and users in the
+Admins can also see clusters, the audit log, connector tokens, and users in the
 read-only [admin console](console.md) at `https://<control-plane>/`.
 
 ## Onboard a user
@@ -74,7 +74,7 @@ Five steps take a new person from nothing to running commands.
 
 3. **Create and label the namespace, if the role binds one.** Every
    namespace in a role's `clusterAccess` must exist in the target cluster; the
-   agent does not create it. A missing one shows in `kb admin rbac status` as
+   connector does not create it. A missing one shows in `kb admin rbac status` as
    `reading namespace "<ns>": ... not found` (or, for `view`,
    `... namespaces "<ns>" not found`): create it with
    `kubectl create namespace <ns>`. A namespace where the role binds `edit`
@@ -82,7 +82,7 @@ Five steps take a new person from nothing to running commands.
    [installation step 4](installation.md#step-4-label-namespaces-where-kbridge-grants-edit).
 
 4. **Wait for `in sync`.** A new user's bindings, and a new role's, appear
-   on the agent's next sync, within the agent chart's `sync.interval` (60 s
+   on the connector's next sync, within the connector chart's `sync.interval` (60 s
    by default). Until then the API server refuses their requests, even the
    reads the `default` role allows, and the row shows `drift`:
 
@@ -123,49 +123,49 @@ curl -X POST https://<control-plane>/api/v1/admin/users \
 Passwords are bcrypt-hashed and never returned. Update name/active/password with
 `PUT /api/v1/admin/users/{id}`; remove with `DELETE`.
 
-## Agent tokens
+## Connector tokens
 
-Each agent registers with a token bound to exactly one cluster. Generate one
-with the CLI, then set it as the agent's `control_plane.token` (the plaintext is shown
+Each connector registers with a token bound to exactly one cluster. Generate one
+with the CLI, then set it as the connector's `control_plane.token` (the plaintext is shown
 only once):
 
 ```bash
-kb admin agent-tokens create --cluster prod-us-east --description "prod agent" --expires-in-days 90
-kb admin agent-tokens list --cluster prod-us-east   # prefixes, never the secret
-kb admin agent-tokens revoke <id>
+kb admin connector-tokens create --cluster prod-us-east --description "prod connector" --expires-in-days 90
+kb admin connector-tokens list --cluster prod-us-east   # prefixes, never the secret
+kb admin connector-tokens revoke <id>
 ```
 
 Tokens are stored only as an HMAC-SHA256 digest (keyed by `auth.token_pepper`,
 which falls back to `jwt_secret`) — never in plaintext. The CLI's `list` shows
 each token's ID, cluster, prefix, revoked flag and description. The API's
-`GET /api/v1/admin/agent-tokens` also returns `last_used_at`, updated on every
-successful registration, and `expires_at`; the console's Agent Tokens screen
+`GET /api/v1/admin/connector-tokens` also returns `last_used_at`, updated on every
+successful registration, and `expires_at`; the console's Connector Tokens screen
 shows both too. A token that is old and never used
 is a good candidate to revoke.
 
 Creating a token also registers its cluster: `kb clusters list` shows it as
-`disconnected` until an agent connects with the token.
+`disconnected` until a connector connects with the token.
 
 Via the API instead:
 
 ```bash
-curl -X POST https://<control-plane>/api/v1/admin/agent-tokens \
+curl -X POST https://<control-plane>/api/v1/admin/connector-tokens \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"cluster_name":"prod-us-east","description":"prod agent","expires_in_days":90}'
-# -> {"id":"...","token":"kbat_...","cluster_name":"prod-us-east",...}
-# list:   GET    /api/v1/admin/agent-tokens[?cluster=<name>]
-# revoke: DELETE /api/v1/admin/agent-tokens/{id}
+  -d '{"cluster_name":"prod-us-east","description":"prod connector","expires_in_days":90}'
+# -> {"id":"...","token":"kbc_...","cluster_name":"prod-us-east",...}
+# list:   GET    /api/v1/admin/connector-tokens[?cluster=<name>]
+# revoke: DELETE /api/v1/admin/connector-tokens/{id}
 ```
 
-**Revocation is immediate.** Revoking a token disconnects every agent using it
-at once: its queued commands fail with `agent is disconnected`, `kb clusters
-list` shows the cluster `disconnected`, and the agent cannot register again, so
-its pod stops (CrashLoopBackOff) until it is given a new token. A dead agent
+**Revocation is immediate.** Revoking a token disconnects every connector using it
+at once: its queued commands fail with `connector is disconnected`, `kb clusters
+list` shows the cluster `disconnected`, and the connector cannot register again, so
+its pod stops (CrashLoopBackOff) until it is given a new token. A dead connector
 shows `disconnected` within seconds too; see
-[operations](operations.md#agent).
+[operations](operations.md#connector).
 
-**Rotation:** issue a new token, update the agent, then revoke the old one. In
-that order the cluster stays connected. [Agent-token rotation](operations.md#agent-token-rotation)
+**Rotation:** issue a new token, update the connector, then revoke the old one. In
+that order the cluster stays connected. [Connector-token rotation](operations.md#connector-token-rotation)
 has the commands and says what happens to running commands and streams.
 
 For local development you can instead seed a token via the control plane's `bootstrap`
@@ -177,9 +177,9 @@ Every command attempt is recorded (status `success`, `failed`, `denied`,
 `timeout`, or `canceled`) with user, cluster, command, namespace, exit code, duration, and
 client IP. The namespace is the one kbridge enforced: the command's
 `-n`/`--namespace`, else `default`, and `*` for `-A`. A command refused because
-the cluster's agent is disconnected is recorded as `failed` with the error
-`agent is disconnected` and no exit code; one that hits its timeout is `failed`
-with exit code `-1`, and one the agent did not answer within its timeout plus
+the cluster's connector is disconnected is recorded as `failed` with the error
+`connector is disconnected` and no exit code; one that hits its timeout is `failed`
+with exit code `-1`, and one the connector did not answer within its timeout plus
 5 s is `timeout`. The CLI table shows time, user, cluster, status, exit code
 and command; the namespace, duration, client IP and error message are in the
 API response only.

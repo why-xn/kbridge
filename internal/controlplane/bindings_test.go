@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/why-xn/kbridge/api/proto/agentpb"
+	"github.com/why-xn/kbridge/api/proto/connectorpb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-// newSyncServer registers one agent per cluster and seeds users alice, bob
-// and the inactive carol. It returns the server, the store and the agent IDs.
+// newSyncServer registers one connector per cluster and seeds users alice, bob
+// and the inactive carol. It returns the server, the store and the connector IDs.
 func newSyncServer(t *testing.T, eng *PolicyEngine, clusters ...string) (*GRPCServer, *SQLiteStore, map[string]string) {
 	t.Helper()
 	db := newTestStore(t)
@@ -22,16 +22,16 @@ func newSyncServer(t *testing.T, eng *PolicyEngine, clusters ...string) (*GRPCSe
 			t.Fatalf("create user: %v", err)
 		}
 	}
-	srv := NewGRPCServer(NewAgentStore(), NewCommandQueue(), NewAgentAuthenticator(db, testPepper), NewSessionManager(10))
+	srv := NewGRPCServer(NewConnectorStore(), NewCommandQueue(), NewConnectorAuthenticator(db, testPepper), NewSessionManager(10))
 	srv.policy = eng
 	ids := map[string]string{}
 	for _, c := range clusters {
 		seedClusterToken(t, db, c, "token-"+c, nil)
-		resp, err := srv.Register(context.Background(), &agentpb.RegisterRequest{AgentToken: "token-" + c, ClusterName: c})
+		resp, err := srv.Register(context.Background(), &connectorpb.RegisterRequest{ConnectorToken: "token-" + c, ClusterName: c})
 		if err != nil || !resp.Success {
 			t.Fatalf("register %s: %v %s", c, err, resp.GetErrorMessage())
 		}
-		ids[c] = resp.AgentId
+		ids[c] = resp.ConnectorId
 	}
 	return srv, db, ids
 }
@@ -49,7 +49,7 @@ func TestHeartbeat_CarriesBindingsVersion(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, _, ids := newSyncServer(t, tt.eng, "dev-1")
-			resp, err := srv.Heartbeat(context.Background(), &agentpb.HeartbeatRequest{AgentId: ids["dev-1"]})
+			resp, err := srv.Heartbeat(context.Background(), &connectorpb.HeartbeatRequest{ConnectorId: ids["dev-1"]})
 			if err != nil {
 				t.Fatalf("heartbeat: %v", err)
 			}
@@ -62,7 +62,7 @@ func TestHeartbeat_CarriesBindingsVersion(t *testing.T) {
 
 func TestGetDesiredBindings(t *testing.T) {
 	alice := []string{"kbridge:alice"}
-	want := []*agentpb.DesiredBinding{
+	want := []*connectorpb.DesiredBinding{
 		{Name: "kbridge-viewer-view", ClusterRole: "view", Users: []string{"kbridge:bob"}},
 		{Name: "kbridge-developer-edit", Namespace: "dev", ClusterRole: "edit", Users: alice},
 		{Name: "kbridge-developer-view", Namespace: "prod", ClusterRole: "view", Users: alice},
@@ -70,7 +70,7 @@ func TestGetDesiredBindings(t *testing.T) {
 	}
 	eng := engineFor(t, accessPolicy)
 	srv, _, ids := newSyncServer(t, eng, "prod-1")
-	resp, err := srv.GetDesiredBindings(context.Background(), &agentpb.GetDesiredBindingsRequest{AgentId: ids["prod-1"]})
+	resp, err := srv.GetDesiredBindings(context.Background(), &connectorpb.GetDesiredBindingsRequest{ConnectorId: ids["prod-1"]})
 	if err != nil {
 		t.Fatalf("get desired bindings: %v", err)
 	}
@@ -92,19 +92,19 @@ func TestGetDesiredBindings(t *testing.T) {
 func TestGetDesiredBindings_OnlyOwnCluster(t *testing.T) {
 	srv, _, ids := newSyncServer(t, engineFor(t, accessPolicy), "dev-1", "prod-1")
 	tests := []struct {
-		name     string
-		agentID  string
-		wantCode codes.Code
-		wantProd bool
+		name        string
+		connectorID string
+		wantCode    codes.Code
+		wantProd    bool
 	}{
-		{"dev agent sees no prod binding", ids["dev-1"], codes.OK, false},
-		{"prod agent sees prod binding", ids["prod-1"], codes.OK, true},
-		{"unknown agent refused", "agent-forged", codes.PermissionDenied, false},
-		{"missing agent id", "", codes.InvalidArgument, false},
+		{"dev connector sees no prod binding", ids["dev-1"], codes.OK, false},
+		{"prod connector sees prod binding", ids["prod-1"], codes.OK, true},
+		{"unknown connector refused", "connector-forged", codes.PermissionDenied, false},
+		{"missing connector id", "", codes.InvalidArgument, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resp, err := srv.GetDesiredBindings(context.Background(), &agentpb.GetDesiredBindingsRequest{AgentId: tt.agentID})
+			resp, err := srv.GetDesiredBindings(context.Background(), &connectorpb.GetDesiredBindingsRequest{ConnectorId: tt.connectorID})
 			if status.Code(err) != tt.wantCode {
 				t.Fatalf("code = %v, want %v (%v)", status.Code(err), tt.wantCode, err)
 			}
@@ -122,15 +122,15 @@ func TestGetDesiredBindings_OnlyOwnCluster(t *testing.T) {
 func TestReportBindingSync_Refusals(t *testing.T) {
 	srv, _, _ := newSyncServer(t, nil, "dev-1")
 	tests := []struct {
-		name, agentID string
-		want          codes.Code
+		name, connectorID string
+		want              codes.Code
 	}{
-		{"unknown agent", "agent-forged", codes.PermissionDenied},
-		{"missing agent id", "", codes.InvalidArgument},
+		{"unknown connector", "connector-forged", codes.PermissionDenied},
+		{"missing connector id", "", codes.InvalidArgument},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := srv.ReportBindingSync(context.Background(), &agentpb.ReportBindingSyncRequest{AgentId: tt.agentID})
+			_, err := srv.ReportBindingSync(context.Background(), &connectorpb.ReportBindingSyncRequest{ConnectorId: tt.connectorID})
 			if status.Code(err) != tt.want {
 				t.Errorf("code = %v, want %v", status.Code(err), tt.want)
 			}
@@ -269,7 +269,7 @@ func TestGetDesiredBindings_GrantGated(t *testing.T) {
 			if err := db.CreateGrant(context.Background(), g); err != nil {
 				t.Fatalf("create grant: %v", err)
 			}
-			resp, err := srv.GetDesiredBindings(context.Background(), &agentpb.GetDesiredBindingsRequest{AgentId: ids["prod-1"]})
+			resp, err := srv.GetDesiredBindings(context.Background(), &connectorpb.GetDesiredBindingsRequest{ConnectorId: ids["prod-1"]})
 			if err != nil {
 				t.Fatal(err)
 			}

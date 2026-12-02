@@ -124,10 +124,10 @@ plane wires the service, which it does by default.
 
 ### Fixed
 
-- The agent no longer drops a command when a shutdown signal lands while the
+- The connector no longer drops a command when a shutdown signal lands while the
   poll response carrying it is in flight: the poll runs under the context
   that only a revoked token cancels, so the command runs and is reported.
-  This also made `TestAgent_ShutdownLetsInFlightCommandFinish` fail on CI.
+  This also made `TestConnector_ShutdownLetsInFlightCommandFinish` fail on CI.
 - The policy watcher starts from the hash of the content it loaded rather than
   re-reading the file when its goroutine starts, so a ConfigMap update that
   lands in between is no longer missed until the next change.

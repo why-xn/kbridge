@@ -13,7 +13,7 @@ import (
 )
 
 // newRBACTestServer builds an HTTP server enforcing the given policy, with one
-// connected agent for cluster "prod".
+// connected connector for cluster "prod".
 func newRBACTestServer(t *testing.T, policyYAML string) (*HTTPServer, *auth.JWTManager) {
 	t.Helper()
 	return newRBACTestServerWithStore(t, policyYAML, newTestStore(t))
@@ -27,10 +27,10 @@ func newRBACTestServerWithStore(t *testing.T, policyYAML string, store *SQLiteSt
 
 	eng := mustPolicyEngine(t, policyYAML)
 
-	agents := NewAgentStore()
-	agents.Register(&AgentInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
+	connectors := NewConnectorStore()
+	connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
 
-	srv := NewHTTPServer(agents, NewCommandQueue(),
+	srv := NewHTTPServer(connectors, NewCommandQueue(),
 		NewAuthHandlers(store, jm, time.Hour), NewAdminHandlers(store, testPepper, nil), eng,
 		NewAuditRecorder(store), nil, jm)
 	return srv, jm
@@ -90,7 +90,7 @@ roles:
 	}
 
 	// "delete" is not in the viewer verb set -> must be rejected with 403,
-	// before the command is ever routed to the agent.
+	// before the command is ever routed to the connector.
 	w := execRequest(t, srv, token, []string{"delete", "pods", "web-1"})
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("want 403 for denied command, got %d: %s", w.Code, w.Body.String())

@@ -12,9 +12,9 @@ import (
 
 const (
 	connMsg = "flag %s is not allowed: kbridge manages the cluster connection"
-	fileMsg = "flag %s is not allowed: the agent does not read local files; build the object locally with 'kubectl create ... --dry-run=client -o yaml' and send it with 'kb apply -f -'"
-	outMsg  = "flag %s %s is not allowed: the agent does not read local files; write the template inline with -o %s='...'"
-	fMsg    = `-f only accepts "-" on the agent: the kb CLI uploads local files and URLs`
+	fileMsg = "flag %s is not allowed: the connector does not read local files; build the object locally with 'kubectl create ... --dry-run=client -o yaml' and send it with 'kb apply -f -'"
+	outMsg  = "flag %s %s is not allowed: the connector does not read local files; write the template inline with -o %s='...'"
+	fMsg    = `-f only accepts "-" on the connector: the kb CLI uploads local files and URLs`
 	verbMsg = "kubectl %s is not supported through kbridge"
 	termMsg = "flag %s must be written as %s=<value> before --"
 	leadMsg = "flag %s must come after the command or be written as %s=<value>"

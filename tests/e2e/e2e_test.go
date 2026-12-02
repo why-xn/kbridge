@@ -20,7 +20,7 @@ import (
 
 var (
 	controlPlaneURL  = flag.String("control-plane-url", "http://localhost:8080", "ControlPlane service URL")
-	grpcAddr    = flag.String("grpc-addr", "localhost:9090", "ControlPlane gRPC address for agents")
+	grpcAddr    = flag.String("grpc-addr", "localhost:9090", "ControlPlane gRPC address for connectors")
 	clusterName = flag.String("cluster-name", "kbridge-e2e-test", "Kind cluster name")
 	binDir      = flag.String("bin-dir", "../../bin", "Directory containing binaries")
 )
@@ -198,14 +198,14 @@ func TestRBACNonAdminRoleEnforced(t *testing.T) {
 		t.Errorf("viewer read: want 200, got %d (%s)", code, string(body))
 	}
 
-	// Write (delete) is denied with 403 before reaching the agent.
+	// Write (delete) is denied with 403 before reaching the connector.
 	body, code = httpPostAuth(t, execURL, viewerToken,
 		map[string]any{"command": []string{"delete", "pods", "doesnotexist", "-n", "kube-system"}})
 	if code != http.StatusForbidden {
 		t.Errorf("viewer write: want 403, got %d (%s)", code, string(body))
 	}
 
-	// Admin can perform the same write (passes RBAC; reaches the agent).
+	// Admin can perform the same write (passes RBAC; reaches the connector).
 	_, code = httpPostAuth(t, execURL, authToken,
 		map[string]any{"command": []string{"get", "pods", "-n", "kube-system"}})
 	if code != http.StatusOK {
@@ -275,8 +275,8 @@ func TestControlPlaneServiceHealth(t *testing.T) {
 	}
 }
 
-// Test: Agent registers with control plane
-func TestAgentRegistration(t *testing.T) {
+// Test: Connector registers with control plane
+func TestConnectorRegistration(t *testing.T) {
 	url := fmt.Sprintf("%s/api/v1/clusters", *controlPlaneURL)
 	body, statusCode := httpGetAuth(t, url, authToken)
 
@@ -312,8 +312,8 @@ func TestAgentRegistration(t *testing.T) {
 	}
 }
 
-// Test: Agent heartbeat keeps connection alive
-func TestAgentHeartbeat(t *testing.T) {
+// Test: Connector heartbeat keeps connection alive
+func TestConnectorHeartbeat(t *testing.T) {
 	// Wait a bit to allow heartbeat to occur
 	time.Sleep(5 * time.Second)
 

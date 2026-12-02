@@ -14,8 +14,8 @@ import (
 	"github.com/why-xn/kbridge/internal/version"
 )
 
-func newTestHTTPServer() (*HTTPServer, *AgentStore, *CommandQueue) {
-	store := NewAgentStore()
+func newTestHTTPServer() (*HTTPServer, *ConnectorStore, *CommandQueue) {
+	store := NewConnectorStore()
 	cmdQueue := NewCommandQueue()
 	return NewHTTPServer(store, cmdQueue, nil, nil, nil, nil, nil, nil), store, cmdQueue
 }
@@ -72,16 +72,16 @@ func TestHTTPServer_ListClusters_Empty(t *testing.T) {
 	}
 }
 
-func TestHTTPServer_ListClusters_WithAgents(t *testing.T) {
+func TestHTTPServer_ListClusters_WithConnectors(t *testing.T) {
 	srv, store, _ := newTestHTTPServer()
 
-	// Register some agents
-	store.Register(&AgentInfo{
-		ID:          "agent-1",
+	// Register some connectors
+	store.Register(&ConnectorInfo{
+		ID:          "connector-1",
 		ClusterName: "production",
 	})
-	store.Register(&AgentInfo{
-		ID:          "agent-2",
+	store.Register(&ConnectorInfo{
+		ID:          "connector-2",
 		ClusterName: "staging",
 	})
 
@@ -111,8 +111,8 @@ func TestHTTPServer_ListClusters_WithAgents(t *testing.T) {
 	for _, c := range resp.Clusters {
 		if c.Name == "production" {
 			foundProduction = true
-			if c.Status != AgentStatusConnected {
-				t.Errorf("expected status %q, got %q", AgentStatusConnected, c.Status)
+			if c.Status != ConnectorStatusConnected {
+				t.Errorf("expected status %q, got %q", ConnectorStatusConnected, c.Status)
 			}
 		}
 		if c.Name == "staging" {
@@ -153,11 +153,11 @@ func TestHTTPServer_ExecCommand_ClusterNotFound(t *testing.T) {
 	}
 }
 
-// A cluster whose agent was dropped by token revocation reads disconnected,
+// A cluster whose connector was dropped by token revocation reads disconnected,
 // as `kb clusters list` shows it, not unknown.
 func TestHTTPServer_ExecCommand_RevokedCluster(t *testing.T) {
 	srv, store, _ := newTestHTTPServer()
-	store.Register(&AgentInfo{ID: "agent-1", ClusterName: "test-cluster", TokenID: "tok-1"})
+	store.Register(&ConnectorInfo{ID: "connector-1", ClusterName: "test-cluster", TokenID: "tok-1"})
 	store.DropByToken("tok-1")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/clusters/test-cluster/exec", bytes.NewReader(getPodsBody))
@@ -166,22 +166,22 @@ func TestHTTPServer_ExecCommand_RevokedCluster(t *testing.T) {
 
 	var resp map[string]string
 	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
-	if rec.Code != http.StatusServiceUnavailable || resp["error"] != "cluster agent is disconnected" {
-		t.Fatalf("got %d %q, want 503 'cluster agent is disconnected'", rec.Code, resp["error"])
+	if rec.Code != http.StatusServiceUnavailable || resp["error"] != "cluster connector is disconnected" {
+		t.Fatalf("got %d %q, want 503 'cluster connector is disconnected'", rec.Code, resp["error"])
 	}
 }
 
-func TestHTTPServer_ExecCommand_AgentDisconnected(t *testing.T) {
+func TestHTTPServer_ExecCommand_ConnectorDisconnected(t *testing.T) {
 	srv, store, _ := newTestHTTPServer()
 
-	// Register a disconnected agent
-	store.Register(&AgentInfo{
-		ID:          "agent-1",
+	// Register a disconnected connector
+	store.Register(&ConnectorInfo{
+		ID:          "connector-1",
 		ClusterName: "test-cluster",
 	})
 	// Manually set status to disconnected
 	store.mu.Lock()
-	store.agents["agent-1"].Status = AgentStatusDisconnected
+	store.connectors["connector-1"].Status = ConnectorStatusDisconnected
 	store.mu.Unlock()
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/clusters/test-cluster/exec", bytes.NewReader(getPodsBody))
@@ -198,17 +198,17 @@ func TestHTTPServer_ExecCommand_AgentDisconnected(t *testing.T) {
 		t.Fatalf("failed to unmarshal response: %v", err)
 	}
 
-	if resp["error"] != "cluster agent is disconnected" {
-		t.Errorf("expected error='cluster agent is disconnected', got %q", resp["error"])
+	if resp["error"] != "cluster connector is disconnected" {
+		t.Errorf("expected error='cluster connector is disconnected', got %q", resp["error"])
 	}
 }
 
 func TestHTTPServer_ExecCommand_InvalidRequest(t *testing.T) {
 	srv, store, _ := newTestHTTPServer()
 
-	// Register a connected agent
-	store.Register(&AgentInfo{
-		ID:          "agent-1",
+	// Register a connected connector
+	store.Register(&ConnectorInfo{
+		ID:          "connector-1",
 		ClusterName: "test-cluster",
 	})
 
@@ -256,23 +256,23 @@ func TestBodyLimitMiddleware(t *testing.T) {
 	}
 }
 
-// newCapabilityTestServer serves cluster "prod" through agent a1 with the given
-// capabilities. No agent stream is open, so a session that slips past the gate
+// newCapabilityTestServer serves cluster "prod" through connector a1 with the given
+// capabilities. No connector stream is open, so a session that slips past the gate
 // fails with a different message.
 func newCapabilityTestServer(t *testing.T, caps []string) (*HTTPServer, *CommandQueue, *SessionManager, string) {
 	t.Helper()
 	store := newTestStore(t)
 	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
-	agents := NewAgentStore()
-	agents.Register(&AgentInfo{ID: "a1", ClusterName: "prod", Capabilities: caps})
+	connectors := NewConnectorStore()
+	connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "prod", Capabilities: caps})
 	queue, sm := NewCommandQueue(), NewSessionManager(10)
-	srv := NewHTTPServer(agents, queue, NewAuthHandlers(store, jm, time.Hour),
+	srv := NewHTTPServer(connectors, queue, NewAuthHandlers(store, jm, time.Hour),
 		NewAdminHandlers(store, testPepper, nil), nil, nil, sm, jm)
 	token, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "alice@x"})
 	return srv, queue, sm, token
 }
 
-func TestExec_RefusesAgentWithoutImpersonation(t *testing.T) {
+func TestExec_RefusesConnectorWithoutImpersonation(t *testing.T) {
 	execBody, _ := json.Marshal(ExecRequest{Command: []string{"get", "pods"}, Timeout: 1})
 	streamBody, _ := json.Marshal(ExecRequest{Command: []string{"logs", "-f", "web"}})
 	tests := []struct {
@@ -285,7 +285,7 @@ func TestExec_RefusesAgentWithoutImpersonation(t *testing.T) {
 		{"exec attach", "/api/v1/clusters/prod/exec/attach?pod=web&command=sh", nil},
 		{"port-forward", "/api/v1/clusters/prod/port-forward?pod=web&port=5432", nil},
 	}
-	const want = `{"error":"agent does not support impersonation: upgrade the agent for cluster prod"}`
+	const want = `{"error":"connector does not support impersonation: upgrade the connector for cluster prod"}`
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, queue, sm, token := newCapabilityTestServer(t, nil)

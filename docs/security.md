@@ -44,7 +44,7 @@ kb login      # with the new password
 
 ### 2. Set a dedicated `token_pepper`
 
-Agent tokens are stored as HMAC-SHA256 digests. By default the HMAC key falls
+Connector tokens are stored as HMAC-SHA256 digests. By default the HMAC key falls
 back to `jwt_secret`; set a separate key so a leak of one secret does not
 compromise the other:
 
@@ -63,8 +63,8 @@ auth:
   tokenPepper: "<separate-generated>"
 ```
 
-> Changing `token_pepper` invalidates all existing agent tokens. Re-issue them
-> with `kb admin agent-tokens create` after rotating.
+> Changing `token_pepper` invalidates all existing connector tokens. Re-issue them
+> with `kb admin connector-tokens create` after rotating.
 
 **Check:** with `auth.existingSecret` as in the
 [production install](production-install.md#2-pre-create-secrets), the Secret
@@ -75,7 +75,7 @@ kubectl -n kbridge get secret kbridge-control-plane-secrets -o jsonpath='{.data.
 # 64
 ```
 
-### 3. Enable TLS on the control plane and the agent
+### 3. Enable TLS on the control plane and the connector
 
 Without TLS, passwords, tokens and every command and its output cross the
 network in clear text.
@@ -98,10 +98,10 @@ tls:
   secretName: kbridge-control-plane-tls   # kubernetes.io/tls secret
 ```
 
-**Agent** — set the matching CA and enable TLS:
+**Connector** — set the matching CA and enable TLS:
 
 ```yaml
-# agent.yaml
+# connector.yaml
 control_plane:
   tls:
     enabled: true
@@ -109,7 +109,7 @@ control_plane:
     insecure: false                  # never set to true in production
 ```
 
-**Agent** (Helm):
+**Connector** (Helm):
 
 ```yaml
 controlPlane:
@@ -122,8 +122,8 @@ controlPlane:
 ```
 
 The certificate must name every host a client dials: the in-cluster Service
-`kbridge-control-plane.<namespace>.svc` (what an agent in the same cluster
-puts in `controlPlane.url`), any external host agents in other clusters use,
+`kbridge-control-plane.<namespace>.svc` (what a connector in the same cluster
+puts in `controlPlane.url`), any external host connectors in other clusters use,
 and every hostname users put in `control_plane_url`. A name that is missing
 fails the TLS handshake. `scripts/gen-certs.sh` (`make certs`) covers only
 `localhost` and `127.0.0.1`, so it is for local development only; issue
@@ -131,7 +131,7 @@ production certificates with those names, for example with cert-manager (see
 [production-install.md](production-install.md#3a-issue-the-control-planes-certificate)).
 
 **Check:** the control plane answers over HTTPS (add `--cacert ca.crt` for a
-private CA), and each agent shows `connected`:
+private CA), and each connector shows `connected`:
 
 ```bash
 curl https://control-plane.example.com/health
@@ -175,28 +175,28 @@ grep insecure_skip_verify ~/.kbridge/config.yaml
 # insecure_skip_verify: false
 ```
 
-### 5. Remove `bootstrap.agent_token`
+### 5. Remove `bootstrap.connector_token`
 
-The `bootstrap` block is a dev convenience that seeds one agent token at startup.
+The `bootstrap` block is a dev convenience that seeds one connector token at startup.
 The token is written in the config, so anyone who can read the file can
-register an agent with it. Remove it (or leave it blank) in production:
+register a connector with it. Remove it (or leave it blank) in production:
 
 ```yaml
 # control-plane.yaml
 bootstrap:          # omit entirely, or:
-  agent_token: ""
-  agent_cluster: ""
+  connector_token: ""
+  connector_cluster: ""
 ```
 
 Helm chart:
 
 ```yaml
 bootstrap:
-  agentToken: ""
-  agentCluster: ""
+  connectorToken: ""
+  connectorCluster: ""
 ```
 
-Use `kb admin agent-tokens create --cluster <name>` to provision tokens through
+Use `kb admin connector-tokens create --cluster <name>` to provision tokens through
 the admin API instead.
 
 Removing the block does not remove a token it already seeded: that token stays
@@ -205,10 +205,10 @@ valid until you revoke it.
 **Check:** no token is described as seeded from config; revoke any that is:
 
 ```bash
-kb admin agent-tokens list
+kb admin connector-tokens list
 # ID          CLUSTER      PREFIX         REVOKED  DESCRIPTION
 # 3aeebebd-…  dev-cluster  dev-token-sta  false    bootstrap token (seeded from config)
-kb admin agent-tokens revoke <id>
+kb admin connector-tokens revoke <id>
 ```
 
 ### 6. Use `existingSecret` — no plaintext secrets in Helm values
@@ -228,18 +228,18 @@ The chart expects the Secret to contain the keys `jwt_secret`, `token_pepper`,
 and `admin_password`. The control plane reads them from the mounted files via
 `*_FILE` environment variables.
 
-**Agent chart:**
+**Connector chart:**
 
 ```yaml
 controlPlane:
-  existingSecret: kbridge-agent-token   # pre-created Secret with key `token`; leave `token` unset
+  existingSecret: kbridge-connector-token   # pre-created Secret with key `token`; leave `token` unset
 ```
 
 **Check:** the values Helm stores hold no secret. Both commands print nothing:
 
 ```bash
 helm get values kbridge-control-plane -n kbridge | grep -E 'jwtSecret|tokenPepper|adminPassword'
-helm get values kbridge-agent -n kbridge | grep 'token:'
+helm get values kbridge-connector -n kbridge | grep 'token:'
 ```
 
 ---
@@ -251,26 +251,26 @@ and what it enforces whatever the configuration.
 
 ### Terms
 
-- **Window**: the TLS proxy on loopback inside the agent. kubectl reaches the
+- **Window**: the TLS proxy on loopback inside the connector. kubectl reaches the
   API server only through it, with a one-off nonce instead of a credential;
-  the window forwards each request with the agent's token, impersonating the
-  user. See [Layer 2](#layer-2--the-agent-what-kubectl-can-actually-do).
+  the window forwards each request with the connector's token, impersonating the
+  user. See [Layer 2](#layer-2--the-connector-what-kubectl-can-actually-do).
 - **`clusterAccess`**: the part of a policy role that says which ClusterRole
-  the agent binds to the role's users, in which clusters and namespaces. See
+  the connector binds to the role's users, in which clusters and namespaces. See
   [rbac.md](rbac.md#cluster-bindings-clusteraccess).
-- **`accessCeiling`**: an agent chart value, the most the agent may bind in
+- **`accessCeiling`**: a connector chart value, the most the connector may bind in
   its cluster whatever the policy asks for. See
   [Binding kbridge users in the cluster](#binding-kbridge-users-in-the-cluster).
-- **Protected namespaces**: the agent's own (release) namespace and any listed
+- **Protected namespaces**: the connector's own (release) namespace and any listed
   in the chart's `protectedNamespaces`. The window refuses every request whose
-  path names one, and the agent never binds there.
+  path names one, and the connector never binds there.
 - **The admin account and the policy's `admin` role** are different things.
   The admin account is the user the control plane seeds from `auth.admin_*`;
   only it may run `kb admin` and open the [console](console.md). The policy's
   `admin` role decides which kubectl commands a user may run, nothing more.
-- **Agent token**: the `kbat_...` secret an agent registers with, bound to one
-  cluster and shown once at creation. See [admin.md](admin.md#agent-tokens).
-- **Token pepper**: `auth.token_pepper`, the HMAC key agent tokens are stored
+- **Connector token**: the `kbc_...` secret a connector registers with, bound to one
+  cluster and shown once at creation. See [admin.md](admin.md#connector-tokens).
+- **Token pepper**: `auth.token_pepper`, the HMAC key connector tokens are stored
   under. When it is empty, `jwt_secret` is used.
 
 ### Two-layer authorization
@@ -300,34 +300,34 @@ bindings:
 ```
 
 A request denied by this layer is rejected at the control plane with `403` and recorded in
-the audit log with status `denied` — the agent never sees it.
+the audit log with status `denied` — the connector never sees it.
 
 See [rbac.md](rbac.md) for the full policy reference including wildcards,
 hot-reload, and the `default` role.
 
-#### Layer 2 — the agent (what kubectl can actually do)
+#### Layer 2 — the connector (what kubectl can actually do)
 
 Every command runs as the user who sent it. The control plane sends the
-user's identity with each command, stream and port-forward, and the agent
+user's identity with each command, stream and port-forward, and the connector
 impersonates `kbridge:<email>` on every request to the API server, so
 Kubernetes RBAC bound to that user decides what the API server permits. The
-agent refuses a command that carries no identity, and the control plane
-answers `503` for an agent too old to impersonate. The agent's own
+connector refuses a command that carries no identity, and the control plane
+answers `503` for a connector too old to impersonate. The connector's own
 ClusterRole grants impersonation and what it needs to keep those users'
 bindings in step with policy, up to the chart's `accessCeiling` (see
 [Binding kbridge users in the cluster](#binding-kbridge-users-in-the-cluster)).
-kubectl itself never holds the agent's credential.
-For each command the agent starts kubectl with an empty kubeconfig and a
+kubectl itself never holds the connector's credential.
+For each command the connector starts kubectl with an empty kubeconfig and a
 minimal environment, pointed by flags at a TLS proxy on loopback inside the
-agent (the "window"), with a one-off nonce as its bearer token. The nonce is
+connector (the "window"), with a one-off nonce as its bearer token. The nonce is
 valid until that command ends. The window:
 
 - accepts only requests that carry a live nonce;
 - strips any `Authorization` and `Impersonate-*` headers and forwards with the
-  agent's own token, re-read from disk on every request so kubelet rotation
+  connector's own token, re-read from disk on every request so kubelet rotation
   takes effect, adding `Impersonate-User: kbridge:<email>` and
   `Impersonate-Extra-Kbridge-Request-Id: <request id>`;
-- refuses any request whose path names a protected namespace: the agent's own
+- refuses any request whose path names a protected namespace: the connector's own
   namespace (the Helm release namespace) and any listed in
   `protected_namespaces` (`protectedNamespaces` in the chart). This covers
   `exec`, `logs`, `port-forward`, `create token` and every object read or
@@ -351,7 +351,7 @@ The chart mounts the token as a projected volume at `/var/run/kbridge/sa`
 path.
 
 Two argument checks run before kubectl starts, first on the control plane
-(refusal is a `403` and a `denied` audit row) and again on the agent:
+(refusal is a `403` and a `denied` audit row) and again on the connector:
 
 - **Connection flags** (`--server`, `--token`, `--kubeconfig`, `--context`,
   `--as`, client certificate and TLS flags and the like) are refused, so a
@@ -359,23 +359,23 @@ Two argument checks run before kubectl starts, first on the control plane
   credentials.
 - **File flags** (`--from-file`, `--from-env-file`, `-k`, `--template`,
   `-f` with anything other than `-`, and similar) are refused, so kubectl
-  never reads a file on the agent. The `kb` CLI reads local files and fetches
+  never reads a file on the connector. The `kb` CLI reads local files and fetches
   `-f <URL>` itself and sends the content on stdin. The verbs `cp`, `proxy`,
   `plugin`, `config` and `kustomize` are refused outright.
 
-**Limit: kubectl runs as the agent's uid.** It can read the token file the
-same way the agent does. The window keeps the token out of kubectl's
+**Limit: kubectl runs as the connector's uid.** It can read the token file the
+same way the connector does. The window keeps the token out of kubectl's
 arguments, kubeconfig and environment, but the flag checks above are what
 stop a command from reading the token file or sending it elsewhere. A gap in
 those checks is a token leak. The structural fix is to run kubectl under a second uid that
 cannot read the token; it is not done yet.
 
 The window narrows what a user can reach through kbridge. It does not narrow
-what a compromised agent can do. Kubernetes cannot limit impersonation to a
-name prefix, so the agent may impersonate any user name (not groups or service
-accounts): a compromised agent holds every binding whose subject is a `User`,
+what a compromised connector can do. Kubernetes cannot limit impersonation to a
+name prefix, so the connector may impersonate any user name (not groups or service
+accounts): a compromised connector holds every binding whose subject is a `User`,
 `kbridge:` or not. Prefer binding people outside kbridge by group, and consider the
-chart's optional `networkPolicy`, which limits agent egress to the API server,
+chart's optional `networkPolicy`, which limits connector egress to the API server,
 the control plane and cluster DNS.
 
 #### How the layers interact
@@ -383,7 +383,7 @@ the control plane and cluster DNS.
 | kbridge policy | Kubernetes RBAC for `kbridge:<email>` | Outcome |
 |----------------|---------------------------------------|---------|
 | allows `get pods` | grants `get pods` | Request succeeds |
-| denies `delete pods` | grants `delete pods` | Rejected at the control plane (`403`, audited `denied`); agent never called |
+| denies `delete pods` | grants `delete pods` | Rejected at the control plane (`403`, audited `denied`); connector never called |
 | allows `delete pods` | no binding | Kubernetes refuses: `User "kbridge:<email>" cannot delete resource "pods"` |
 | allows `create pods` | grants `create pods` | Admission still applies as the user, e.g. PodSecurity `baseline` refuses a `hostPath` pod |
 
@@ -392,18 +392,18 @@ the control plane and cluster DNS.
 ### Binding kbridge users in the cluster
 
 Each kbridge user appears to Kubernetes as the user `kbridge:<email>` (with the
-group `system:authenticated`). The agent binds those users as the policy's
+group `system:authenticated`). The connector binds those users as the policy's
 `clusterAccess` says (see [rbac.md](rbac.md#cluster-bindings-clusteraccess)):
 it creates `kbridge-<role>-<clusterRole>` bindings labelled
 `app.kubernetes.io/managed-by=kbridge`, puts them back when someone edits them,
 and deletes them when policy stops asking for them. `kb admin rbac status`
 shows whether each cluster matches.
 
-The agent chart's `accessCeiling` is the most the agent may hand out:
+The connector chart's `accessCeiling` is the most the connector may hand out:
 
 ```yaml
 accessCeiling:
-  clusterRoles: [view, edit, cluster-admin]  # ClusterRoles the agent may bind
+  clusterRoles: [view, edit, cluster-admin]  # ClusterRoles the connector may bind
   namespaces: []               # empty = any namespace except the protected ones
   clusterWide: true            # allow ClusterRoleBindings
 ```
@@ -412,34 +412,34 @@ These are the defaults, so a fresh install works with the default policy
 (`admin` is bound to `cluster-admin`, `viewer` to `view`, cluster-wide). A
 cluster owner can lower the ceiling, for example to `[view, edit]` with
 `clusterWide: false`, to limit what any kbridge policy can grant there.
-Lowering it stops only new bindings: those the agent already made stay until
+Lowering it stops only new bindings: those the connector already made stay until
 you delete them by hand; see [Known limits](#known-limits).
 
-The agent's ServiceAccount gets `bind` on those ClusterRoles only, write
+The connector's ServiceAccount gets `bind` on those ClusterRoles only, write
 access to RoleBindings (cluster-wide, or in the listed namespaces), write
 access to ClusterRoleBindings only with `clusterWide`, and list and watch on
 both kinds everywhere. Kubernetes enforces this: a policy that asks for more
 than the ceiling allows gets a `403` for that binding, and the other bindings
 still apply. A ClusterRole outside the ceiling is reported by
 `kb admin rbac status` as `clusterRole <name> is outside this cluster's
-accessCeiling`. The agent, not Kubernetes, refuses the release
+accessCeiling`. The connector, not Kubernetes, refuses the release
 namespace and `protectedNamespaces`, bindings not named `kbridge-`, and
 subjects that are not `kbridge:` users. The chart refuses to render with an
 empty `clusterRoles` or with the release namespace in `namespaces`.
 
-A new user's bindings appear on the agent's next sync, within the chart's
+A new user's bindings appear on the connector's next sync, within the chart's
 `sync.interval` (60 s by default); until then the API server refuses their
 requests. A user with no binding can still reach kbridge but every request is
 refused by the API server. `kb auth whoami` prints the name Kubernetes sees. Bindings
-you make by hand for `kbridge:` users still work, and the agent leaves any
+you make by hand for `kbridge:` users still work, and the connector leaves any
 binding without its label alone.
 
 #### Kubernetes audit log
 
 Requests made through kbridge appear in the API server audit log with:
 
-- `user.username`: the agent's ServiceAccount,
-  `system:serviceaccount:kbridge:kbridge-agent` with the quick start's names;
+- `user.username`: the connector's ServiceAccount,
+  `system:serviceaccount:kbridge:kbridge-connector` with the quick start's names;
 - `impersonatedUser.username`: `kbridge:<email>`, the user RBAC was evaluated for;
 - `impersonatedUser.extra.kbridge-request-id`: the id the control plane gave the
   command, stream or port-forward session.
@@ -453,14 +453,14 @@ match it to the Kubernetes audit event by email, cluster and time.
 
 - **A compromised control plane can bind the ceiling roles to anyone** in any
   namespace that is not protected: it decides who holds which role, and it
-  can name any `kbridge:` user and send commands as that user. The agent only
+  can name any `kbridge:` user and send commands as that user. The connector only
   checks the shape of each binding (name, namespace, `kbridge:` users), and
   `accessCeiling` caps what can be bound. The ceiling scopes what kbridge may
   hand out in a cluster; it is not a boundary against a compromised control
   plane: once any user is bound to `cluster-admin` through kbridge, a
   compromised control plane can act as that user by impersonation.
-- **A stolen agent token can impersonate any user name.** Kubernetes cannot
-  limit `users impersonate` to the `kbridge:` prefix, so the agent's
+- **A stolen connector token can impersonate any user name.** Kubernetes cannot
+  limit `users impersonate` to the `kbridge:` prefix, so the connector's
   credential reaches every binding whose subject is a `User`, `kbridge:` or
   not. Bind people outside kbridge by group.
 - **`edit` lets users run pods as that namespace's ServiceAccounts**, and so
@@ -469,17 +469,17 @@ match it to the Kubernetes audit event by email, cluster and time.
   does not refuse. Grant `edit` only where the namespace's ServiceAccounts
   hold no more than the user should.
 - **Cluster-wide `edit` or `admin` bindings are not checked for Pod
-  Security.** The agent refuses a namespaced binding to a role that can create
+  Security.** The connector refuses a namespaced binding to a role that can create
   pods unless the namespace enforces `baseline` or `restricted`, but a
   ClusterRoleBinding (`clusterWide: true`) reaches every namespace, including
   ones that enforce nothing. A user who can create a `hostPath` pod in an
-  unguarded namespace can read any token on that node, the agent's included.
+  unguarded namespace can read any token on that node, the connector's included.
   Enforce Pod Security cluster-wide (an `AdmissionConfiguration` with
   `defaults.enforce: baseline`), or do not use `clusterWide` for roles that
   can create pods.
 - **Lowering `accessCeiling` does not remove existing bindings.** Lowering
   the ceiling, or adding a namespace to `protectedNamespaces`, stops new
-  bindings, but those the agent already made stay in place: the agent does
+  bindings, but those the connector already made stay in place: the connector does
   not delete them, and loses the right to once its write access is narrowed.
   `kb admin rbac status` may even show `in sync` while a binding above the new
   ceiling is still there. After lowering it, delete kbridge's bindings by hand
@@ -490,15 +490,15 @@ match it to the Kubernetes audit event by email, cluster and time.
   kubectl delete rolebindings -A -l app.kubernetes.io/managed-by=kbridge
   ```
 
-  The agent recreates what the new ceiling still allows on its next sync, and
+  The connector recreates what the new ceiling still allows on its next sync, and
   `kb admin rbac status` reports the rest. A fix is planned.
-- **kubectl runs as the agent's uid.** The connection and file flag checks are
-  what keep a command from reading the agent's token file. Running kubectl
+- **kubectl runs as the connector's uid.** The connection and file flag checks are
+  what keep a command from reading the connector's token file. Running kubectl
   under a second uid is the planned fix.
 - **kbridge's own audit log is editable** by whoever can reach the control
   plane's host or database. The Kubernetes audit log records the same
   requests under `impersonatedUser`.
-- **Per-call agent authentication is the agent id issued at registration.**
+- **Per-call connector authentication is the connector id issued at registration.**
   Mutual TLS is planned before a stable release.
 
 ### What the platform enforces
@@ -536,13 +536,13 @@ balancer Service, an ingress controller or another proxy the control plane
 usually sees the node's or the proxy's address, not the user's (it does not
 trust `X-Forwarded-For`), so the limit is effectively per email.
 
-#### Agent tokens hashed with HMAC + pepper
+#### Connector tokens hashed with HMAC + pepper
 
-Agent tokens are stored only as an HMAC-SHA256 digest keyed by `token_pepper`
+Connector tokens are stored only as an HMAC-SHA256 digest keyed by `token_pepper`
 (falling back to `jwt_secret` when `token_pepper` is not set). The plaintext
 token is shown exactly once at creation and never stored. A stolen database
 cannot be used to verify or forge tokens without the pepper. See
-[Agent-token rotation](operations.md#agent-token-rotation) for the rotation
+[Connector-token rotation](operations.md#connector-token-rotation) for the rotation
 procedure.
 
 #### Audit log of every command

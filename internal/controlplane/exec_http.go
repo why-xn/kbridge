@@ -7,12 +7,12 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/why-xn/kbridge/api/proto/agentpb"
+	"github.com/why-xn/kbridge/api/proto/connectorpb"
 	"github.com/why-xn/kbridge/internal/execframe"
 )
 
 // runExecBridge relays an interactive session between the CLI (upstream frames
-// in, downstream frames out) and the agent (via the SessionManager). It is
+// in, downstream frames out) and the connector (via the SessionManager). It is
 // transport-agnostic so it can be unit-tested over pipes.
 //
 // It returns (exitCode, errMsg) from the session so the caller does not need
@@ -58,7 +58,7 @@ func runExecBridge(ctx context.Context, upstream io.Reader, downstream io.Writer
 				return code, errMsg
 			}
 			ft := execframe.Stdout
-			if chunk.Type == agentpb.OutputType_OUTPUT_TYPE_STDERR {
+			if chunk.Type == connectorpb.OutputType_OUTPUT_TYPE_STDERR {
 				ft = execframe.Stderr
 			}
 			_ = execframe.Encode(downstream, ft, chunk.Data)
@@ -116,20 +116,20 @@ func (s *HTTPServer) handleExecAttach(c *gin.Context) {
 
 	args := buildExecArgs(pod, container, command, tty)
 	req := ExecRequest{Command: args, Namespace: namespace, Reason: c.Query("reason")}
-	agent, ok := s.connectedAgent(c, clusterName, req)
+	connector, ok := s.connectedConnector(c, clusterName, req)
 	if !ok {
 		return
 	}
-	if !requireImpersonation(c, agent) || !s.authorizeExec(c, clusterName, &req) {
+	if !requireImpersonation(c, connector) || !s.authorizeExec(c, clusterName, &req) {
 		return // 503/403 + denied audit already written
 	}
 
 	var sess *Session
 	var err error
 	if tty {
-		sess, err = s.sessions.StartInteractive(agent.ID, req.User, args, namespace, clampDim(rows), clampDim(cols))
+		sess, err = s.sessions.StartInteractive(connector.ID, req.User, args, namespace, clampDim(rows), clampDim(cols))
 	} else {
-		sess, err = s.sessions.StartWithStdin(agent.ID, req.User, args, namespace)
+		sess, err = s.sessions.StartWithStdin(connector.ID, req.User, args, namespace)
 	}
 	if err != nil {
 		if err == ErrTooManyStreams {

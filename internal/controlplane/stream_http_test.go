@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/why-xn/kbridge/api/proto/agentpb"
+	"github.com/why-xn/kbridge/api/proto/connectorpb"
 	"github.com/why-xn/kbridge/internal/auth"
 )
 
@@ -16,12 +16,12 @@ func TestHandleStreamCommand_StreamsOutput(t *testing.T) {
 	store := newTestStore(t)
 	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
 	sm := NewSessionManager(10)
-	agents := NewAgentStore()
-	agents.Register(&AgentInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
+	connectors := NewConnectorStore()
+	connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
 	snd := &fakeSender{}
-	sm.RegisterAgentStream("a1", snd)
+	sm.RegisterConnectorStream("a1", snd)
 
-	srv := NewHTTPServer(agents, NewCommandQueue(), NewAuthHandlers(store, jm, time.Hour),
+	srv := NewHTTPServer(connectors, NewCommandQueue(), NewAuthHandlers(store, jm, time.Hour),
 		NewAdminHandlers(store, testPepper, nil), nil, NewAuditRecorder(store), sm, jm)
 
 	token, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
@@ -31,7 +31,7 @@ func TestHandleStreamCommand_StreamsOutput(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 
-	// Drive output via Route once the handler has sent StartStream to the agent.
+	// Drive output via Route once the handler has sent StartStream to the connector.
 	// Poll the fakeSender under its lock rather than sleeping a fixed interval.
 	go func() {
 		var sid string
@@ -46,15 +46,15 @@ func TestHandleStreamCommand_StreamsOutput(t *testing.T) {
 		if sid == "" {
 			return // handler never sent StartStream; let the HTTP request time out naturally
 		}
-		sm.Route(&agentpb.AgentStreamMessage{Msg: &agentpb.AgentStreamMessage_Output{
-			Output: &agentpb.StreamOutput{
+		sm.Route(&connectorpb.ConnectorStreamMessage{Msg: &connectorpb.ConnectorStreamMessage_Output{
+			Output: &connectorpb.StreamOutput{
 				SessionId: sid,
-				Type:      agentpb.OutputType_OUTPUT_TYPE_STDOUT,
+				Type:      connectorpb.OutputType_OUTPUT_TYPE_STDOUT,
 				Data:      []byte("line-1\n"),
 			},
 		}})
-		sm.Route(&agentpb.AgentStreamMessage{Msg: &agentpb.AgentStreamMessage_Exit{
-			Exit: &agentpb.StreamExit{SessionId: sid, ExitCode: 0},
+		sm.Route(&connectorpb.ConnectorStreamMessage{Msg: &connectorpb.ConnectorStreamMessage_Exit{
+			Exit: &connectorpb.StreamExit{SessionId: sid, ExitCode: 0},
 		}})
 	}()
 
@@ -67,12 +67,12 @@ func TestHandleStreamCommand_StreamsOutput(t *testing.T) {
 	}
 }
 
-func TestHandleStreamCommand_NoAgentStream(t *testing.T) {
+func TestHandleStreamCommand_NoConnectorStream(t *testing.T) {
 	store := newTestStore(t)
 	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
-	agents := NewAgentStore()
-	agents.Register(&AgentInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}}) // connected but no OpenStream
-	srv := NewHTTPServer(agents, NewCommandQueue(), NewAuthHandlers(store, jm, time.Hour),
+	connectors := NewConnectorStore()
+	connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}}) // connected but no OpenStream
+	srv := NewHTTPServer(connectors, NewCommandQueue(), NewAuthHandlers(store, jm, time.Hour),
 		NewAdminHandlers(store, testPepper, nil), nil, NewAuditRecorder(store), NewSessionManager(10), jm)
 
 	token, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})

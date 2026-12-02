@@ -23,12 +23,12 @@ type Store interface {
 	UpdateCluster(ctx context.Context, cluster *Cluster) error
 	DeleteCluster(ctx context.Context, id string) error
 
-	// Agent Tokens
-	CreateAgentToken(ctx context.Context, token *AgentToken) error
-	GetAgentTokenByHash(ctx context.Context, tokenHash string) (*AgentToken, error)
-	ListAgentTokensByCluster(ctx context.Context, clusterID string) ([]*AgentToken, error)
-	RevokeAgentToken(ctx context.Context, id string) error
-	TouchAgentToken(ctx context.Context, id string, usedAt time.Time) error
+	// Connector Tokens
+	CreateConnectorToken(ctx context.Context, token *ConnectorToken) error
+	GetConnectorTokenByHash(ctx context.Context, tokenHash string) (*ConnectorToken, error)
+	ListConnectorTokensByCluster(ctx context.Context, clusterID string) ([]*ConnectorToken, error)
+	RevokeConnectorToken(ctx context.Context, id string) error
+	TouchConnectorToken(ctx context.Context, id string, usedAt time.Time) error
 
 	// Refresh Tokens
 	CreateRefreshToken(ctx context.Context, rt *RefreshToken) error

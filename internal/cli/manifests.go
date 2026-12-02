@@ -68,10 +68,10 @@ func splitFilenameFlags(args []string) (rest []string, sources []manifestSource)
 	return rest, sources
 }
 
-// localManifests makes local -f inputs work against a remote agent: kubectl
-// runs on the agent, which cannot see the user's files or terminal. Every local
+// localManifests makes local -f inputs work against a remote connector: kubectl
+// runs on the connector, which cannot see the user's files or terminal. Every local
 // file, directory and "-" is read here and sent as stdin behind a single
-// "-f -"; http(s) URLs are fetched here too, since the agent fetches nothing.
+// "-f -"; http(s) URLs are fetched here too, since the connector fetches nothing.
 // It returns ok=false when there is nothing to send.
 func localManifests(args []string, stdin io.Reader) (newArgs []string, body []byte, ok bool, err error) {
 	if err := rejectKustomize(args); err != nil {
@@ -197,7 +197,7 @@ func fetchManifest(url string) ([]byte, error) {
 	return data, nil
 }
 
-// rejectKustomize fails fast for any -k: kustomize would run on the agent,
+// rejectKustomize fails fast for any -k: kustomize would run on the connector,
 // which can neither see local directories nor fetch remote bases.
 func rejectKustomize(args []string) error {
 	for i, a := range args {

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/why-xn/kbridge/api/proto/agentpb"
+	"github.com/why-xn/kbridge/api/proto/connectorpb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -59,7 +59,7 @@ func TestGRPCServer_TLSHandshake(t *testing.T) {
 
 	store := newTestStore(t)
 	seedClusterToken(t, store, "edge", "tls-token", nil)
-	srvImpl := NewGRPCServer(NewAgentStore(), NewCommandQueue(), NewAgentAuthenticator(store, testPepper), NewSessionManager(10))
+	srvImpl := NewGRPCServer(NewConnectorStore(), NewCommandQueue(), NewConnectorAuthenticator(store, testPepper), NewSessionManager(10))
 
 	opts, err := grpcServerOptions(TLSConfig{Enabled: true, CertFile: certFile, KeyFile: keyFile})
 	if err != nil {
@@ -89,8 +89,8 @@ func TestGRPCServer_TLSHandshake(t *testing.T) {
 	}
 	defer conn.Close()
 
-	resp, err := agentpb.NewAgentServiceClient(conn).Register(ctx, &agentpb.RegisterRequest{
-		AgentToken: "tls-token", ClusterName: "edge",
+	resp, err := connectorpb.NewConnectorServiceClient(conn).Register(ctx, &connectorpb.RegisterRequest{
+		ConnectorToken: "tls-token", ClusterName: "edge",
 	})
 	if err != nil || !resp.Success {
 		t.Fatalf("register over TLS failed: err=%v resp=%+v", err, resp)

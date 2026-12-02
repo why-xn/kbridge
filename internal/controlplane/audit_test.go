@@ -109,9 +109,9 @@ roles:
         resources: ["*"]
         verbs: ["get"]
 `)
-	agents := NewAgentStore()
-	agents.Register(&AgentInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
-	srv := NewHTTPServer(agents, NewCommandQueue(),
+	connectors := NewConnectorStore()
+	connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
+	srv := NewHTTPServer(connectors, NewCommandQueue(),
 		NewAuthHandlers(store, jm, time.Hour), NewAdminHandlers(store, testPepper, nil), eng, NewAuditRecorder(store), nil, jm)
 
 	// The audited user must exist (audit_logs.user_id FK -> users.id).
@@ -133,22 +133,22 @@ roles:
 	}
 }
 
-// A command refused because the cluster's agent is gone is still an attempt,
+// A command refused because the cluster's connector is gone is still an attempt,
 // so it is audited as failed with no exit code.
 func TestExecHandler_RecordsDisconnectedAudit(t *testing.T) {
-	register := func(a *AgentStore) {
-		a.Register(&AgentInfo{ID: "a1", ClusterName: "prod", TokenID: "tok-1", Capabilities: []string{capImpersonation}})
+	register := func(a *ConnectorStore) {
+		a.Register(&ConnectorInfo{ID: "a1", ClusterName: "prod", TokenID: "tok-1", Capabilities: []string{capImpersonation}})
 	}
 	tests := []struct {
 		name  string
-		setup func(*AgentStore, *SQLiteStore)
+		setup func(*ConnectorStore, *SQLiteStore)
 	}{
-		{"agent disconnected", func(a *AgentStore, _ *SQLiteStore) { register(a); a.MarkAgentDisconnected("a1") }},
-		{"agent token revoked", func(a *AgentStore, _ *SQLiteStore) { register(a); a.DropByToken("tok-1") }},
-		// A token was issued but no agent registered yet, or the control plane
+		{"connector disconnected", func(a *ConnectorStore, _ *SQLiteStore) { register(a); a.MarkConnectorDisconnected("a1") }},
+		{"connector token revoked", func(a *ConnectorStore, _ *SQLiteStore) { register(a); a.DropByToken("tok-1") }},
+		// A token was issued but no connector registered yet, or the control plane
 		// restarted: the cluster is known, so it is disconnected, not unknown.
-		{"known cluster, no agent", func(_ *AgentStore, db *SQLiteStore) {
-			if err := db.CreateCluster(context.Background(), &Cluster{Name: "prod", Status: AgentStatusDisconnected}); err != nil {
+		{"known cluster, no connector", func(_ *ConnectorStore, db *SQLiteStore) {
+			if err := db.CreateCluster(context.Background(), &Cluster{Name: "prod", Status: ConnectorStatusDisconnected}); err != nil {
 				t.Fatalf("seed cluster: %v", err)
 			}
 		}},
@@ -157,9 +157,9 @@ func TestExecHandler_RecordsDisconnectedAudit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			store := newTestStore(t)
 			jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
-			agents := NewAgentStore()
-			tt.setup(agents, store)
-			srv := NewHTTPServer(agents, NewCommandQueue(),
+			connectors := NewConnectorStore()
+			tt.setup(connectors, store)
+			srv := NewHTTPServer(connectors, NewCommandQueue(),
 				NewAuthHandlers(store, jm, time.Hour), NewAdminHandlers(store, testPepper, nil), nil, NewAuditRecorder(store), nil, jm)
 			user := &User{Email: "dev@x.com", Name: "Dev", PasswordHash: "h", IsActive: true}
 			if err := store.CreateUser(context.Background(), user); err != nil {
@@ -175,7 +175,7 @@ func TestExecHandler_RecordsDisconnectedAudit(t *testing.T) {
 				t.Fatalf("want 1 audit entry, got %d", total)
 			}
 			got := logs[0]
-			if got.Status != AuditStatusFailed || got.ErrorMessage != "agent is disconnected" || got.ExitCode != nil ||
+			if got.Status != AuditStatusFailed || got.ErrorMessage != "connector is disconnected" || got.ExitCode != nil ||
 				got.Command != "get pods" || got.UserEmail != "dev@x.com" || got.ClusterName != "prod" {
 				t.Errorf("unexpected audit entry: %+v", got)
 			}
@@ -212,10 +212,10 @@ roles:
 			if tt.policy {
 				eng = engineFor(t, denyAll)
 			}
-			agents := NewAgentStore()
-			agents.Register(&AgentInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
+			connectors := NewConnectorStore()
+			connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
 			queue := NewCommandQueue()
-			srv := NewHTTPServer(agents, queue, NewAuthHandlers(store, jm, time.Hour),
+			srv := NewHTTPServer(connectors, queue, NewAuthHandlers(store, jm, time.Hour),
 				NewAdminHandlers(store, testPepper, nil), eng, NewAuditRecorder(store), NewSessionManager(10), jm)
 			user := &User{Email: "dev@x.com", Name: "Dev", PasswordHash: "h", IsActive: true}
 			if err := store.CreateUser(context.Background(), user); err != nil {
@@ -241,7 +241,7 @@ roles:
 			if total != 1 || logs[0].Status != AuditStatusDenied {
 				t.Errorf("want 1 denied audit row, got %d: %+v", total, logs)
 			}
-			if n := len(queue.GetPendingForAgent("a1")); n != 0 {
+			if n := len(queue.GetPendingForConnector("a1")); n != 0 {
 				t.Errorf("want nothing enqueued, got %d", n)
 			}
 		})
@@ -262,9 +262,9 @@ roles:
         resources: ["*"]
         verbs: ["get"]
 `)
-	agents := NewAgentStore()
-	agents.Register(&AgentInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
-	srv := NewHTTPServer(agents, NewCommandQueue(),
+	connectors := NewConnectorStore()
+	connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
+	srv := NewHTTPServer(connectors, NewCommandQueue(),
 		NewAuthHandlers(store, jm, time.Hour), NewAdminHandlers(store, testPepper, nil), eng, NewAuditRecorder(store), nil, jm)
 	user := &User{Email: "dev@x.com", Name: "Dev", PasswordHash: "h", IsActive: true}
 	if err := store.CreateUser(context.Background(), user); err != nil {
@@ -316,7 +316,7 @@ roles:
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			body, _ := json.Marshal(ExecRequest{Command: tt.command, Namespace: tt.namespace, Stdin: tt.manifest, Timeout: 1})
-			// No agent answers: an allowed command would wait out the timeout grace.
+			// No connector answers: an allowed command would wait out the timeout grace.
 			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 			defer cancel()
 			req, _ := http.NewRequestWithContext(ctx, "POST", "/api/v1/clusters/prod/exec", bytes.NewReader(body))

@@ -1,7 +1,7 @@
 # Production Install
 
 This guide covers a hardened, multi-cluster kbridge deployment: the control plane
-on a management cluster, one or more agents in target clusters, and the `kb` CLI
+on a management cluster, one or more connectors in target clusters, and the `kb` CLI
 on operator workstations.
 
 ## What you will have at the end
@@ -9,13 +9,13 @@ on operator workstations.
 ```text
 users: kb, browser ─── HTTPS ─── control-plane.example.com:443  ────┐
                                                                     ├── LoadBalancer Service ── control plane
-agents in target clusters ─ gRPC ─ control-plane.example.com:9090 ──┘
+connectors in target clusters ─ gRPC ─ control-plane.example.com:9090 ──┘
 ```
 
 The control plane runs in the management cluster, in the namespace `kbridge`,
 and one `LoadBalancer` Service there carries both ports. It serves TLS itself
 on both with one certificate (from cert-manager in this guide) and reads its
-secrets from a Kubernetes Secret. Each target cluster runs an agent that dials
+secrets from a Kubernetes Secret. Each target cluster runs a connector that dials
 out to port 9090; nothing dials into a target cluster.
 
 ### Placeholders to replace
@@ -25,18 +25,18 @@ everywhere it appears:
 
 | Placeholder | Replace with | Used in |
 |---|---|---|
-| `control-plane.example.com` | The DNS name users and agents reach the control plane at | §3a `dnsNames`; §3c DNS record and health check; §4 and §7 `controlPlane.url`; §6 `kb login` |
+| `control-plane.example.com` | The DNS name users and connectors reach the control plane at | §3a `dnsNames`; §3c DNS record and health check; §4 and §7 `controlPlane.url`; §6 `kb login` |
 | `letsencrypt-dns` | Your cert-manager `ClusterIssuer` (DNS-01 or private CA) | §3a |
 | `admin@example.com` | The email of the admin account the chart seeds | §3b `auth.adminEmail` and the policy's binding; §6 `kb login` |
 | `<EXTERNAL-IP>` | The external IP of the §3c Service | §7 `networkPolicy.controlPlaneTo`; [Moving from an HTTP Ingress](#moving-from-an-http-ingress) step 5 |
 | `prod-us-east` | The target cluster's name in kbridge (here also its kubectl context) | §6 `--cluster` and `kubectl config use-context`; §7 `cluster.name`; §8 |
 | `management` | The management cluster's kubectl context | §8 |
 | `ca.crt`, `/path/to/ca.crt` | Your private CA's certificate; not needed with a public CA | §3c health check; §5b; §6 `SSL_CERT_FILE`; §7 `controlPlane.tls.caCert` |
-| `kbat_xxxxxxxxxxxxxxxxxxxx` | The agent token §6 prints | §6 the agent's Secret |
+| `kbc_xxxxxxxxxxxxxxxxxxxx` | The connector token §6 prints | §6 the connector's Secret |
 
 The namespace `kbridge`, the release names and the Secret names
 (`kbridge-control-plane-secrets`, `kbridge-control-plane-tls`,
-`kbridge-agent-secrets`) can stay as they are; if you change one, change it
+`kbridge-connector-secrets`) can stay as they are; if you change one, change it
 in every command.
 
 ## 1. Prerequisites
@@ -45,8 +45,8 @@ in every command.
 |---|---|
 | Helm 3.8+ | OCI registry support (`helm pull oci://…`) |
 | Two or more Kubernetes clusters | one for control plane, one per managed cluster |
-| A DNS name for control plane | e.g. `control-plane.example.com`; users and agents both use it |
-| `LoadBalancer` Services in the management cluster | users and agents reach the control plane through one L4 load balancer (§3). An HTTP Ingress does not work for this; see [Why not an HTTP Ingress](#why-not-an-http-ingress) |
+| A DNS name for control plane | e.g. `control-plane.example.com`; users and connectors both use it |
+| `LoadBalancer` Services in the management cluster | users and connectors reach the control plane through one L4 load balancer (§3). An HTTP Ingress does not work for this; see [Why not an HTTP Ingress](#why-not-an-http-ingress) |
 | cert-manager (recommended) | with a DNS-01 or private CA issuer (§3a), or a pre-existing `kubernetes.io/tls` Secret |
 | `kubectl` configured for each cluster | context switching between clusters |
 | `kb` CLI | `make build` or download from releases |
@@ -74,7 +74,7 @@ kubectl -n kbridge create secret generic kbridge-control-plane-secrets \
 ## 3. Install the Control Plane
 
 The control plane serves TLS itself, and one `LoadBalancer` Service carries
-both of its ports: HTTPS for users and the console, gRPC on 9090 for agents.
+both of its ports: HTTPS for users and the console, gRPC on 9090 for connectors.
 
 ### Why not an HTTP Ingress
 
@@ -91,8 +91,8 @@ passthrough instead ([note below](#behind-ingress-nginx-tls-passthrough)).
 
 ### 3a. Issue the control plane's certificate
 
-Its `dnsNames` must include every host users put in `kb login` and agents put
-in `controlPlane.url`; add `kbridge-control-plane.kbridge.svc` too if an agent
+Its `dnsNames` must include every host users put in `kb login` and connectors put
+in `controlPlane.url`; add `kbridge-control-plane.kbridge.svc` too if a connector
 runs in this cluster:
 
 ```yaml
@@ -222,7 +222,7 @@ kubectl -n kbridge get svc kbridge-control-plane-lb -w
 
 Point `control-plane.example.com` at the external IP. Users run
 `kb login` against `https://control-plane.example.com`, the console is at
-`https://control-plane.example.com/`, and agents set `controlPlane.url` to
+`https://control-plane.example.com/`, and connectors set `controlPlane.url` to
 `control-plane.example.com:9090`.
 
 Verify control plane is up:
@@ -246,7 +246,7 @@ If you installed from an earlier version of this guide, with an Ingress that
 ends TLS:
 
 1. **Issue the control plane's own certificate** for every host name users
-   and agents dial (§3a). If the old Ingress has a
+   and connectors dial (§3a). If the old Ingress has a
    `cert-manager.io/cluster-issuer` annotation, cert-manager owns
    `kbridge-control-plane-tls` through it: it undoes §3a and deletes the
    Certificate together with the Ingress, so the Secret is never renewed.
@@ -271,21 +271,21 @@ ends TLS:
 
 4. **Users** keep their `https://` URL. If the certificate's CA changed, they
    need the new CA (`SSL_CERT_FILE`).
-5. **Agents**: the control plane now serves TLS on 9090 with this
-   certificate. Upgrade each agent with TLS on and the CA. If it moves to a
+5. **Connectors**: the control plane now serves TLS on 9090 with this
+   certificate. Upgrade each connector with TLS on and the CA. If it moves to a
    new address, also change its URL and its NetworkPolicy peer:
 
    ```bash
-   helm get values kbridge-agent -n kbridge -o yaml > agent-values.yaml
-   helm upgrade kbridge-agent oci://ghcr.io/why-xn/charts/kbridge-agent \
-     -n kbridge --version 0.3.1-alpha.1 -f agent-values.yaml \
+   helm get values kbridge-connector -n kbridge -o yaml > connector-values.yaml
+   helm upgrade kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
+     -n kbridge --version 0.3.1-alpha.1 -f connector-values.yaml \
      --set controlPlane.url=control-plane.example.com:9090 \
      --set controlPlane.tls.enabled=true --set controlPlane.tls.caCert="$(cat ca.crt)" \
      --set 'networkPolicy.controlPlaneTo[0].ipBlock.cidr=<EXTERNAL-IP>/32'
-   rm agent-values.yaml
+   rm connector-values.yaml
    ```
 
-   The saved values keep the rest of the agent's install (not
+   The saved values keep the rest of the connector's install (not
    `--reuse-values`: see [Helm upgrade](operations.md#helm-upgrade)).
 
 ### Behind ingress-nginx: TLS passthrough
@@ -308,18 +308,18 @@ ingress:
 The control plane presents `kbridge-control-plane-tls` from §3a, so the
 Ingress needs no `tls:` list and no cert-manager annotation. Point
 `control-plane.example.com` at the ingress controller. Passthrough carries
-only HTTPS: agents still need 9090, either through the controller's
+only HTTPS: connectors still need 9090, either through the controller's
 `tcp-services` ConfigMap (§4) or through §3c's Service without its `https`
 port, under a second name that is also in the certificate's `dnsNames`.
 
 Every ingress-nginx reload (any Ingress change in the cluster) closes the
 connections through it after its `worker-shutdown-timeout` (240 s by default):
-open shells end and agents reconnect.
+open shells end and connectors reconnect.
 
-## 4. Agents in Other Clusters
+## 4. Connectors in Other Clusters
 
-Agents dial gRPC on port 9090 and need HTTP/2 end to end, so never route 9090
-through an HTTP Ingress. §3c already exposes it: agents set
+Connectors dial gRPC on port 9090 and need HTTP/2 end to end, so never route 9090
+through an HTTP Ingress. §3c already exposes it: connectors set
 `controlPlane.url` to `control-plane.example.com:9090`.
 
 With the ingress-nginx passthrough setup instead, the controller can carry
@@ -360,7 +360,7 @@ kubectl -n ingress-nginx patch deploy ingress-nginx-controller --type=json \
   -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--tcp-services-configmap=ingress-nginx/tcp-services"}]'
 ```
 
-Agents point `controlPlane.url` at the nginx LB host on port 9090, which must
+Connectors point `controlPlane.url` at the nginx LB host on port 9090, which must
 be one of the certificate's `dnsNames`.
 
 ## 5. TLS End-to-End
@@ -375,10 +375,10 @@ The control plane reads the certificate only when it starts, so restart it
 after cert-manager reissues or renews the Secret; see
 [Certificate renewal](operations.md#certificate-renewal).
 
-### 5b. Configure the agent chart for TLS
+### 5b. Configure the connector chart for TLS
 
-The agent's TLS values are `controlPlane.tls.enabled`, `controlPlane.tls.caCert`
-and `controlPlane.tls.insecure`; [configuration.md](configuration.md#agent-agentyaml)
+The connector's TLS values are `controlPlane.tls.enabled`, `controlPlane.tls.caCert`
+and `controlPlane.tls.insecure`; [configuration.md](configuration.md#connector-connectoryaml)
 lists their defaults.
 
 For a public cert (Let's Encrypt / DigiCert) the system CA bundle is sufficient;
@@ -396,9 +396,9 @@ For a private CA, embed the PEM in the value:
 ```
 
 Never set `controlPlane.tls.insecure=true` in production — it disables certificate
-verification and exposes agent tokens to interception.
+verification and exposes connector tokens to interception.
 
-## 6. Bootstrap: Create an Agent Token
+## 6. Bootstrap: Create a Connector Token
 
 Log in as the admin user that was seeded from the `admin_password` secret:
 
@@ -419,10 +419,10 @@ file to your users (see
 Create a token for the first target cluster:
 
 ```bash
-kb admin agent-tokens create --cluster prod-us-east
-# Agent token for cluster "prod-us-east" created.
+kb admin connector-tokens create --cluster prod-us-east
+# Connector token for cluster "prod-us-east" created.
 #
-#   kbat_xxxxxxxxxxxxxxxxxxxx
+#   kbc_xxxxxxxxxxxxxxxxxxxx
 #
 # Store it now — it cannot be retrieved again. ...
 ```
@@ -437,21 +437,21 @@ kubectl config use-context prod-us-east
 kubectl create namespace kbridge
 kubectl label namespace kbridge pod-security.kubernetes.io/enforce=restricted
 
-kubectl create secret generic kbridge-agent-secrets -n kbridge \
-  --from-literal=token="kbat_xxxxxxxxxxxxxxxxxxxx"
+kubectl create secret generic kbridge-connector-secrets -n kbridge \
+  --from-literal=token="kbc_xxxxxxxxxxxxxxxxxxxx"
 ```
 
-The agent chart expects the Secret to contain a key named `token` and mounts it
-at `/etc/kbridge-token/token`, passing it via `KBRIDGE_AGENT_TOKEN_FILE`.
+The connector chart expects the Secret to contain a key named `token` and mounts it
+at `/etc/kbridge-token/token`, passing it via `KBRIDGE_CONNECTOR_TOKEN_FILE`.
 
-## 7. Install the Agent Chart in the Target Cluster
+## 7. Install the Connector Chart in the Target Cluster
 
 ```bash
 # Still in the target cluster context
-helm install kbridge-agent oci://ghcr.io/why-xn/charts/kbridge-agent \
+helm install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
   -n kbridge --version 0.3.1-alpha.1 \
   --set controlPlane.url=control-plane.example.com:9090 \
-  --set controlPlane.existingSecret=kbridge-agent-secrets \
+  --set controlPlane.existingSecret=kbridge-connector-secrets \
   --set controlPlane.tls.enabled=true \
   --set cluster.name=prod-us-east \
   --set networkPolicy.enabled=true \
@@ -460,19 +460,19 @@ helm install kbridge-agent oci://ghcr.io/why-xn/charts/kbridge-agent \
 ```
 
 `<EXTERNAL-IP>` is the external IP of the §3c Service (with the ingress-nginx
-passthrough setup: of the Service agents reach on 9090, the controller's with
+passthrough setup: of the Service connectors reach on 9090, the controller's with
 `tcp-services`, or §3c's). If the Service shows a host name instead of an IP,
 as some clouds do, use each address behind it (`dig +short <hostname>`) as its
 own peer (`--set 'networkPolicy.controlPlaneTo[1].ipBlock.cidr=<second-IP>/32'`),
 or leave `networkPolicy` off where those addresses can change.
 
-The agent's ServiceAccount token is not mounted at the default path; the chart
+The connector's ServiceAccount token is not mounted at the default path; the chart
 projects it with the cluster CA and namespace at `/var/run/kbridge/sa`
-(`defaultMode: 0400`, readable only by the agent user through `fsGroup: 10001`,
+(`defaultMode: 0400`, readable only by the connector user through `fsGroup: 10001`,
 rotated every `serviceAccountToken.expirationSeconds`, default 600). kubectl
-itself runs with no credential and reaches the cluster only through the agent.
+itself runs with no credential and reaches the cluster only through the connector.
 
-The NetworkPolicy limits the agent's egress to the API server
+The NetworkPolicy limits the connector's egress to the API server
 (`networkPolicy.apiServerCIDRs` on `networkPolicy.apiServerPorts`, default
 443 and 6443), the control plane (`networkPolicy.controlPlaneTo`, a
 NetworkPolicyPeer list, on `networkPolicy.controlPlanePort`, default 9090) and
@@ -482,17 +482,17 @@ NetworkPolicy.
 
 The release namespace is always protected: users cannot run commands in it
 through kbridge. If the control plane also runs in this cluster, install the
-agent in the control plane's namespace (`kbridge`), or protect that namespace
+connector in the control plane's namespace (`kbridge`), or protect that namespace
 too: `--set 'protectedNamespaces={<control-plane-namespace>}'`.
 
 Label each namespace where kbridge will grant `edit`:
 `kubectl label ns <ns> pod-security.kubernetes.io/enforce=baseline`. Without
-it the agent refuses the binding and `kb admin rbac status` shows the fix.
+it the connector refuses the binding and `kb admin rbac status` shows the fix.
 
 For a private CA add `--set controlPlane.tls.caCert="$(cat ca.crt)"`.
 
 Every command runs as `kbridge:<email>`, and Kubernetes RBAC bound to that
-user decides what it may do. The agent creates those bindings from the
+user decides what it may do. The connector creates those bindings from the
 policy's `clusterAccess`, up to the chart's `accessCeiling` (default: `view`,
 `edit` and `cluster-admin`, ClusterRoleBindings allowed; the default policy maps
 `admin` to `cluster-admin` and `viewer` to `view`). To limit what any kbridge
@@ -519,20 +519,20 @@ kb clusters use prod-us-east
 kb get nodes
 ```
 
-The `connected` status confirms the agent has registered and its heartbeat is
+The `connected` status confirms the connector has registered and its heartbeat is
 current. If the status is `disconnected`, check:
 
-1. Agent pod logs: `kubectl -n kbridge logs deployment/kbridge-agent` (in target cluster).
+1. Connector pod logs: `kubectl -n kbridge logs deployment/kbridge-connector` (in target cluster).
 2. `controlPlane.url` — must be reachable from inside the target cluster on port 9090.
 3. TLS — if `controlPlane.tls.insecure` was not set and the cert is self-signed,
    provide the CA via `controlPlane.tls.caCert`.
-4. Token — `KBRIDGE_AGENT_TOKEN_FILE` must resolve to a valid, non-revoked token.
+4. Token — `KBRIDGE_CONNECTOR_TOKEN_FILE` must resolve to a valid, non-revoked token.
 5. Certificate name — the host in `controlPlane.url` must be one of the control
    plane certificate's names. A mismatch logs only `dialing control plane:
    context deadline exceeded`; check with
    `openssl s_client -connect <host>:9090 -servername <host> -verify_hostname <host>`.
 6. NetworkPolicy — with `networkPolicy.enabled=true`, `controlPlaneTo` must
-   contain the address the agent dials and `controlPlanePort` the port. The
+   contain the address the connector dials and `controlPlanePort` the port. The
    failure looks the same as 5; upgrade once with
    `--set networkPolicy.enabled=false` to rule it out.
 

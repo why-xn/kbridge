@@ -53,22 +53,22 @@ const MaxExecTimeout = 5 * time.Minute
 
 // HTTPServer handles REST API requests from CLI clients.
 type HTTPServer struct {
-	router        *gin.Engine
-	agentStore    *AgentStore
-	commandQueue  *CommandQueue
-	authHandlers  *AuthHandlers
-	adminHandlers *AdminHandlers
-	grantHandlers *GrantHandlers
-	grants        *GrantService
-	policy        *PolicyEngine
-	audit         *AuditRecorder
-	sessions      *SessionManager
-	jwtManager    *auth.JWTManager
-	loginLimiter  *loginLimiter
+	router         *gin.Engine
+	connectorStore *ConnectorStore
+	commandQueue   *CommandQueue
+	authHandlers   *AuthHandlers
+	adminHandlers  *AdminHandlers
+	grantHandlers  *GrantHandlers
+	grants         *GrantService
+	policy         *PolicyEngine
+	audit          *AuditRecorder
+	sessions       *SessionManager
+	jwtManager     *auth.JWTManager
+	loginLimiter   *loginLimiter
 }
 
 // NewHTTPServer creates a new HTTP server with configured routes.
-func NewHTTPServer(agentStore *AgentStore, cmdQueue *CommandQueue, ah *AuthHandlers, adminH *AdminHandlers, policy *PolicyEngine, audit *AuditRecorder, sessions *SessionManager, jm *auth.JWTManager, opts ...HTTPOption) *HTTPServer {
+func NewHTTPServer(connectorStore *ConnectorStore, cmdQueue *CommandQueue, ah *AuthHandlers, adminH *AdminHandlers, policy *PolicyEngine, audit *AuditRecorder, sessions *SessionManager, jm *auth.JWTManager, opts ...HTTPOption) *HTTPServer {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	// Disable Gin's default trusted-proxy behaviour so c.ClientIP() returns the
@@ -78,16 +78,16 @@ func NewHTTPServer(agentStore *AgentStore, cmdQueue *CommandQueue, ah *AuthHandl
 	router.Use(accessLogMiddleware())
 
 	s := &HTTPServer{
-		router:        router,
-		agentStore:    agentStore,
-		commandQueue:  cmdQueue,
-		authHandlers:  ah,
-		adminHandlers: adminH,
-		policy:        policy,
-		audit:         audit,
-		sessions:      sessions,
-		jwtManager:    jm,
-		loginLimiter:  newLoginLimiter(5.0/60.0, 5),
+		router:         router,
+		connectorStore: connectorStore,
+		commandQueue:   cmdQueue,
+		authHandlers:   ah,
+		adminHandlers:  adminH,
+		policy:         policy,
+		audit:          audit,
+		sessions:       sessions,
+		jwtManager:     jm,
+		loginLimiter:   newLoginLimiter(5.0/60.0, 5),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -163,9 +163,9 @@ func (s *HTTPServer) setupRoutes() {
 			}
 			admin.Use(bodyLimitMiddleware(1 << 20))
 			{
-				admin.POST("/agent-tokens", s.adminHandlers.HandleCreateAgentToken)
-				admin.GET("/agent-tokens", s.adminHandlers.HandleListAgentTokens)
-				admin.DELETE("/agent-tokens/:id", s.adminHandlers.HandleRevokeAgentToken)
+				admin.POST("/connector-tokens", s.adminHandlers.HandleCreateConnectorToken)
+				admin.GET("/connector-tokens", s.adminHandlers.HandleListConnectorTokens)
+				admin.DELETE("/connector-tokens/:id", s.adminHandlers.HandleRevokeConnectorToken)
 
 				admin.GET("/users", s.adminHandlers.HandleListUsers)
 				admin.POST("/users", s.adminHandlers.HandleCreateUser)
@@ -214,7 +214,7 @@ func (s *HTTPServer) handleListClusters(c *gin.Context) {
 }
 
 // AdminCluster is a cluster as the admin console sees it. A disconnected
-// cluster that never connected is waiting for its agent's first registration.
+// cluster that never connected is waiting for its connector's first registration.
 type AdminCluster struct {
 	Name          string     `json:"name"`
 	Status        string     `json:"status"`
@@ -223,8 +223,8 @@ type AdminCluster struct {
 	CreatedAt     time.Time  `json:"created_at"`
 }
 
-// handleAdminClusters lists every known cluster with its agent's last
-// heartbeat and whether an agent ever connected, sorted by name.
+// handleAdminClusters lists every known cluster with its connector's last
+// heartbeat and whether a connector ever connected, sorted by name.
 func (s *HTTPServer) handleAdminClusters(c *gin.Context) {
 	ctx := c.Request.Context()
 	statuses, err := s.clusterStatuses(ctx)
@@ -243,7 +243,7 @@ func (s *HTTPServer) handleAdminClusters(c *gin.Context) {
 }
 
 // adminClusters joins each cluster's status with its persisted record and
-// its agent's last heartbeat, sorted by name.
+// its connector's last heartbeat, sorted by name.
 func (s *HTTPServer) adminClusters(statuses map[string]string, persisted []*Cluster) []AdminCluster {
 	byName := make(map[string]*Cluster, len(persisted))
 	for _, cl := range persisted {
@@ -255,8 +255,8 @@ func (s *HTTPServer) adminClusters(statuses map[string]string, persisted []*Clus
 		if cl := byName[name]; cl != nil {
 			ac.EverConnected, ac.CreatedAt = cl.LastSeenAt != nil, cl.CreatedAt
 		}
-		if agent, ok := s.agentStore.GetByClusterName(name); ok {
-			ac.LastHeartbeat = &agent.LastSeen
+		if connector, ok := s.connectorStore.GetByClusterName(name); ok {
+			ac.LastHeartbeat = &connector.LastSeen
 		}
 		clusters = append(clusters, ac)
 	}
@@ -265,8 +265,8 @@ func (s *HTTPServer) adminClusters(statuses map[string]string, persisted []*Clus
 }
 
 // clusterStatuses maps each known cluster to its status. A persisted cluster
-// (after a control plane restart, all of them until their agents register
-// again) or a revoked one is disconnected unless an agent is registered for
+// (after a control plane restart, all of them until their connectors register
+// again) or a revoked one is disconnected unless a connector is registered for
 // it; the persisted status is not used, it is stale after a restart.
 func (s *HTTPServer) clusterStatuses(ctx context.Context) (map[string]string, error) {
 	statuses := make(map[string]string)
@@ -276,25 +276,25 @@ func (s *HTTPServer) clusterStatuses(ctx context.Context) (map[string]string, er
 			return nil, err
 		}
 		for _, cl := range persisted {
-			statuses[cl.Name] = AgentStatusDisconnected
+			statuses[cl.Name] = ConnectorStatusDisconnected
 		}
 	}
-	for _, name := range s.agentStore.RevokedClusters() {
-		statuses[name] = AgentStatusDisconnected
+	for _, name := range s.connectorStore.RevokedClusters() {
+		statuses[name] = ConnectorStatusDisconnected
 	}
-	for _, agent := range s.agentStore.List() {
-		statuses[agent.ClusterName] = agent.Status
+	for _, connector := range s.connectorStore.List() {
+		statuses[connector.ClusterName] = connector.Status
 	}
 	return statuses, nil
 }
 
-// connectedAgent returns the cluster's agent if it is connected, or answers
-// 404 or 503. A known cluster without a registered agent (persisted, or its
-// agent dropped by token revocation) is disconnected, as the clusters list
+// connectedConnector returns the cluster's connector if it is connected, or answers
+// 404 or 503. A known cluster without a registered connector (persisted, or its
+// connector dropped by token revocation) is disconnected, as the clusters list
 // shows it, not unknown; 404 is only for a name nobody knows. A 503 is audited
 // as a failed attempt of req, so every command attempt is recorded.
-func (s *HTTPServer) connectedAgent(c *gin.Context, clusterName string, req ExecRequest) (*AgentInfo, bool) {
-	agent, exists := s.agentStore.GetByClusterName(clusterName)
+func (s *HTTPServer) connectedConnector(c *gin.Context, clusterName string, req ExecRequest) (*ConnectorInfo, bool) {
+	connector, exists := s.connectorStore.GetByClusterName(clusterName)
 	if !exists {
 		statuses, err := s.clusterStatuses(c.Request.Context())
 		if err != nil {
@@ -307,12 +307,12 @@ func (s *HTTPServer) connectedAgent(c *gin.Context, clusterName string, req Exec
 			return nil, false
 		}
 	}
-	if !exists || agent.Status != AgentStatusConnected {
-		s.recordExecAudit(c, clusterName, req, AuditStatusFailed, nil, nil, "agent is disconnected")
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "cluster agent is disconnected"})
+	if !exists || connector.Status != ConnectorStatusConnected {
+		s.recordExecAudit(c, clusterName, req, AuditStatusFailed, nil, nil, "connector is disconnected")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "cluster connector is disconnected"})
 		return nil, false
 	}
-	return agent, true
+	return connector, true
 }
 
 // handleExecCommand executes a kubectl command on a cluster.
@@ -336,13 +336,13 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 		return
 	}
 
-	agent, ok := s.connectedAgent(c, clusterName, req)
+	connector, ok := s.connectedConnector(c, clusterName, req)
 	if !ok {
 		return
 	}
 
-	// Enforce RBAC before routing the command to the agent.
-	if !requireImpersonation(c, agent) || !s.authorizeExec(c, clusterName, &req) {
+	// Enforce RBAC before routing the command to the connector.
+	if !requireImpersonation(c, connector) || !s.authorizeExec(c, clusterName, &req) {
 		return
 	}
 
@@ -357,7 +357,7 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 
 	// Queue the command
 	requestID, err := s.commandQueue.Enqueue(
-		agent.ID,
+		connector.ID,
 		clusterName,
 		req.User,
 		req.Command,
@@ -423,7 +423,7 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 // authorizeExec checks the requesting user's RBAC permissions for the command.
 // It writes the appropriate error response and returns false when the request
 // must be rejected. When no authorizer is configured it allows the request.
-// On success it sets req.User from the verified claims, so the agent runs the
+// On success it sets req.User from the verified claims, so the connector runs the
 // command as that user.
 func (s *HTTPServer) authorizeExec(c *gin.Context, clusterName string, req *ExecRequest) bool {
 	if err := kubeargs.Check(req.Command); err != nil {
@@ -564,15 +564,15 @@ func (s *HTTPServer) handleStreamCommand(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "command is required"})
 		return
 	}
-	agent, ok := s.connectedAgent(c, clusterName, req)
+	connector, ok := s.connectedConnector(c, clusterName, req)
 	if !ok {
 		return
 	}
-	if !requireImpersonation(c, agent) || !s.authorizeExec(c, clusterName, &req) {
+	if !requireImpersonation(c, connector) || !s.authorizeExec(c, clusterName, &req) {
 		return
 	}
 
-	sess, err := s.sessions.Start(agent.ID, req.User, req.Command, req.Namespace)
+	sess, err := s.sessions.Start(connector.ID, req.User, req.Command, req.Namespace)
 	if err != nil {
 		if err == ErrTooManyStreams {
 			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many concurrent streams"})
@@ -609,7 +609,7 @@ func (s *HTTPServer) handleStreamCommand(c *gin.Context) {
 // exitCodeTrailer reports the remote kubectl exit code once a stream ends.
 const exitCodeTrailer = "X-Kbridge-Exit-Code"
 
-// errorTrailer reports why a stream ended without a result (e.g. the agent
+// errorTrailer reports why a stream ended without a result (e.g. the connector
 // went away), so the CLI can say so; older CLIs ignore it.
 const errorTrailer = "X-Kbridge-Error"
 

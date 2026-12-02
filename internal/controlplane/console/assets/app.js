@@ -263,7 +263,7 @@ function mount(node) {
 
 /* ---------- Shell ---------- */
 
-const NAV = [['clusters', 'Clusters'], ['audit', 'Audit Log'], ['tokens', 'Agent Tokens'], ['users', 'Users']];
+const NAV = [['clusters', 'Clusters'], ['audit', 'Audit Log'], ['tokens', 'Connector Tokens'], ['users', 'Users']];
 
 function shell(active, content) {
   return h('div', { class: 'shell' },
@@ -338,7 +338,7 @@ function copyButton(text, label) {
 function clustersScreen() {
   const updated = h('div', { class: 'updated' });
   const body = h('div', { class: 'stack' });
-  const node = mainArea('roomy', pageHead('Clusters', 'Agent connection and policy sync for each cluster.', updated), body);
+  const node = mainArea('roomy', pageHead('Clusters', 'Connector connection and policy sync for each cluster.', updated), body);
   let loadedAt = 0;
   const tick = () => {
     if (loadedAt) updated.replaceChildren(icon('refresh', 14, 2), 'Updated ' + ago(new Date(loadedAt).toISOString()));
@@ -360,7 +360,7 @@ function clustersScreen() {
 }
 
 // Connected clusters first, then disconnected, then those still waiting for
-// their first agent; the API's name order is kept within each group.
+// their first connector; the API's name order is kept within each group.
 const CLUSTER_GROUP = { connected: 0, disconnected: 1, waiting: 2 };
 
 function clusterGroup(c) {
@@ -418,7 +418,7 @@ function syncBadge(c, kind) {
 
 function clusterRow(c, kind) {
   const connected = kind !== 'disconnected' && kind !== 'waiting';
-  const meta = kind === 'waiting' ? 'Waiting for agent · no heartbeat yet'
+  const meta = kind === 'waiting' ? 'Waiting for connector · no heartbeat yet'
     : (connected ? 'Connected' : 'Disconnected') + ' · heartbeat ' + ago(c.last_heartbeat);
   return h('div', { class: 'crow' },
     h('div', { class: 'crow-main' },
@@ -443,7 +443,7 @@ function issueBox(warn, kids) {
 
 function driftIssue(s) {
   const errors = s.errors || [];
-  const title = errors.length ? 'The agent could not apply the policy' : 'The agent has not applied the current policy yet';
+  const title = errors.length ? 'The connector could not apply the policy' : 'The connector has not applied the current policy yet';
   return [
     h('div', { class: 'issue-title', text: title }),
     errors.length ? errors.map((e) => h('div', { class: 'issue-text', text: e }))
@@ -455,25 +455,25 @@ function driftIssue(s) {
 }
 
 function disconnectedIssue() {
-  const fix = 'kubectl -n kbridge logs deploy/kbridge-agent --tail=50';
+  const fix = 'kubectl -n kbridge logs deploy/kbridge-connector --tail=50';
   return [
-    h('div', { class: 'issue-title', text: 'Agent not connected' }),
-    h('div', { class: 'issue-text', text: 'Commands to this cluster fail with "agent is disconnected". Check the agent pod in that cluster.' }),
+    h('div', { class: 'issue-title', text: 'Connector not connected' }),
+    h('div', { class: 'issue-text', text: 'Commands to this cluster fail with "connector is disconnected". Check the connector pod in that cluster.' }),
     h('div', { class: 'fix-row' }, h('code', { class: 'code-line', text: fix }), copyButton(fix, 'Copy the log command')),
   ];
 }
 
 function waitingIssue(name) {
   return [
-    h('div', { class: 'issue-title', text: 'Waiting for agent' }),
-    h('div', { class: 'issue-text', text: 'A token exists for this cluster, but no agent has connected with it yet.' }),
+    h('div', { class: 'issue-title', text: 'Waiting for connector' }),
+    h('div', { class: 'issue-text', text: 'A token exists for this cluster, but no connector has connected with it yet.' }),
     h('ol', { class: 'steps' }, installStep(name), waitStep()),
   ];
 }
 
-// The agent chart version moves with each release (see the release skill).
+// The connector chart version moves with each release (see the release skill).
 function installCommand(name) {
-  return 'helm install kbridge-agent oci://ghcr.io/why-xn/charts/kbridge-agent \\\n' +
+  return 'helm install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \\\n' +
     '  -n kbridge --create-namespace --version 0.3.1-alpha.1 \\\n' +
     '  --set controlPlane.url=<control-plane-host>:9090 \\\n' +
     '  --set controlPlane.token=<token from step 1> \\\n' +
@@ -491,25 +491,25 @@ function cmdRow(text, label) {
 }
 
 function installStep(name) {
-  return step(2, 'Install the agent in that cluster', cmdRow(installCommand(name), 'Copy the install command'),
+  return step(2, 'Install the connector in that cluster', cmdRow(installCommand(name), 'Copy the install command'),
     h('div', { class: 'step-hint' }, h('code', { text: 'cluster.name' }), ' must match the name in step 1.'));
 }
 
 function waitStep() {
-  return step(3, 'Wait here', h('div', { class: 'step-text', text: 'The cluster turns connected a few seconds after the agent starts. This page updates on its own.' }));
+  return step(3, 'Wait here', h('div', { class: 'step-text', text: 'The cluster turns connected a few seconds after the connector starts. This page updates on its own.' }));
 }
 
 function emptyClusters() {
   const name = 'my-cluster';
-  const create = 'kb admin agent-tokens create --cluster ' + name;
+  const create = 'kb admin connector-tokens create --cluster ' + name;
   return h('section', { class: 'empty', 'aria-labelledby': 'empty-title' },
     h('div', { class: 'empty-head' },
       h('div', { class: 'empty-icon' }, icon('clusters', 32, 1.6)),
       h('h2', { id: 'empty-title', text: 'No Clusters Yet' }),
-      h('p', { text: 'kbridge reaches a cluster through an agent installed inside it. Run these from a terminal signed in as this admin.' })),
+      h('p', { text: 'kbridge reaches a cluster through a connector installed inside it. Run these from a terminal signed in as this admin.' })),
     h('ol', { class: 'steps' },
       step(1, 'Create a token for the cluster', cmdRow(create, 'Copy the token command'),
-        h('div', { class: 'step-hint', text: 'The token is printed once. The cluster appears here right away, waiting for its agent.' })),
+        h('div', { class: 'step-hint', text: 'The token is printed once. The cluster appears here right away, waiting for its connector.' })),
       installStep(name), waitStep()),
     h('div', { class: 'doc-links' },
       h('a', { href: 'https://github.com/why-xn/kbridge/blob/v0.3.1-alpha.1/docs/installation.md#helm-kubernetes', text: 'Installation Guide ›' }),
@@ -891,7 +891,7 @@ function download(text, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/* ---------- Agent Tokens ---------- */
+/* ---------- Connector Tokens ---------- */
 
 const TOKEN_VIEWS = [['active', 'Active'], ['revoked', 'Revoked'], ['all', 'All']];
 const DAY = 86400000;
@@ -901,10 +901,10 @@ function tokensScreen(params) {
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Show' }, TOKEN_VIEWS.map(([id, label]) =>
     h('button', { type: 'button', text: label, 'aria-pressed': String(id === view), onclick: () => go('tokens', { view: id === 'active' ? '' : id }) })));
   const body = h('div', { class: 'stack' });
-  const node = mainArea('', pageHead('Agent Tokens', 'One per cluster. Secrets are never shown here.', seg), body, tokensNote());
+  const node = mainArea('', pageHead('Connector Tokens', 'One per cluster. Secrets are never shown here.', seg), body, tokensNote());
   const load = async () => {
     try {
-      const res = await api('/api/v1/admin/agent-tokens');
+      const res = await api('/api/v1/admin/connector-tokens');
       body.replaceChildren(tokensTable((res.tokens || []).filter((t) => tokenInView(t, view))));
     } catch (err) {
       showError(body, err, load);
@@ -934,7 +934,7 @@ function tokenState(t, now = Date.now()) {
 
 function tokensTable(tokens) {
   const cols = ['Cluster', 'Prefix', 'State', 'Last Used', 'Expires', 'Created'];
-  return h('section', { class: 'card', 'aria-label': 'Agent tokens' },
+  return h('section', { class: 'card', 'aria-label': 'Connector tokens' },
     h('div', { class: 'scroll' }, h('table', { class: 'tbl edged' },
       h('thead', {}, h('tr', {}, cols.map((c) => h('th', { scope: 'col', text: c })))),
       h('tbody', {}, tokens.map(tokenRow)))),
@@ -957,7 +957,7 @@ function tokensNote() {
   return h('div', { class: 'panel' },
     h('strong', { text: 'Needs attention' }),
     ' means never used 7 days after creation, or expiring within 14 days. To rotate, create a token with ',
-    h('code', { text: 'kb admin agent-tokens create' }), ', roll the agent, then revoke the old one.');
+    h('code', { text: 'kb admin connector-tokens create' }), ', roll the connector, then revoke the old one.');
 }
 
 /* ---------- Users ---------- */

@@ -19,7 +19,7 @@ const (
 	devNamespace   = "e2e-dev"
 )
 
-// TestImpersonation runs kb as the developer, whom the agent binds (from the
+// TestImpersonation runs kb as the developer, whom the connector binds (from the
 // harness policy) to `view` cluster-wide and `edit` in e2e-dev, and checks the
 // cluster sees and authorizes that user.
 func TestImpersonation(t *testing.T) {

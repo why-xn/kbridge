@@ -14,7 +14,7 @@ service:
 auth:
   # Required unless existingSecret is set: openssl rand -hex 32
   jwtSecret: ""
-  tokenPepper: ""        # HMAC key for agent tokens; empty falls back to jwtSecret
+  tokenPepper: ""        # HMAC key for connector tokens; empty falls back to jwtSecret
   accessTokenExpiry: 1h
   refreshTokenExpiry: 168h
   adminEmail: "admin@kbridge.local"
@@ -24,10 +24,10 @@ auth:
   # When set, the listed keys are mounted as files and passed via *_FILE env.
   existingSecret: ""     # name of an existing Secret
 
-# Optional bootstrap agent token seeded on startup (leave empty in production).
+# Optional bootstrap connector token seeded on startup (leave empty in production).
 bootstrap:
-  agentToken: ""
-  agentCluster: ""
+  connectorToken: ""
+  connectorCluster: ""
 
 audit:
   retentionDays: 90

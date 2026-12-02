@@ -1,8 +1,8 @@
 # Installation
 
-kbridge has three components: the **control plane** service, the cluster **agent**,
-and the **CLI** (`kb`). The control plane and agent are long-running; the CLI runs
-on user machines. The quick start below puts the control plane and one agent on
+kbridge has three components: the **control plane** service, the cluster **connector**,
+and the **CLI** (`kb`). The control plane and connector are long-running; the CLI runs
+on user machines. The quick start below puts the control plane and one connector on
 one cluster; [Other ways to install](#other-ways-to-install) covers the rest.
 
 <a id="helm-kubernetes"></a>
@@ -23,14 +23,14 @@ the URL. Pin `--version` to the release you want (the chart version is the
 release tag without the `v`).
 
 From a clone of this repository, the same commands work with the local charts:
-replace the `oci://…` reference with `./charts/control-plane` or `./charts/agent`
+replace the `oci://…` reference with `./charts/control-plane` or `./charts/connector`
 and drop `--version`.
 
-This quick start installs the control plane and an agent into one cluster, in
-the namespace `kbridge`. The agent authenticates to the control plane with an
-**agent token**. There is one per cluster, and the agent will not register
+This quick start installs the control plane and a connector into one cluster, in
+the namespace `kbridge`. The connector authenticates to the control plane with an
+**connector token**. There is one per cluster, and the connector will not register
 without it, so the order is: install the control plane, create the token, then
-install the agent with it.
+install the connector with it.
 
 ### Step 1: Install the control plane
 
@@ -47,7 +47,7 @@ helm install kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-p
 kubectl -n kbridge rollout status deploy/kbridge-control-plane
 ```
 
-### Step 2: Create the agent token
+### Step 2: Create the connector token
 
 Reach the control plane from your machine (leave this running in another
 terminal):
@@ -64,27 +64,27 @@ kb login
 # Control plane URL: http://localhost:8080
 # Email: admin@kbridge.local
 # Password: <admin password from step 1>
-kb admin agent-tokens create --cluster prod-us-east
-# Agent token for cluster "prod-us-east" created.
+kb admin connector-tokens create --cluster prod-us-east
+# Connector token for cluster "prod-us-east" created.
 #
-#   kbat_xxxxxxxxxxxxxxxxxxxx
+#   kbc_xxxxxxxxxxxxxxxxxxxx
 #
 # Store it now — it cannot be retrieved again. ...
 ```
 
-The secret is shown only at creation. `kb admin agent-tokens list` shows
+The secret is shown only at creation. `kb admin connector-tokens list` shows
 prefixes, never the secret; if it is lost, revoke it and create another. The
-same token can also be created through `POST /api/v1/admin/agent-tokens` or
+same token can also be created through `POST /api/v1/admin/connector-tokens` or
 seeded through the control plane's `bootstrap` config (see the
 [admin guide](admin.md)).
 
-### Step 3: Install the agent
+### Step 3: Install the connector
 
 ```bash
-helm install kbridge-agent oci://ghcr.io/why-xn/charts/kbridge-agent \
+helm install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
   -n kbridge --version 0.3.1-alpha.1 \
   --set controlPlane.url=kbridge-control-plane.kbridge.svc:9090 \
-  --set controlPlane.token=kbat_xxxxxxxxxxxxxxxxxxxx \
+  --set controlPlane.token=kbc_xxxxxxxxxxxxxxxxxxxx \
   --set cluster.name=prod-us-east
 ```
 
@@ -93,9 +93,9 @@ production install, keep the token in a Kubernetes Secret and point the chart at
 it with `controlPlane.existingSecret` instead of `--set controlPlane.token`; the
 [production guide](production-install.md) shows that flow.
 
-The agent always protects its own namespace, so users cannot exec into, read
+The connector always protects its own namespace, so users cannot exec into, read
 logs of, port-forward to or read Secrets in `kbridge` through kbridge (a
-cluster-wide list such as `kb get pods -A` still shows its pods). For an agent in another
+cluster-wide list such as `kb get pods -A` still shows its pods). For a connector in another
 cluster, create and label the `kbridge` namespace there first and set
 `controlPlane.url` to an address that cluster can reach (see the
 [production guide](production-install.md)).
@@ -110,7 +110,7 @@ needs no label. Do this when you add a role whose `clusterAccess` binds `edit`
 kubectl label ns <ns> pod-security.kubernetes.io/enforce=baseline
 ```
 
-Without the label the agent refuses that binding and `kb admin rbac status`
+Without the label the connector refuses that binding and `kb admin rbac status`
 shows the command to fix it.
 
 ### Step 5: See a refusal and the audit trail
@@ -167,7 +167,7 @@ kb get pods                         # runs as kbridge:admin@kbridge.local
 
 ## Next
 
-- [Production install](production-install.md): Secrets, TLS, and agents in other clusters.
+- [Production install](production-install.md): Secrets, TLS, and connectors in other clusters.
 - [RBAC](rbac.md): give users real roles instead of the default `viewer`.
 - [Admin guide](admin.md#onboard-a-user): onboard a user from start to finish.
 - [Admin console](console.md): what each screen shows.
@@ -243,7 +243,7 @@ Prefer the installer when you need to report a version.
 
 ### Docker
 
-Multi-stage, CGO-free images (the agent image bundles `kubectl`):
+Multi-stage, CGO-free images (the connector image bundles `kubectl`):
 
 ```bash
 make docker                                  # builds all three images
@@ -252,14 +252,14 @@ make docker IMAGE_PREFIX=ghcr.io/acme VERSION=v0.3.1-alpha.1
 
 Images are tagged with `git describe` (`dev` outside a git checkout), never
 `latest`; set `VERSION` to choose. `make docker VERSION=local` produces
-`kbridge-control-plane:local`, `kbridge-agent:local` and `kbridge:local`.
+`kbridge-control-plane:local`, `kbridge-connector:local` and `kbridge:local`.
 
 Run the published control plane image. The example config's paths do not
 exist in the image, so point the database at the `kbridge` user's home on a
 volume and mount the policy file next to the config. The example config also
-seeds an agent token, `dev-token`, which anyone who reads the file could use;
+seeds a connector token, `dev-token`, which anyone who reads the file could use;
 the sed below clears it so you create real tokens with
-`kb admin agent-tokens create`. The example config also seeds the admin
+`kb admin connector-tokens create`. The example config also seeds the admin
 `admin@kbridge.local` with the password `admin123`, and only while no user
 with that email exists, so the `docker run` below sets a random one on first
 start:
@@ -267,7 +267,7 @@ start:
 ```bash
 sed -e 's#path: kbridge.db#path: /home/kbridge/kbridge.db#' \
     -e 's#policy_file: "configs/rbac.yaml"#policy_file: "/etc/kbridge/rbac.yaml"#' \
-    -e 's#agent_token: "dev-token"#agent_token: ""#' \
+    -e 's#connector_token: "dev-token"#connector_token: ""#' \
     configs/control-plane.yaml > control-plane.docker.yaml
 docker volume create kbridge-data
 docker run -p 8080:8080 -p 9090:9090 \
@@ -292,20 +292,20 @@ build.
 Requires Go 1.25+, `kubectl`, and access to a Kubernetes cluster.
 
 ```bash
-make build      # builds bin/kb (+ kbridge symlink), bin/kbridge-control-plane, bin/kbridge-agent
+make build      # builds bin/kb (+ kbridge symlink), bin/kbridge-control-plane, bin/kbridge-connector
 ```
 
-Run the control plane and an agent with the example configs. The control
-plane needs a JWT secret of at least 32 characters, and the agent needs a
+Run the control plane and a connector with the example configs. The control
+plane needs a JWT secret of at least 32 characters, and the connector needs a
 kubeconfig when it runs outside a pod:
 
 ```bash
 export KBRIDGE_JWT_SECRET="$(openssl rand -hex 32)"
 ./bin/kbridge-control-plane --config configs/control-plane.yaml
 
-# In configs/agent.yaml, uncomment the kubernetes: block and set kubeconfig:
+# In configs/connector.yaml, uncomment the kubernetes: block and set kubeconfig:
 # to the absolute path of your kubeconfig, then:
-./bin/kbridge-agent --config configs/agent.yaml
+./bin/kbridge-connector --config configs/connector.yaml
 ```
 
 Log in as the admin seeded from `control-plane.yaml` (`admin@kbridge.local` /
@@ -321,7 +321,7 @@ deployment) and use the cluster the example config names:
 
 The admin can also open the read-only console at `http://localhost:8080/`.
 
-## Agent chart values
+## Connector chart values
 
-Every agent chart value, with its default, is listed in
-[configuration.md](configuration.md#agent-chart-values).
+Every connector chart value, with its default, is listed in
+[configuration.md](configuration.md#connector-chart-values).

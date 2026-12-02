@@ -99,12 +99,12 @@ build_binaries() {
     log_info "Building binaries..."
     cd "${PROJECT_ROOT}"
     make build
-    docker build -f build/agent.Dockerfile -t kbridge-agent:e2e .
-    kind load docker-image kbridge-agent:e2e --name "${CLUSTER_NAME}"
+    docker build -f build/connector.Dockerfile -t kbridge-connector:e2e .
+    kind load docker-image kbridge-connector:e2e --name "${CLUSTER_NAME}"
     log_info "Binaries built successfully."
 }
 
-# Gateway of the kind docker network: where the in-cluster agent reaches the host.
+# Gateway of the kind docker network: where the in-cluster connector reaches the host.
 kind_gateway() {
     docker network inspect kind -f '{{range .IPAM.Config}}{{if .Gateway}}{{.Gateway}}{{"\n"}}{{end}}{{end}}' | grep -v ':' | head -1
 }
@@ -134,8 +134,8 @@ audit:
   retention_days: 1
   cleanup_interval: 24h
 bootstrap:
-  agent_token: "dev-token"
-  agent_cluster: "${CLUSTER_NAME}"
+  connector_token: "dev-token"
+  connector_cluster: "${CLUSTER_NAME}"
 rbac:
   policy_file: "${CONFIG_DIR}/rbac.yaml"
 grants:
@@ -150,7 +150,7 @@ EOF
 
     # Create RBAC policy: the e2e admin gets full access; the developer may do
     # anything in e2e-dev; everyone else is a viewer. clusterAccess is what the
-    # agent binds in the cluster for each role's kbridge:<email> users.
+    # connector binds in the cluster for each role's kbridge:<email> users.
     cat > "${CONFIG_DIR}/rbac.yaml" <<EOF
 default: viewer
 roles:
@@ -264,33 +264,33 @@ stop_control_plane() {
     fi
 }
 
-start_agent() {
-    log_info "Starting agent..."
+start_connector() {
+    log_info "Starting connector..."
 
-    helm upgrade --install kbridge-agent charts/agent -n kbridge --create-namespace --wait --timeout 120s \
-        --set image.repository=kbridge-agent --set image.tag=e2e --set image.pullPolicy=Never \
+    helm upgrade --install kbridge-connector charts/connector -n kbridge --create-namespace --wait --timeout 120s \
+        --set image.repository=kbridge-connector --set image.tag=e2e --set image.pullPolicy=Never \
         --set controlPlane.url="$(kind_gateway):${GRPC_PORT}" --set controlPlane.token=dev-token \
         --set cluster.name="${CLUSTER_NAME}" \
         --set 'accessCeiling.clusterRoles={view,edit,cluster-admin}' --set accessCeiling.clusterWide=true \
         --set sync.interval=10s
 
-    # Wait for agent to register
-    log_info "Waiting for agent to register..."
+    # Wait for connector to register
+    log_info "Waiting for connector to register..."
     for i in {1..30}; do
         CLUSTERS=$(curl -s -H "Authorization: Bearer ${AUTH_TOKEN}" "http://localhost:${CONTROL_PLANE_PORT}/api/v1/clusters" 2>/dev/null || echo "{}")
         if echo "${CLUSTERS}" | grep -q "${CLUSTER_NAME}"; then
-            log_info "Agent registered successfully."
+            log_info "Connector registered successfully."
             return 0
         fi
         sleep 1
     done
 
-    log_error "Agent failed to register. Agent pod logs:"
-    kubectl -n kbridge logs deploy/kbridge-agent --tail=50
+    log_error "Connector failed to register. Connector pod logs:"
+    kubectl -n kbridge logs deploy/kbridge-connector --tail=50
     exit 1
 }
 
-# Namespaces the policy and tests refer to; the agent binds users from policy.
+# Namespaces the policy and tests refer to; the connector binds users from policy.
 create_e2e_namespaces() {
     log_info "Creating e2e namespaces..."
     kubectl create namespace e2e-dev
@@ -301,9 +301,9 @@ create_e2e_namespaces() {
     kubectl label namespace e2e-grant pod-security.kubernetes.io/enforce=baseline
 }
 
-# Tests must not race the agent's first reconcile.
+# Tests must not race the connector's first reconcile.
 wait_rbac_sync() {
-    log_info "Waiting for the agent to sync cluster RBAC..."
+    log_info "Waiting for the connector to sync cluster RBAC..."
     for i in {1..60}; do
         if "${BIN_DIR}/kb" admin rbac status 2>/dev/null | grep "^${CLUSTER_NAME} " | grep -q "in sync"; then
             log_info "Cluster RBAC in sync."
@@ -313,13 +313,13 @@ wait_rbac_sync() {
     done
     log_error "Cluster RBAC did not sync:"
     "${BIN_DIR}/kb" admin rbac status || true
-    kubectl -n kbridge logs deploy/kbridge-agent --tail=50
+    kubectl -n kbridge logs deploy/kbridge-connector --tail=50
     exit 1
 }
 
-stop_agent() {
-    log_info "Stopping agent..."
-    helm uninstall kbridge-agent -n kbridge --ignore-not-found 2>/dev/null || true
+stop_connector() {
+    log_info "Stopping connector..."
+    helm uninstall kbridge-connector -n kbridge --ignore-not-found 2>/dev/null || true
 }
 
 setup_cli_config() {
@@ -358,7 +358,7 @@ restore_cli_config() {
 
 cleanup() {
     log_info "Cleaning up..."
-    stop_agent
+    stop_connector
     stop_control_plane
     restore_cli_config
     delete_cluster
@@ -388,7 +388,7 @@ main() {
             start_control_plane
             login_control_plane
             create_e2e_namespaces
-            start_agent
+            start_connector
             setup_cli_config
             wait_rbac_sync
             log_info "E2E environment is ready!"
@@ -421,7 +421,7 @@ main() {
             start_control_plane
             login_control_plane
             create_e2e_namespaces
-            start_agent
+            start_connector
             setup_cli_config
             wait_rbac_sync
             run_tests

@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/why-xn/kbridge/api/proto/agentpb"
+	"github.com/why-xn/kbridge/api/proto/connectorpb"
 	"github.com/why-xn/kbridge/internal/execframe"
 )
 
 func TestRunExecBridge_RelaysBothDirections(t *testing.T) {
 	m := NewSessionManager(10)
 	rs := &recordingSender{}
-	m.RegisterAgentStream("a1", rs)
+	m.RegisterConnectorStream("a1", rs)
 	sess, _ := m.StartInteractive("a1", "", []string{"exec", "-i", "-t", "p", "--", "sh"}, "ns", 24, 80)
 
 	upR, upW := io.Pipe()       // CLI -> control plane (stdin frames)
@@ -28,19 +28,19 @@ func TestRunExecBridge_RelaysBothDirections(t *testing.T) {
 		close(done)
 	}()
 
-	// upstream: a STDIN frame must become a StdinData to the agent
+	// upstream: a STDIN frame must become a StdinData to the connector
 	_ = execframe.Encode(upW, execframe.Stdin, []byte("ls\n"))
 	waitFor(t, func() bool { return rs.last().GetStdin() != nil })
 	if string(rs.last().GetStdin().GetData()) != "ls\n" {
 		t.Fatalf("stdin not relayed: %+v", rs.last())
 	}
 
-	// downstream: agent output then exit must become STDOUT then EXIT frames
-	m.Route(&agentpb.AgentStreamMessage{Msg: &agentpb.AgentStreamMessage_Output{
-		Output: &agentpb.StreamOutput{SessionId: sess.ID, Type: agentpb.OutputType_OUTPUT_TYPE_STDOUT, Data: []byte("hi")},
+	// downstream: connector output then exit must become STDOUT then EXIT frames
+	m.Route(&connectorpb.ConnectorStreamMessage{Msg: &connectorpb.ConnectorStreamMessage_Output{
+		Output: &connectorpb.StreamOutput{SessionId: sess.ID, Type: connectorpb.OutputType_OUTPUT_TYPE_STDOUT, Data: []byte("hi")},
 	}})
-	m.Route(&agentpb.AgentStreamMessage{Msg: &agentpb.AgentStreamMessage_Exit{
-		Exit: &agentpb.StreamExit{SessionId: sess.ID, ExitCode: 0},
+	m.Route(&connectorpb.ConnectorStreamMessage{Msg: &connectorpb.ConnectorStreamMessage_Exit{
+		Exit: &connectorpb.StreamExit{SessionId: sess.ID, ExitCode: 0},
 	}})
 
 	select {

@@ -11,7 +11,7 @@ import (
 	"unicode"
 
 	"github.com/gin-gonic/gin"
-	"github.com/why-xn/kbridge/api/proto/agentpb"
+	"github.com/why-xn/kbridge/api/proto/connectorpb"
 	"github.com/why-xn/kbridge/internal/policy"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -20,7 +20,7 @@ import (
 // noPolicyVersion is the bindings version served when no RBAC policy is loaded.
 const noPolicyVersion = "none"
 
-// Limits on the untrusted error strings an agent reports.
+// Limits on the untrusted error strings a connector reports.
 const (
 	maxSyncErrors     = 50
 	maxSyncErrorBytes = 500
@@ -33,7 +33,7 @@ const (
 	SyncStateUnreported = "unreported"
 )
 
-// SyncStatus is an agent's last binding reconcile report.
+// SyncStatus is a connector's last binding reconcile report.
 type SyncStatus struct {
 	Version    string
 	InSync     bool
@@ -41,15 +41,15 @@ type SyncStatus struct {
 	ReportedAt time.Time
 }
 
-// SetSyncStatus records an agent's sync report; false if the agent is unknown.
-func (s *AgentStore) SetSyncStatus(agentID string, st SyncStatus) bool {
+// SetSyncStatus records a connector's sync report; false if the connector is unknown.
+func (s *ConnectorStore) SetSyncStatus(connectorID string, st SyncStatus) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	agent, ok := s.agents[agentID]
+	connector, ok := s.connectors[connectorID]
 	if !ok {
 		return false
 	}
-	agent.SyncStatus = &st // replaced whole, never mutated, so shallow copies stay safe
+	connector.SyncStatus = &st // replaced whole, never mutated, so shallow copies stay safe
 	return true
 }
 
@@ -109,89 +109,89 @@ func grantHolders(ctx context.Context, store Store, now time.Time) (policy.Grant
 	}, nil
 }
 
-// heartbeatVersion is the desired version for an agent, or "" when it cannot
+// heartbeatVersion is the desired version for a connector, or "" when it cannot
 // be computed; a heartbeat never fails over it.
-func (s *GRPCServer) heartbeatVersion(ctx context.Context, agentID string) string {
-	agent, ok := s.agents.Get(agentID)
+func (s *GRPCServer) heartbeatVersion(ctx context.Context, connectorID string) string {
+	connector, ok := s.connectors.Get(connectorID)
 	if !ok {
 		return ""
 	}
-	_, version, err := s.desiredFor(ctx, agent.ClusterName)
+	_, version, err := s.desiredFor(ctx, connector.ClusterName)
 	if err != nil {
-		log.Printf("computing desired bindings for cluster=%s: %v", agent.ClusterName, err)
+		log.Printf("computing desired bindings for cluster=%s: %v", connector.ClusterName, err)
 	}
 	return version
 }
 
-// callingAgent resolves the agent an RPC comes from. The agent ID issued at
-// Register is the agent's credential, so an unknown ID is refused.
-func (s *GRPCServer) callingAgent(agentID string) (*AgentInfo, error) {
-	if agentID == "" {
-		return nil, status.Error(codes.InvalidArgument, "agent_id is required")
+// callingConnector resolves the connector an RPC comes from. The connector ID issued at
+// Register is the connector's credential, so an unknown ID is refused.
+func (s *GRPCServer) callingConnector(connectorID string) (*ConnectorInfo, error) {
+	if connectorID == "" {
+		return nil, status.Error(codes.InvalidArgument, "connector_id is required")
 	}
-	agent, ok := s.agents.Get(agentID)
+	connector, ok := s.connectors.Get(connectorID)
 	if !ok {
-		return nil, s.notRegistered(agentID, codes.PermissionDenied)
+		return nil, s.notRegistered(connectorID, codes.PermissionDenied)
 	}
-	return agent, nil
+	return connector, nil
 }
 
-// GetDesiredBindings returns the bindings for the calling agent's own cluster.
-func (s *GRPCServer) GetDesiredBindings(ctx context.Context, req *agentpb.GetDesiredBindingsRequest) (*agentpb.GetDesiredBindingsResponse, error) {
-	agent, err := s.callingAgent(req.GetAgentId())
+// GetDesiredBindings returns the bindings for the calling connector's own cluster.
+func (s *GRPCServer) GetDesiredBindings(ctx context.Context, req *connectorpb.GetDesiredBindingsRequest) (*connectorpb.GetDesiredBindingsResponse, error) {
+	connector, err := s.callingConnector(req.GetConnectorId())
 	if err != nil {
 		return nil, err
 	}
-	bindings, version, err := s.desiredFor(ctx, agent.ClusterName)
+	bindings, version, err := s.desiredFor(ctx, connector.ClusterName)
 	if err != nil {
-		log.Printf("computing desired bindings for cluster=%s: %v", agent.ClusterName, err)
+		log.Printf("computing desired bindings for cluster=%s: %v", connector.ClusterName, err)
 		return nil, status.Error(codes.Internal, "computing desired bindings")
 	}
-	return &agentpb.GetDesiredBindingsResponse{Version: version, Bindings: toProtoBindings(bindings)}, nil
+	return &connectorpb.GetDesiredBindingsResponse{Version: version, Bindings: toProtoBindings(bindings)}, nil
 }
 
-func toProtoBindings(bindings []DesiredBinding) []*agentpb.DesiredBinding {
-	out := make([]*agentpb.DesiredBinding, 0, len(bindings))
+func toProtoBindings(bindings []DesiredBinding) []*connectorpb.DesiredBinding {
+	out := make([]*connectorpb.DesiredBinding, 0, len(bindings))
 	for _, b := range bindings {
-		out = append(out, &agentpb.DesiredBinding{
+		out = append(out, &connectorpb.DesiredBinding{
 			Name: b.Name, Namespace: b.Namespace, ClusterRole: b.ClusterRole, Users: b.Users,
 		})
 	}
 	return out
 }
 
-// ReportBindingSync records the calling agent's last reconcile outcome.
-func (s *GRPCServer) ReportBindingSync(ctx context.Context, req *agentpb.ReportBindingSyncRequest) (*agentpb.ReportBindingSyncResponse, error) {
-	if _, err := s.callingAgent(req.GetAgentId()); err != nil {
+// ReportBindingSync records the calling connector's last reconcile outcome.
+func (s *GRPCServer) ReportBindingSync(ctx context.Context, req *connectorpb.ReportBindingSyncRequest) (*connectorpb.ReportBindingSyncResponse, error) {
+	if _, err := s.callingConnector(req.GetConnectorId()); err != nil {
 		return nil, err
 	}
 	st := SyncStatus{
-		Version:    sanitizeAgentString(req.GetVersion()),
+		Version:    sanitizeConnectorString(req.GetVersion()),
 		InSync:     req.GetInSync(),
 		Errors:     capSyncErrors(req.GetErrors()),
 		ReportedAt: time.Now().UTC(),
 	}
-	if !s.agents.SetSyncStatus(req.GetAgentId(), st) {
-		return nil, s.notRegistered(req.GetAgentId(), codes.PermissionDenied)
+	if !s.connectors.SetSyncStatus(req.GetConnectorId(), st) {
+		return nil, s.notRegistered(req.GetConnectorId(), codes.PermissionDenied)
 	}
-	return &agentpb.ReportBindingSyncResponse{}, nil
+	return &connectorpb.ReportBindingSyncResponse{}, nil
 }
 
-// capSyncErrors bounds the agent's untrusted error list before it is stored.
+// capSyncErrors bounds the connector's untrusted error list before it is stored.
 func capSyncErrors(errs []string) []string {
 	if len(errs) > maxSyncErrors {
 		errs = errs[:maxSyncErrors]
 	}
 	out := make([]string, 0, len(errs))
 	for _, e := range errs {
-		out = append(out, sanitizeAgentString(e))
+		out = append(out, sanitizeConnectorString(e))
 	}
 	return out
 }
 
-// sanitizeAgentString drops control characters (no terminal escapes reach an
+// sanitizeConnectorString drops control characters (no terminal escapes reach an
 // admin's screen) and truncates to maxSyncErrorBytes on a UTF-8 boundary.
-func sanitizeAgentString(s string) string {
+func sanitizeConnectorString(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1
@@ -228,10 +228,10 @@ type rbacClusterStatus struct {
 
 // handleRBACStatus lists each connected cluster's binding sync state.
 func (s *HTTPServer) handleRBACStatus(c *gin.Context) {
-	agents := s.agentStore.List()
-	sort.Slice(agents, func(i, j int) bool { return agents[i].ClusterName < agents[j].ClusterName })
-	out := make([]rbacClusterStatus, 0, len(agents))
-	for _, a := range agents {
+	connectors := s.connectorStore.List()
+	sort.Slice(connectors, func(i, j int) bool { return connectors[i].ClusterName < connectors[j].ClusterName })
+	out := make([]rbacClusterStatus, 0, len(connectors))
+	for _, a := range connectors {
 		row, err := s.rbacStatusFor(c.Request.Context(), a)
 		if err != nil {
 			log.Printf("rbac status for cluster=%s: %v", a.ClusterName, err)
@@ -243,7 +243,7 @@ func (s *HTTPServer) handleRBACStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"clusters": out})
 }
 
-func (s *HTTPServer) rbacStatusFor(ctx context.Context, a *AgentInfo) (rbacClusterStatus, error) {
+func (s *HTTPServer) rbacStatusFor(ctx context.Context, a *ConnectorInfo) (rbacClusterStatus, error) {
 	_, desired, err := desiredBindingsFor(ctx, s.adminHandlers.store, s.policy, a.ClusterName)
 	if err != nil {
 		return rbacClusterStatus{}, err

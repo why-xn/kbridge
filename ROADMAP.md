@@ -57,29 +57,29 @@ The immediate queue, across tracks, in order.
 Conventional Kubernetes access means handing out kubeconfig files or exposing the
 API server. Both create credentials to steal and surface to attack. In kbridge
 the user holds nothing: a central control plane checks permissions and forwards
-the command to a lightweight agent inside the target cluster, the agent connects
+the command to a lightweight connector inside the target cluster, the connector connects
 outbound so no inbound port is needed, and access is revoked in one place.
 
 **Shipped**
 
 | Area | What it does |
 |---|---|
-| Core | CLI, control plane, and per-cluster agent over outbound gRPC. No inbound ports, no kubeconfig distribution |
+| Core | CLI, control plane, and per-cluster connector over outbound gRPC. No inbound ports, no kubeconfig distribution |
 | Auth | JWT login with refresh tokens, bcrypt passwords, admin bootstrap |
-| Agent tokens | Hashed at rest with a server-side pepper, one token per cluster, revocable |
+| Connector tokens | Hashed at rest with a server-side pepper, one token per cluster, revocable |
 | Commands | One-shot kubectl, streaming (`logs -f`, `get -w`), interactive `exec -it` with a real PTY, multi-port port-forward |
 | Ops | Helm charts, Dockerfiles, goreleaser, checksum-verified installer, CI and nightly end-to-end tests on Kind |
-| Credential-less kubectl | The agent's kubectl holds no token: every request goes through a loopback proxy in the agent that owns the cluster connection, refuses connection and file flags, and keeps the agent's own namespace out of reach |
+| Credential-less kubectl | The connector's kubectl holds no token: every request goes through a loopback proxy in the connector that owns the cluster connection, refuses connection and file flags, and keeps the connector's own namespace out of reach |
 | Identity pass-through | Each command runs as `kbridge:<email>` inside Kubernetes, so cluster RBAC is a second check and the cluster audit log names the person, with a request id that matches kbridge's entry |
-| RBAC sync | Policy roles say what they mean per cluster (`clusterAccess`); the agent keeps the RoleBindings in step under a chart-set ceiling and a Pod Security guard, and `kb admin rbac status` reports drift |
+| RBAC sync | Policy roles say what they mean per cluster (`clusterAccess`); the connector keeps the RoleBindings in step under a chart-set ceiling and a Pod Security guard, and `kb admin rbac status` reports drift |
 
 **Planned**
 
-- **Agent-side hard denies.** A small policy the agent enforces itself, owned by
+- **Connector-side hard denies.** A small policy the connector enforces itself, owned by
   the cluster operator and invisible to the control plane, so a compromised
   control plane cannot lift it. The protected-namespace list is the first one.
 - **Signed commands.** The user signs each command with a key only they hold and
-  the agent verifies it, so a breached control plane can refuse a command but
+  the connector verifies it, so a breached control plane can refuse a command but
   cannot forge one or act as anyone. This is what makes a hosted control plane
   trustworthy.
 - **Fleet-wide reads.** `kb --clusters 'prod-*' get pods`: one read across every
@@ -233,5 +233,5 @@ so each is built when a user asks for it, in roughly this order, and not before.
 - **Our own SSO or secrets manager.** Integrate with Okta, Entra, and Vault.
   Those markets are won.
 - **A control plane that holds customer credentials.** Credentials stay on the
-  agent, inside the customer's network. A hosted control plane knows who asked,
+  connector, inside the customer's network. A hosted control plane knows who asked,
   whether the answer was yes, and what they did. Nothing else.

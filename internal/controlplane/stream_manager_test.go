@@ -5,30 +5,30 @@ import (
 	"testing"
 	"time"
 
-	"github.com/why-xn/kbridge/api/proto/agentpb"
+	"github.com/why-xn/kbridge/api/proto/connectorpb"
 )
 
 type fakeSender struct {
 	mu   sync.Mutex
-	sent []*agentpb.ControlPlaneStreamMessage
+	sent []*connectorpb.ControlPlaneStreamMessage
 }
 
-func (f *fakeSender) Send(m *agentpb.ControlPlaneStreamMessage) error {
+func (f *fakeSender) Send(m *connectorpb.ControlPlaneStreamMessage) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sent = append(f.sent, m)
 	return nil
 }
 
-func (f *fakeSender) sentMessages() []*agentpb.ControlPlaneStreamMessage {
+func (f *fakeSender) sentMessages() []*connectorpb.ControlPlaneStreamMessage {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := make([]*agentpb.ControlPlaneStreamMessage, len(f.sent))
+	out := make([]*connectorpb.ControlPlaneStreamMessage, len(f.sent))
 	copy(out, f.sent)
 	return out
 }
 
-func (f *fakeSender) lastStart() *agentpb.StartStream {
+func (f *fakeSender) lastStart() *connectorpb.StartStream {
 	msgs := f.sentMessages()
 	for _, m := range msgs {
 		if s := m.GetStart(); s != nil {
@@ -41,9 +41,9 @@ func (f *fakeSender) lastStart() *agentpb.StartStream {
 func TestSessionManager_StartRoutesOutputAndExit(t *testing.T) {
 	m := NewSessionManager(10)
 	snd := &fakeSender{}
-	m.RegisterAgentStream("agent-1", snd)
+	m.RegisterConnectorStream("connector-1", snd)
 
-	sess, err := m.Start("agent-1", "", []string{"logs", "-f", "p"}, "app")
+	sess, err := m.Start("connector-1", "", []string{"logs", "-f", "p"}, "app")
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -53,8 +53,8 @@ func TestSessionManager_StartRoutesOutputAndExit(t *testing.T) {
 	}
 	sid := msgs[0].GetStart().GetSessionId()
 
-	m.Route(&agentpb.AgentStreamMessage{Msg: &agentpb.AgentStreamMessage_Output{
-		Output: &agentpb.StreamOutput{SessionId: sid, Type: agentpb.OutputType_OUTPUT_TYPE_STDOUT, Data: []byte("hello\n")},
+	m.Route(&connectorpb.ConnectorStreamMessage{Msg: &connectorpb.ConnectorStreamMessage_Output{
+		Output: &connectorpb.StreamOutput{SessionId: sid, Type: connectorpb.OutputType_OUTPUT_TYPE_STDOUT, Data: []byte("hello\n")},
 	}})
 	select {
 	case chunk := <-sess.Output:
@@ -65,8 +65,8 @@ func TestSessionManager_StartRoutesOutputAndExit(t *testing.T) {
 		t.Fatal("no output chunk")
 	}
 
-	m.Route(&agentpb.AgentStreamMessage{Msg: &agentpb.AgentStreamMessage_Exit{
-		Exit: &agentpb.StreamExit{SessionId: sid, ExitCode: 0},
+	m.Route(&connectorpb.ConnectorStreamMessage{Msg: &connectorpb.ConnectorStreamMessage_Exit{
+		Exit: &connectorpb.StreamExit{SessionId: sid, ExitCode: 0},
 	}})
 	code, _ := sess.Wait()
 	if code != 0 {
@@ -74,16 +74,16 @@ func TestSessionManager_StartRoutesOutputAndExit(t *testing.T) {
 	}
 }
 
-func TestSessionManager_StartWithoutAgentStream(t *testing.T) {
+func TestSessionManager_StartWithoutConnectorStream(t *testing.T) {
 	m := NewSessionManager(10)
 	if _, err := m.Start("missing", "", []string{"logs"}, ""); err == nil {
-		t.Fatal("expected error when agent has no open stream")
+		t.Fatal("expected error when connector has no open stream")
 	}
 }
 
 func TestSessionManager_MaxConcurrent(t *testing.T) {
 	m := NewSessionManager(1)
-	m.RegisterAgentStream("a", &fakeSender{})
+	m.RegisterConnectorStream("a", &fakeSender{})
 	if _, err := m.Start("a", "", []string{"logs"}, ""); err != nil {
 		t.Fatalf("first start: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestSessionManager_MaxConcurrent(t *testing.T) {
 func TestSessionManager_CancelSendsCancel(t *testing.T) {
 	m := NewSessionManager(10)
 	snd := &fakeSender{}
-	m.RegisterAgentStream("a", snd)
+	m.RegisterConnectorStream("a", snd)
 	sess, _ := m.Start("a", "", []string{"logs"}, "")
 	m.Cancel(sess.ID)
 	found := false
@@ -109,18 +109,18 @@ func TestSessionManager_CancelSendsCancel(t *testing.T) {
 	}
 }
 
-func TestSessionManager_AgentDisconnectClosesSessions(t *testing.T) {
+func TestSessionManager_ConnectorDisconnectClosesSessions(t *testing.T) {
 	m := NewSessionManager(10)
 	snd := &fakeSender{}
-	m.RegisterAgentStream("a", snd)
+	m.RegisterConnectorStream("a", snd)
 	sess, _ := m.Start("a", "", []string{"logs"}, "")
-	m.UnregisterAgentStream("a", snd)
+	m.UnregisterConnectorStream("a", snd)
 	if _, ok := <-sess.Output; ok {
 		t.Error("expected output channel closed after disconnect")
 	}
 }
 
-// An agent that reopened its stream keeps it when the old handler exits.
+// A connector that reopened its stream keeps it when the old handler exits.
 func TestSessionManager_UnregisterOnlyCurrentStream(t *testing.T) {
 	old, current := &fakeSender{}, &fakeSender{}
 	tests := []struct {
@@ -134,10 +134,10 @@ func TestSessionManager_UnregisterOnlyCurrentStream(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := NewSessionManager(10)
-			m.RegisterAgentStream("a", old)
-			m.RegisterAgentStream("a", current)
-			if got := m.UnregisterAgentStream("a", tt.unregister); got != tt.want {
-				t.Fatalf("UnregisterAgentStream = %v, want %v", got, tt.want)
+			m.RegisterConnectorStream("a", old)
+			m.RegisterConnectorStream("a", current)
+			if got := m.UnregisterConnectorStream("a", tt.unregister); got != tt.want {
+				t.Fatalf("UnregisterConnectorStream = %v, want %v", got, tt.want)
 			}
 			_, err := m.Start("a", "", []string{"logs"}, "")
 			if (err == nil) == tt.want {
@@ -147,20 +147,20 @@ func TestSessionManager_UnregisterOnlyCurrentStream(t *testing.T) {
 	}
 }
 
-// recordingSender captures messages sent to an agent.
+// recordingSender captures messages sent to a connector.
 type recordingSender struct {
 	mu   sync.Mutex
-	msgs []*agentpb.ControlPlaneStreamMessage
+	msgs []*connectorpb.ControlPlaneStreamMessage
 }
 
-func (r *recordingSender) Send(m *agentpb.ControlPlaneStreamMessage) error {
+func (r *recordingSender) Send(m *connectorpb.ControlPlaneStreamMessage) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.msgs = append(r.msgs, m)
 	return nil
 }
 
-func (r *recordingSender) last() *agentpb.ControlPlaneStreamMessage {
+func (r *recordingSender) last() *connectorpb.ControlPlaneStreamMessage {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.msgs) == 0 {
@@ -172,7 +172,7 @@ func (r *recordingSender) last() *agentpb.ControlPlaneStreamMessage {
 func TestSessionManager_PortForward(t *testing.T) {
 	m := NewSessionManager(10)
 	rs := &recordingSender{}
-	m.RegisterAgentStream("a1", rs)
+	m.RegisterConnectorStream("a1", rs)
 
 	sess, err := m.StartPortForward("a1", "", "pod", "ns", []uint32{5432})
 	if err != nil {
@@ -195,27 +195,27 @@ func TestSessionManager_PortForward(t *testing.T) {
 		t.Fatalf("PfData wrong: %+v", rs.last())
 	}
 
-	// Agent->control plane routing lands on PfOutput.
-	m.Route(&agentpb.AgentStreamMessage{Msg: &agentpb.AgentStreamMessage_PfReady{PfReady: &agentpb.PfReady{SessionId: sess.ID}}})
+	// Connector->control plane routing lands on PfOutput.
+	m.Route(&connectorpb.ConnectorStreamMessage{Msg: &connectorpb.ConnectorStreamMessage_PfReady{PfReady: &connectorpb.PfReady{SessionId: sess.ID}}})
 	if c := <-sess.PfOutput; c.Kind != PfKindReady {
 		t.Fatalf("want PfKindReady, got %+v", c)
 	}
-	m.Route(&agentpb.AgentStreamMessage{Msg: &agentpb.AgentStreamMessage_PfData{PfData: &agentpb.PfData{SessionId: sess.ID, ConnId: 1, Data: []byte("hi")}}})
+	m.Route(&connectorpb.ConnectorStreamMessage{Msg: &connectorpb.ConnectorStreamMessage_PfData{PfData: &connectorpb.PfData{SessionId: sess.ID, ConnId: 1, Data: []byte("hi")}}})
 	if c := <-sess.PfOutput; c.Kind != PfKindData || c.ConnID != 1 || string(c.Data) != "hi" {
 		t.Fatalf("want PfData chunk, got %+v", c)
 	}
 
-	if err := m.SendPfOpen("nope", 1, 1); err != ErrNoAgentStream {
-		t.Fatalf("unknown session: want ErrNoAgentStream, got %v", err)
+	if err := m.SendPfOpen("nope", 1, 1); err != ErrNoConnectorStream {
+		t.Fatalf("unknown session: want ErrNoConnectorStream, got %v", err)
 	}
 }
 
 func TestSessionManager_StartInteractiveAndControl(t *testing.T) {
 	m := NewSessionManager(10)
 	rs := &recordingSender{}
-	m.RegisterAgentStream("agent-1", rs)
+	m.RegisterConnectorStream("connector-1", rs)
 
-	sess, err := m.StartInteractive("agent-1", "", []string{"exec", "-i", "-t", "p", "--", "sh"}, "ns", 40, 120)
+	sess, err := m.StartInteractive("connector-1", "", []string{"exec", "-i", "-t", "p", "--", "sh"}, "ns", 40, 120)
 	if err != nil {
 		t.Fatalf("start interactive: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestSessionManager_StartInteractiveAndControl(t *testing.T) {
 		t.Fatalf("Resize wrong: %+v", rs.last())
 	}
 
-	if err := m.SendStdin("nope", []byte("x")); err != ErrNoAgentStream {
-		t.Fatalf("unknown session: want ErrNoAgentStream, got %v", err)
+	if err := m.SendStdin("nope", []byte("x")); err != ErrNoConnectorStream {
+		t.Fatalf("unknown session: want ErrNoConnectorStream, got %v", err)
 	}
 }

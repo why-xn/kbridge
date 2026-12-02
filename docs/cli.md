@@ -43,8 +43,8 @@ Invalidates the refresh token on the server and clears the local token.
 
 ### `kb clusters list` (alias `ls`)
 Lists every cluster the control plane knows, sorted by name, and its status.
-A cluster with no agent registered (for example right after a control plane
-restart, until its agent reconnects) shows `disconnected`.
+A cluster with no connector registered (for example right after a control plane
+restart, until its connector reconnects) shows `disconnected`.
 
 ```bash
 kb clusters list
@@ -82,7 +82,7 @@ log records it as `apply -f -`, kubectl may warn about a missing
 else changed the object meanwhile the save fails with a `Conflict`: run
 `kb edit` again.
 
-**Local manifests (`-f`).** kubectl runs on the agent, so the CLI reads local
+**Local manifests (`-f`).** kubectl runs on the connector, so the CLI reads local
 `-f` inputs — files, directories (`-R` to recurse) and `-` (stdin) — and sends
 their contents along. `http(s)` URLs are fetched by the CLI (10 MiB limit).
 Kustomize (`-k`) is not supported; pipe it instead:
@@ -99,14 +99,14 @@ with plain kubectl. Only kubectl's own `-n`/`--namespace` counts, in any form
 `kb exec web -- grep -n web /f` the namespace is `default`.
 
 **One-shot commands.** A command without a follow/watch flag and without
-`exec -i`/`-it` is one-shot: the agent runs it and `kb` prints the output when
-it ends. It may run for up to 5 minutes; then the agent stops it and `kb`
+`exec -i`/`-it` is one-shot: the connector runs it and `kb` prints the output when
+it ends. It may run for up to 5 minutes; then the connector stops it and `kb`
 exits with status 1, with `Error: command execution timed out` or with no
 message at all (`kb admin audit` shows it as `timeout` or `failed`). A process
 it started in a container may keep running.
-The agent runs one-shot commands for a cluster one at a
+The connector runs one-shot commands for a cluster one at a
 time, so while one runs, every other user's one-shot command on that cluster
-waits. Stopping `kb` (Ctrl-C) does not stop the command on the agent. Run
+waits. Stopping `kb` (Ctrl-C) does not stop the command on the connector. Run
 anything that may not end quickly, such as a `sleep`, a migration or a
 `tail -f`, with `kb exec -i`.
 
@@ -196,7 +196,7 @@ that namespace to your role.
 
 **A rule kbridge applies to everyone** also starts with
 `Error from server (Forbidden)`, but says the namespace `is reserved for the
-kbridge agent` or that the request `is not allowed through kbridge`:
+kbridge connector` or that the request `is not allowed through kbridge`:
 
 ```text
 Error from server (Forbidden): reading secrets across all namespaces is not allowed through kbridge (get secrets)
@@ -228,8 +228,8 @@ Before you ask, check three things:
 
 Some commands kbridge refuses for everyone, whatever the role: connection and
 file flags such as `--server` or `--kubeconfig`, verbs such as `cp`, `proxy`
-and `config`, and anything in the agent's own namespace. See
-[security.md](security.md#layer-2--the-agent-what-kubectl-can-actually-do)
+and `config`, and anything in the connector's own namespace. See
+[security.md](security.md#layer-2--the-connector-what-kubectl-can-actually-do)
 for the full list. Admins: [rbac.md](rbac.md) says how a command maps to a
 rule and how to add `clusterAccess`.
 
@@ -252,20 +252,20 @@ kb admin users create --email ci@corp.com --name CI --password "$TOKEN"
 | `--name` | Display name (required) |
 | `--password` | Password (prompted if omitted) |
 
-### `kb admin agent-tokens` (alias `tokens`)
-Manage the tokens agents use to register. Subcommands: `create`, `list`, `revoke`.
+### `kb admin connector-tokens` (alias `tokens`)
+Manage the tokens connectors use to register. Subcommands: `create`, `list`, `revoke`.
 
 ```bash
-# Generate a token for a cluster (printed once — set it as the agent's control_plane.token)
-kb admin agent-tokens create --cluster prod-us-east --description "prod agent"
-kb admin agent-tokens create --cluster dev --expires-in-days 90
+# Generate a token for a cluster (printed once — set it as the connector's control_plane.token)
+kb admin connector-tokens create --cluster prod-us-east --description "prod connector"
+kb admin connector-tokens create --cluster dev --expires-in-days 90
 
 # List tokens (shows the prefix, never the secret)
-kb admin agent-tokens list
-kb admin agent-tokens list --cluster prod-us-east
+kb admin connector-tokens list
+kb admin connector-tokens list --cluster prod-us-east
 
 # Revoke a token by ID
-kb admin agent-tokens revoke <id>
+kb admin connector-tokens revoke <id>
 ```
 
 | `create` flag | Description |
@@ -319,10 +319,10 @@ What each status means, and which fields only the API returns, is in the
 [admin guide](admin.md#audit-logs).
 
 ### `kb admin rbac status`
-Shows, per cluster, whether the RoleBindings the agent manages match the
+Shows, per cluster, whether the RoleBindings the connector manages match the
 policy's `clusterAccess`: columns `CLUSTER`, `VERSION` (hash of the desired
 bindings), `STATE` (`in sync` or `drift`), `ERRORS` and `REPORTED` (when the
-agent last reported). Each error is listed under its row with the command that
+connector last reported). Each error is listed under its row with the command that
 fixes it, for example the Pod Security label a namespace is missing. See
 [rbac.md](rbac.md#cluster-bindings-clusteraccess).
 

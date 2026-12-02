@@ -12,7 +12,7 @@ import (
 )
 
 // TestConsole covers the admin console and the API calls it makes, against the
-// real control plane and agent.
+// real control plane and connector.
 func TestConsole(t *testing.T) {
 	base := *controlPlaneURL
 

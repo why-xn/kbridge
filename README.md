@@ -23,10 +23,10 @@ A lightweight access gateway that lets you manage multiple Kubernetes clusters f
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture.gif">
-  <img src="docs/assets/architecture-light.gif" alt="Animated: both agents dial out to the control plane; an allowed command is checked, runs on the staging cluster as kbridge:dev@example.com and is audited; a refused command stops at the control plane and is audited too">
+  <img src="docs/assets/architecture-light.gif" alt="Animated: both connectors dial out to the control plane; an allowed command is checked, runs on the staging cluster as kbridge:dev@example.com and is audited; a refused command stops at the control plane and is audited too">
 </picture>
 
-1. **Each cluster runs a small agent** that dials out to the control plane over
+1. **Each cluster runs a small connector** that dials out to the control plane over
    gRPC. No inbound port is opened and no kubeconfig leaves the cluster.
 2. **You run `kb` with kubectl syntax.** The CLI sends your login token and the
    command to the control plane.
@@ -34,22 +34,22 @@ A lightweight access gateway that lets you manage multiple Kubernetes clusters f
    guardrails may refuse it, demand a reason, or require an approved grant
    (guardrails and grants: next release). Nothing reaches a cluster without
    passing this one chokepoint.
-4. **The agent runs kubectl as you.** kubectl holds no credential of its own; it
-   goes through a loopback proxy in the agent that impersonates
+4. **The connector runs kubectl as you.** kubectl holds no credential of its own; it
+   goes through a loopback proxy in the connector that impersonates
    `kbridge:<your email>`, so the cluster's RBAC and its own audit log see the
-   user, not the agent. The agent keeps RoleBindings in step with the policy.
+   user, not the connector. The connector keeps RoleBindings in step with the policy.
 5. **The result comes back and the attempt is recorded**, whether it ran or was
    refused: user, cluster, command, and outcome, in the kbridge audit log.
 
-One-shot commands are queued and polled by the agent. `logs -f`, `exec -it`, and
-port-forward run over one persistent stream between agent and control plane and
+One-shot commands are queued and polled by the connector. `logs -f`, `exec -it`, and
+port-forward run over one persistent stream between connector and control plane and
 HTTP/2 streams between CLI and control plane. See
 [docs/architecture.md](docs/architecture.md) for the request lifecycle, the
 transports, the authorization pipeline, and the trust model.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/console.gif">
-  <img src="docs/assets/console-light.gif" alt="The read-only admin console at the control plane root: each cluster's connection and RBAC sync state, the audit log of every command attempt with its filters, agent tokens, and users with their roles">
+  <img src="docs/assets/console-light.gif" alt="The read-only admin console at the control plane root: each cluster's connection and RBAC sync state, the audit log of every command attempt with its filters, connector tokens, and users with their roles">
 </picture>
 
 The kbridge admin account also gets a read-only web console at the control
@@ -59,9 +59,9 @@ plane root (`/`); see [docs/console.md](docs/console.md).
 
 ### Run your own kbridge
 
-kbridge is self-hosted: you run the control plane and an agent in each
+kbridge is self-hosted: you run the control plane and a connector in each
 cluster. Follow the [Helm quick start](docs/installation.md#quick-start-helm-one-cluster).
-It puts the control plane and an agent on one cluster (kind works) in about
+It puts the control plane and a connector on one cluster (kind works) in about
 20 minutes, and ends on a refused command and its audit entry.
 
 ### You are taking it to production
@@ -132,14 +132,14 @@ against its role and recorded under its name.
 ## Solution
 
 kbridge puts a **control plane** between people and clusters. Nobody holds
-cluster credentials: the user runs a CLI, each cluster runs a small agent that
+cluster credentials: the user runs a CLI, each cluster runs a small connector that
 dials *outbound*, and every command is checked before it is forwarded. No inbound
 ports, no kubeconfig distribution, no VPN.
 
 1. **Control plane (`kbridge-control-plane`)** authenticates the user, decides
    whether the command may run, routes it, and records the outcome. The one place
    access is granted and revoked.
-2. **Cluster agent (`kbridge-agent`)** runs inside each cluster, opens an
+2. **Cluster connector (`kbridge-connector`)** runs inside each cluster, opens an
    outbound gRPC connection, runs approved commands with kubectl as the
    requesting user, and returns the result. Because it dials out, no firewall
    change is needed, and because it holds the credentials, the control plane
@@ -152,13 +152,13 @@ What that changes:
 
 | Problem | What kbridge does |
 |---|---|
-| Credential sprawl | Users authenticate to the control plane; cluster credentials never leave the agent, and access is revoked centrally |
-| Network exposure | The agent dials out, so no inbound port, bastion, or VPN is required |
+| Credential sprawl | Users authenticate to the control plane; cluster credentials never leave the connector, and access is revoked centrally |
+| Network exposure | The connector dials out, so no inbound port, bastion, or VPN is required |
 | Standing access | Just-in-time grants: request a role for a bounded window with a reason, someone approves, and it expires on its own *(next release)* |
 | Mistakes reaching the cluster | Guardrails evaluate the command before it is forwarded, so a destructive operation is refused rather than recorded *(next release)* |
 | Records that do not answer the question | One audit log across every cluster: who ran which command where, and whether it ran. Commands run as the user, so the cluster's own audit log names them too. *(Next release: the reason and the approval that admitted each command.)* |
 
-**Security in brief.** Users never hold a cluster credential; only the agent
+**Security in brief.** Users never hold a cluster credential; only the connector
 does. Commands run as `kbridge:<email>` through impersonation, so the
 cluster's RBAC and audit log see the person. Every attempt, allowed or
 refused, is in the kbridge audit log. See [docs/security.md](docs/security.md)
@@ -260,8 +260,8 @@ request, the decision, and everything run under it.
 | **Use** | [CLI reference](docs/cli.md) | Every command; what to do when one is refused |
 | | [Admin console](docs/console.md) | The read-only web console at the control plane root |
 | **Install** | [Installation](docs/installation.md) | Helm quick start; CLI, Docker, from source |
-| | [Production install](docs/production-install.md) | Secrets, TLS, and agents in other clusters |
-| **Operate** | [Admin guide](docs/admin.md) | Onboard a user, agent tokens, audit logs |
+| | [Production install](docs/production-install.md) | Secrets, TLS, and connectors in other clusters |
+| **Operate** | [Admin guide](docs/admin.md) | Onboard a user, connector tokens, audit logs |
 | | [RBAC](docs/rbac.md) | Policy file format, cluster bindings, guardrails and just-in-time access (next release), reloading |
 | | [Security hardening](docs/security.md) | Hardening checklist, two-layer authorization, limits |
 | | [Operations](docs/operations.md) | Backup, upgrades, token rotation, troubleshooting |

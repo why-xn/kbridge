@@ -23,7 +23,7 @@ const (
 	developerAccess = "        clusterRole: edit\n        namespaces: [\"e2e-dev\"]\n"
 )
 
-// TestRBACSync_BindsFromPolicy checks the agent binds the developer as the
+// TestRBACSync_BindsFromPolicy checks the connector binds the developer as the
 // harness policy's clusterAccess says, and that the user can then act.
 func TestRBACSync_BindsFromPolicy(t *testing.T) {
 	ensureUser(t, developerEmail)
@@ -40,7 +40,7 @@ func TestRBACSync_BindsFromPolicy(t *testing.T) {
 }
 
 // TestRBACSync_RevertsDrift adds a stranger to a synced binding by hand; the
-// agent's watch must put the binding back.
+// connector's watch must put the binding back.
 func TestRBACSync_RevertsDrift(t *testing.T) {
 	ensureUser(t, developerEmail)
 	waitDeveloperBound(t)
@@ -72,7 +72,7 @@ func TestRBACSync_ReportsCeiling(t *testing.T) {
 `)
 	want := "binding kbridge-developer-admin:"
 	errLine := waitSyncError(t, want)
-	const ceilingCopy = "clusterRole admin is outside this cluster's accessCeiling (agent chart value accessCeiling.clusterRoles); ask the cluster owner to raise it"
+	const ceilingCopy = "clusterRole admin is outside this cluster's accessCeiling (connector chart value accessCeiling.clusterRoles); ask the cluster owner to raise it"
 	if !strings.Contains(errLine, ceilingCopy) {
 		t.Errorf("error %q does not explain the ceiling: want %q", errLine, ceilingCopy)
 	}
@@ -86,24 +86,24 @@ func TestRBACSync_ReportsCeiling(t *testing.T) {
 	assertOtherBindingsKept(t)
 }
 
-// TestRBACSync_NeverProtectedNamespace names the agent's own namespace in
-// policy; the agent refuses it and writes nothing there.
+// TestRBACSync_NeverProtectedNamespace names the connector's own namespace in
+// policy; the connector refuses it and writes nothing there.
 func TestRBACSync_NeverProtectedNamespace(t *testing.T) {
 	ensureUser(t, developerEmail)
 	waitDeveloperBound(t)
 	withPolicyEntry(t, fmt.Sprintf(`      - clusters: ["*"]
         clusterRole: view
         namespaces: [%q]
-`, agentNamespace))
-	waitSyncError(t, fmt.Sprintf(`binding kbridge-developer-view: namespace %q is reserved for the kbridge agent`, agentNamespace))
-	if exec.Command("kubectl", "get", "rolebinding", "kbridge-developer-view", "-n", agentNamespace).Run() == nil {
-		t.Error("binding written in the agent's namespace")
+`, connectorNamespace))
+	waitSyncError(t, fmt.Sprintf(`binding kbridge-developer-view: namespace %q is reserved for the kbridge connector`, connectorNamespace))
+	if exec.Command("kubectl", "get", "rolebinding", "kbridge-developer-view", "-n", connectorNamespace).Run() == nil {
+		t.Error("binding written in the connector's namespace")
 	}
 	assertOtherBindingsKept(t)
 }
 
 // TestRBACSync_RequiresPodSecurity grants the developer edit in e2e-nopsa,
-// which does not enforce Pod Security: the agent refuses until the namespace
+// which does not enforce Pod Security: the connector refuses until the namespace
 // is labelled baseline, then binds, and revokes once the label is removed.
 func TestRBACSync_RequiresPodSecurity(t *testing.T) {
 	const ns = "e2e-nopsa"
@@ -203,7 +203,7 @@ func writePolicy(t *testing.T, policy string) {
 	}
 }
 
-// waitDeveloperBound waits until the agent has bound the developer in e2e-dev.
+// waitDeveloperBound waits until the connector has bound the developer in e2e-dev.
 func waitDeveloperBound(t *testing.T) {
 	t.Helper()
 	if !poll(syncWait, func() bool { return strings.Contains(bindingUsers(t, devNamespace, developerBinding), developerUser) }) {
@@ -317,7 +317,7 @@ const (
 )
 
 // TestRBACSync_GrantAddsAndRemovesUser approves a one-minute grant for the
-// developer on e2e-grant: the agent binds them, the write works, and once the
+// developer on e2e-grant: the connector binds them, the write works, and once the
 // grant expires the binding empties again and kbridge refuses the write.
 func TestRBACSync_GrantAddsAndRemovesUser(t *testing.T) {
 	ensureUser(t, developerEmail)

@@ -2,7 +2,7 @@
 # Generate a self-signed TLS certificate for local kbridge development.
 #
 # Produces a cert/key valid for localhost and 127.0.0.1. The same cert acts as
-# its own CA: point control plane at tls.crt/tls.key and the agent at tls.crt as its
+# its own CA: point control plane at tls.crt/tls.key and the connector at tls.crt as its
 # ca_file. NOT for production use.
 set -euo pipefail
 
@@ -27,4 +27,4 @@ chmod 600 "${OUT_DIR}/tls.key"
 
 echo "Wrote ${OUT_DIR}/tls.crt and ${OUT_DIR}/tls.key (valid ${DAYS} days)."
 echo "Control plane: tls.cert_file=${OUT_DIR}/tls.crt  tls.key_file=${OUT_DIR}/tls.key"
-echo "Agent:    control_plane.tls.enabled=true  control_plane.tls.ca_file=${OUT_DIR}/tls.crt"
+echo "Connector:    control_plane.tls.enabled=true  control_plane.tls.ca_file=${OUT_DIR}/tls.crt"

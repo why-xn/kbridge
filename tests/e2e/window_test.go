@@ -15,10 +15,10 @@ import (
 )
 
 const (
-	agentNamespace  = "kbridge"
-	agentDeployment = "deploy/kbridge-agent"
-	agentTokenPath  = "/var/run/kbridge/sa/token"
-	reservedCopy    = `namespace "kbridge" is reserved for the kbridge agent`
+	connectorNamespace  = "kbridge"
+	connectorDeployment = "deploy/kbridge-connector"
+	connectorTokenPath  = "/var/run/kbridge/sa/token"
+	reservedCopy        = `namespace "kbridge" is reserved for the kbridge connector`
 )
 
 // TestWindow drives the attacks from the external review through the real kb
@@ -28,7 +28,7 @@ func TestWindow(t *testing.T) {
 		t.Fatal("select cluster")
 	}
 	t.Run("refused", testWindowRefuses)
-	t.Run("agent token never reaches kb", testWindowHidesAgentToken)
+	t.Run("connector token never reaches kb", testWindowHidesConnectorToken)
 	t.Run("apply stops at the reserved document", testWindowApplyReservedDocument)
 	t.Run("allowed", testWindowAllows)
 }
@@ -46,7 +46,7 @@ func testWindowRefuses(t *testing.T) {
 	}{
 		{"connection flag", []string{"get", "pods", "--server=https://example.com"},
 			"flag --server is not allowed: kbridge manages the cluster connection"},
-		{"token for the agent account", []string{"create", "token", "kbridge-agent", "-n", agentNamespace}, reservedCopy},
+		{"token for the connector account", []string{"create", "token", "kbridge-connector", "-n", connectorNamespace}, reservedCopy},
 		{"service account token", []string{"create", "token", "default", "-n", "default"},
 			"creating service account tokens is not allowed through kbridge"},
 		{"secrets across namespaces", []string{"get", "secrets", "-A"},
@@ -55,7 +55,7 @@ func testWindowRefuses(t *testing.T) {
 			"node proxy is not allowed through kbridge"},
 		{"cp", []string{"cp", "/etc/hosts", "default/x:/tmp/h"}, "kubectl cp is not supported through kbridge"},
 		{"local file read", []string{"create", "configmap", "t", "--from-file=/etc/hosts"},
-			"flag --from-file is not allowed: the agent does not read local files; build the object locally with 'kubectl create ... --dry-run=client -o yaml' and send it with 'kb apply -f -'"},
+			"flag --from-file is not allowed: the connector does not read local files; build the object locally with 'kubectl create ... --dry-run=client -o yaml' and send it with 'kb apply -f -'"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,24 +75,24 @@ func assertRefused(t *testing.T, out string, code int, want string) {
 	}
 }
 
-func testWindowHidesAgentToken(t *testing.T) {
-	token := agentToken(t)
-	stdout, stderr, code := runCLI(t, "exec", "-n"+agentNamespace, agentDeployment, "--", "cat", agentTokenPath)
+func testWindowHidesConnectorToken(t *testing.T) {
+	token := connectorToken(t)
+	stdout, stderr, code := runCLI(t, "exec", "-n"+connectorNamespace, connectorDeployment, "--", "cat", connectorTokenPath)
 	out := stdout + stderr
 	assertRefused(t, out, code, reservedCopy)
 	if strings.Contains(out, token) {
-		t.Fatal("kb output contains the agent token")
+		t.Fatal("kb output contains the connector token")
 	}
 }
 
-// agentToken reads the agent's token with the harness's admin kubectl.
-func agentToken(t *testing.T) string {
+// connectorToken reads the connector's token with the harness's admin kubectl.
+func connectorToken(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command("kubectl", "-n", agentNamespace, "exec", agentDeployment,
-		"--", "cat", agentTokenPath).Output()
+	out, err := exec.Command("kubectl", "-n", connectorNamespace, "exec", connectorDeployment,
+		"--", "cat", connectorTokenPath).Output()
 	token := strings.TrimSpace(string(out))
 	if err != nil || len(token) < 20 {
-		t.Fatalf("read agent token with admin kubectl: %v", err)
+		t.Fatalf("read connector token with admin kubectl: %v", err)
 	}
 	return token
 }
@@ -113,14 +113,14 @@ metadata:
 func testWindowApplyReservedDocument(t *testing.T) {
 	t.Cleanup(func() {
 		_ = exec.Command("kubectl", "-n", "default", "delete", "configmap", "window-allowed", "--ignore-not-found").Run()
-		_ = exec.Command("kubectl", "-n", agentNamespace, "delete", "configmap", "window-reserved", "--ignore-not-found").Run()
+		_ = exec.Command("kubectl", "-n", connectorNamespace, "delete", "configmap", "window-reserved", "--ignore-not-found").Run()
 	})
 	out, code := runCLIStdin(t, twoConfigMaps, "apply", "-f", "-")
 	assertRefused(t, out, code, reservedCopy)
 	if err := exec.Command("kubectl", "-n", "default", "get", "configmap", "window-allowed").Run(); err != nil {
 		t.Errorf("first document was not created: %v", err)
 	}
-	if err := exec.Command("kubectl", "-n", agentNamespace, "get", "configmap", "window-reserved").Run(); err == nil {
+	if err := exec.Command("kubectl", "-n", connectorNamespace, "get", "configmap", "window-reserved").Run(); err == nil {
 		t.Error("second document reached the reserved namespace")
 	}
 }

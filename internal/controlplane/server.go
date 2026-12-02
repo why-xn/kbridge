@@ -17,42 +17,42 @@ import (
 	"google.golang.org/grpc"
 )
 
-// DisconnectCheckInterval is how often to check for disconnected agents.
+// DisconnectCheckInterval is how often to check for disconnected connectors.
 const DisconnectCheckInterval = 15 * time.Second
 
 // Server is the main control plane that runs both HTTP and gRPC servers.
 type Server struct {
-	config       *Config
-	httpServer   *http.Server
-	grpcServer   *grpc.Server
-	agentStore   *AgentStore
-	store        Store
-	commandQueue *CommandQueue
-	policy       *PolicyEngine
-	notifier     *WebhookNotifier
-	stopCh       chan struct{}
+	config         *Config
+	httpServer     *http.Server
+	grpcServer     *grpc.Server
+	connectorStore *ConnectorStore
+	store          Store
+	commandQueue   *CommandQueue
+	policy         *PolicyEngine
+	notifier       *WebhookNotifier
+	stopCh         chan struct{}
 }
 
-// failQueuedOnDisconnect fails a dropped agent's commands with the message the
+// failQueuedOnDisconnect fails a dropped connector's commands with the message the
 // CLI shows for a disconnected cluster, so the user sees one wording.
 func failQueuedOnDisconnect(q *CommandQueue) func(string, string) {
 	return func(id, cluster string) {
-		q.FailForAgent(id, fmt.Sprintf("cluster %q: agent is disconnected", cluster))
+		q.FailForConnector(id, fmt.Sprintf("cluster %q: connector is disconnected", cluster))
 	}
 }
 
-// onAgentDisconnect fails a dropped agent's commands and closes its streams.
-func onAgentDisconnect(q *CommandQueue, sm *SessionManager) func(string, string) {
+// onConnectorDisconnect fails a dropped connector's commands and closes its streams.
+func onConnectorDisconnect(q *CommandQueue, sm *SessionManager) func(string, string) {
 	failQueued := failQueuedOnDisconnect(q)
 	return func(id, cluster string) {
 		failQueued(id, cluster)
-		sm.DropAgent(id)
+		sm.DropConnector(id)
 	}
 }
 
 // NewServer creates a new control plane server with the given configuration.
 func NewServer(cfg *Config) (*Server, error) {
-	agentStore := NewAgentStore()
+	connectorStore := NewConnectorStore()
 	commandQueue := NewCommandQueue()
 
 	// Open SQLite store
@@ -72,16 +72,16 @@ func NewServer(cfg *Config) (*Server, error) {
 		seedAdminUser(dbStore, cfg)
 	}
 
-	// Seed a bootstrap agent token if configured (development convenience)
-	if cfg.Bootstrap.AgentToken != "" && cfg.Bootstrap.AgentCluster != "" {
-		seedAgentToken(dbStore, cfg)
+	// Seed a bootstrap connector token if configured (development convenience)
+	if cfg.Bootstrap.ConnectorToken != "" && cfg.Bootstrap.ConnectorCluster != "" {
+		seedConnectorToken(dbStore, cfg)
 	}
 
 	// Set up auth components
 	jwtManager := auth.NewJWTManager(cfg.Auth.JWTSecret, cfg.Auth.AccessTokenExpiry)
 	authHandlers := NewAuthHandlers(dbStore, jwtManager, cfg.Auth.RefreshTokenExpiry)
-	adminHandlers := NewAdminHandlers(dbStore, cfg.AgentTokenPepper(), agentStore)
-	authenticator := NewAgentAuthenticator(dbStore, cfg.AgentTokenPepper())
+	adminHandlers := NewAdminHandlers(dbStore, cfg.ConnectorTokenPepper(), connectorStore)
+	authenticator := NewConnectorAuthenticator(dbStore, cfg.ConnectorTokenPepper())
 	auditRecorder := NewAuditRecorder(dbStore)
 
 	// Load the RBAC policy if configured; nil engine means enforcement is off.
@@ -98,7 +98,7 @@ func NewServer(cfg *Config) (*Server, error) {
 	}
 
 	sessionManager := NewSessionManager(cfg.Streams.MaxConcurrent)
-	agentStore.OnDisconnect = onAgentDisconnect(commandQueue, sessionManager)
+	connectorStore.OnDisconnect = onConnectorDisconnect(commandQueue, sessionManager)
 	grantService := NewGrantService(dbStore, auditRecorder, cfg.Grants)
 	notifier := NewWebhookNotifier(cfg.Grants.Notify)
 	grantService.SetNotifier(notifier)
@@ -106,12 +106,12 @@ func NewServer(cfg *Config) (*Server, error) {
 		log.Printf("grant notifications enabled for %d webhook(s)", n)
 	}
 
-	httpHandler := NewHTTPServer(agentStore, commandQueue, authHandlers, adminHandlers, policy,
+	httpHandler := NewHTTPServer(connectorStore, commandQueue, authHandlers, adminHandlers, policy,
 		auditRecorder, sessionManager, jwtManager, WithGrants(grantService, cfg.Grants))
 	if cfg.UI.Enabled {
 		httpHandler.registerConsole()
 	}
-	grpcHandler := NewGRPCServer(agentStore, commandQueue, authenticator, sessionManager)
+	grpcHandler := NewGRPCServer(connectorStore, commandQueue, authenticator, sessionManager)
 	grpcHandler.policy = policy
 	adminHandlers.SetPolicy(policy)
 
@@ -120,7 +120,7 @@ func NewServer(cfg *Config) (*Server, error) {
 		dbStore.Close()
 		return nil, fmt.Errorf("configuring grpc tls: %w", err)
 	}
-	grpcSrv := grpc.NewServer(append(grpcOpts, agentKeepalive...)...)
+	grpcSrv := grpc.NewServer(append(grpcOpts, connectorKeepalive...)...)
 	grpcHandler.RegisterWithServer(grpcSrv)
 
 	var httpHandlerFunc http.Handler = httpHandler.Handler()
@@ -136,15 +136,15 @@ func NewServer(cfg *Config) (*Server, error) {
 	}
 
 	return &Server{
-		config:       cfg,
-		httpServer:   httpSrv,
-		grpcServer:   grpcSrv,
-		agentStore:   agentStore,
-		store:        dbStore,
-		commandQueue: commandQueue,
-		policy:       policy,
-		notifier:     notifier,
-		stopCh:       make(chan struct{}),
+		config:         cfg,
+		httpServer:     httpSrv,
+		grpcServer:     grpcSrv,
+		connectorStore: connectorStore,
+		store:          dbStore,
+		commandQueue:   commandQueue,
+		policy:         policy,
+		notifier:       notifier,
+		stopCh:         make(chan struct{}),
 	}, nil
 }
 
@@ -175,42 +175,42 @@ func seedAdminUser(store *SQLiteStore, cfg *Config) {
 	}
 }
 
-// seedAgentToken creates a bootstrap agent token (and its cluster) if one with
+// seedConnectorToken creates a bootstrap connector token (and its cluster) if one with
 // the same value does not already exist. Idempotent across restarts.
-func seedAgentToken(store *SQLiteStore, cfg *Config) {
+func seedConnectorToken(store *SQLiteStore, cfg *Config) {
 	ctx := context.Background()
-	hash := hashAgentToken(cfg.AgentTokenPepper(), cfg.Bootstrap.AgentToken)
-	if existing, _ := store.GetAgentTokenByHash(ctx, hash); existing != nil {
+	hash := hashConnectorToken(cfg.ConnectorTokenPepper(), cfg.Bootstrap.ConnectorToken)
+	if existing, _ := store.GetConnectorTokenByHash(ctx, hash); existing != nil {
 		return
 	}
 
-	cluster, err := store.GetClusterByName(ctx, cfg.Bootstrap.AgentCluster)
+	cluster, err := store.GetClusterByName(ctx, cfg.Bootstrap.ConnectorCluster)
 	if err != nil {
 		log.Printf("Warning: failed to look up bootstrap cluster: %v", err)
 		return
 	}
 	if cluster == nil {
-		cluster = &Cluster{Name: cfg.Bootstrap.AgentCluster, Status: ClusterStatusPending}
+		cluster = &Cluster{Name: cfg.Bootstrap.ConnectorCluster, Status: ClusterStatusPending}
 		if err := store.CreateCluster(ctx, cluster); err != nil {
 			log.Printf("Warning: failed to create bootstrap cluster: %v", err)
 			return
 		}
 	}
 
-	token := &AgentToken{
+	token := &ConnectorToken{
 		ClusterID:   cluster.ID,
 		TokenHash:   hash,
-		TokenPrefix: cfg.Bootstrap.AgentToken[:min(len(cfg.Bootstrap.AgentToken), agentTokenPrefixLen)],
+		TokenPrefix: cfg.Bootstrap.ConnectorToken[:min(len(cfg.Bootstrap.ConnectorToken), connectorTokenPrefixLen)],
 		Description: "bootstrap token (seeded from config)",
 	}
-	if err := store.CreateAgentToken(ctx, token); err != nil {
-		log.Printf("Warning: failed to seed bootstrap agent token: %v", err)
+	if err := store.CreateConnectorToken(ctx, token); err != nil {
+		log.Printf("Warning: failed to seed bootstrap connector token: %v", err)
 	}
 }
 
-// AgentStore returns the server's agent store for external access.
-func (s *Server) AgentStore() *AgentStore {
-	return s.agentStore
+// ConnectorStore returns the server's connector store for external access.
+func (s *Server) ConnectorStore() *ConnectorStore {
+	return s.connectorStore
 }
 
 // CommandQueue returns the server's command queue for external access.
@@ -362,7 +362,7 @@ func (s *Server) runRefreshTokenCleanup() {
 	}
 }
 
-// runDisconnectChecker periodically checks for and marks disconnected agents.
+// runDisconnectChecker periodically checks for and marks disconnected connectors.
 func (s *Server) runDisconnectChecker() {
 	ticker := time.NewTicker(DisconnectCheckInterval)
 	defer ticker.Stop()
@@ -370,7 +370,7 @@ func (s *Server) runDisconnectChecker() {
 	for {
 		select {
 		case <-ticker.C:
-			s.agentStore.MarkDisconnected()
+			s.connectorStore.MarkDisconnected()
 		case <-s.stopCh:
 			return
 		}

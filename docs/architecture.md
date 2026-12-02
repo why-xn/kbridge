@@ -7,7 +7,7 @@ two-layer authorization model see [security.md](security.md).
 ## The shape of it
 
 Three processes. The user runs a CLI that holds no cluster credentials. Each
-cluster runs an agent that holds the Kubernetes credentials and **dials out**. A
+cluster runs a connector that holds the Kubernetes credentials and **dials out**. A
 control plane sits between them, deciding what may run and recording what did.
 
 ```mermaid
@@ -15,8 +15,8 @@ flowchart LR
     CLI["kb CLI<br/>no cluster credentials"]
     CP["Control plane<br/>auth · policy · routing · audit"]
     DB[("SQLite<br/>users, grants, audit")]
-    A1["agent<br/>cluster A"]
-    A2["agent<br/>cluster B"]
+    A1["connector<br/>cluster A"]
+    A2["connector<br/>cluster B"]
     K1["kube-apiserver A"]
     K2["kube-apiserver B"]
 
@@ -30,7 +30,7 @@ flowchart LR
 
 Two properties follow from the direction of the arrows:
 
-- **No inbound path into a cluster.** The agent opens the connection, so no
+- **No inbound path into a cluster.** The connector opens the connection, so no
   firewall rule, bastion, VPN, or public API-server endpoint is needed.
 - **Credentials stay where the work happens.** The control plane never holds a
   kubeconfig. Compromising it does not hand an attacker cluster credentials,
@@ -41,15 +41,15 @@ Two properties follow from the direction of the arrows:
 ```
 cmd/kb                  CLI entry point (binary `kb`, `kbridge` symlink)
 cmd/controlplane        control plane entry point
-cmd/agent               agent entry point
+cmd/connector               connector entry point
 
 internal/policy         authorization domain: no transport, no storage
 internal/controlplane   HTTP + gRPC servers, store, session routing, audit
-internal/agent          gRPC client, kubectl execution, PTY, port-forward
+internal/connector          gRPC client, kubectl execution, PTY, port-forward
 internal/auth           JWT issue/verify, bcrypt, Gin middleware
 internal/execframe      frame codec for interactive exec
 internal/pfframe        frame codec for port-forward
-api/proto/agentpb       generated gRPC code (never edited by hand)
+api/proto/connectorpb       generated gRPC code (never edited by hand)
 ```
 
 One dependency rule matters: **`internal/policy` imports nothing heavy.** It has
@@ -58,7 +58,7 @@ evaluate a policy file offline, which is how `kb policy test` (next release)
 runs in CI without a control plane. `internal/controlplane/policy.go` is a thin alias shim so the
 server's call sites still read naturally.
 
-Changing `api/proto/agent.proto` means running `make proto`. The generated
+Changing `api/proto/connector.proto` means running `make proto`. The generated
 package is not hand-edited.
 
 ## Request lifecycle
@@ -72,12 +72,12 @@ sequenceDiagram
     participant P as policy engine
     participant G as grant service
     participant Q as command queue
-    participant A as agent
+    participant A as connector
     participant K as kubectl
 
     U->>H: POST /clusters/{name}/exec
     H->>H: JWT middleware → claims
-    H->>H: agent connected?
+    H->>H: connector connected?
     H->>P: evaluate(subject, parsed request, reason)
     alt role rules deny
         P-->>H: denied
@@ -93,7 +93,7 @@ sequenceDiagram
         H-->>U: 403 + how to proceed
     else allowed
         P-->>H: allowed
-        H->>Q: enqueue(agentID, command)
+        H->>Q: enqueue(connectorID, command)
         A->>Q: GetPendingCommands (poll, 2s)
         A->>K: kubectl ...
         K-->>A: stdout/stderr/exit
@@ -120,16 +120,16 @@ is also why `--reason` has to be stripped there rather than declared as a flag.
 One-shot queue-and-poll is only one of four transports. Which one runs is decided
 by the CLI from the command itself.
 
-| Path | Trigger | CLI to control plane | Control plane to agent | Agent |
+| Path | Trigger | CLI to control plane | Control plane to connector | Connector |
 |---|---|---|---|---|
-| **One-shot** | anything else | `POST .../exec`, JSON in, JSON out | queue, agent polls every 2s | `kubectl` to completion |
+| **One-shot** | anything else | `POST .../exec`, JSON in, JSON out | queue, connector polls every 2s | `kubectl` to completion |
 | **Streaming** | `-f`, `--follow`, `-w`, `--watch` | `POST .../stream`, chunked response | persistent bidirectional gRPC stream | `kubectl` with output pumped as it appears |
 | **Interactive** | `exec` with `-i` or `-t` | `POST .../exec/attach`, HTTP/2 bidirectional frames | same gRPC stream, `StdinData` and `Resize` messages | real PTY, SIGWINCH resize |
 | **Port-forward** | `port-forward` | `POST .../port-forward`, HTTP/2 bidirectional frames | same gRPC stream, per-connection messages | `kubectl port-forward`, one local dial per connection |
 
-The three long-lived paths share one mechanism: the agent opens a single
+The three long-lived paths share one mechanism: the connector opens a single
 `OpenStream` gRPC connection at startup, and the control plane multiplexes every
-session over it by session ID. That is why an agent needs exactly one outbound
+session over it by session ID. That is why a connector needs exactly one outbound
 connection no matter how many people are streaming through it.
 
 ### Frame codecs
@@ -251,8 +251,8 @@ added without touching the handlers.
 | Table | Holds |
 |---|---|
 | `users` | email, bcrypt hash, active and admin flags |
-| `clusters` | name, status, agent id, last seen |
-| `agent_tokens` | HMAC-SHA256 hash with a server-side pepper, prefix, revoked flag, expiry |
+| `clusters` | name, status, connector id, last seen |
+| `connector_tokens` | HMAC-SHA256 hash with a server-side pepper, prefix, revoked flag, expiry |
 | `refresh_tokens` | hash, expiry, owner |
 | `grants` | subject, scope, status, reason, window, decision, expiry |
 | `audit_logs` | user, cluster, command, status, exit code, duration, client IP, reason, grant id |
@@ -262,7 +262,7 @@ plus a list of added columns applied with `ALTER TABLE` where "already exists" i
 treated as success. That means an existing database upgrades in place on startup,
 and the path is covered by a test that builds the old schema and migrates it.
 
-Live command routing uses an in-memory agent registry and command queue; the
+Live command routing uses an in-memory connector registry and command queue; the
 database is the durable record, not the hot path.
 
 ## Trust model
@@ -273,22 +273,22 @@ answer shapes what the roadmap is for.
 | If this is compromised | The attacker can | The attacker cannot |
 |---|---|---|
 | A user's laptop | Use that user's token until it expires, within their policy | Exceed their policy; act as anyone else |
-| An agent token | Register as that one cluster | Touch any other cluster; a token is bound to one |
-| The agent process | Do whatever its Kubernetes ServiceAccount permits | Exceed that ServiceAccount, which is the hard ceiling |
-| **The control plane** | **Direct agents to run commands the policy should have refused, up to the agent's ServiceAccount** | Obtain cluster credentials, which it never holds |
+| A connector token | Register as that one cluster | Touch any other cluster; a token is bound to one |
+| The connector process | Do whatever its Kubernetes ServiceAccount permits | Exceed that ServiceAccount, which is the hard ceiling |
+| **The control plane** | **Direct connectors to run commands the policy should have refused, up to the connector's ServiceAccount** | Obtain cluster credentials, which it never holds |
 
 That fourth row is the honest limitation today: the control plane is the judge,
 and a corrupt judge lets people through. Three things bound the damage, and two
 of them are planned work.
 
-1. **Shipped.** The agent's ServiceAccount is an absolute ceiling. Scoping it
+1. **Shipped.** The connector's ServiceAccount is an absolute ceiling. Scoping it
    tightly, as [security.md](security.md) describes, is the single most effective
    control available now.
-2. **Planned.** Agent-side hard denies: a small policy the agent enforces itself,
+2. **Planned.** Connector-side hard denies: a small policy the connector enforces itself,
    owned by the cluster operator and invisible to the control plane, so a
    compromised control plane cannot lift it.
 3. **Planned.** Signed commands with impersonation: the user signs each request
-   with a key only they hold and the agent verifies it, then runs the command as
+   with a key only they hold and the connector verifies it, then runs the command as
    that user in Kubernetes. A compromised control plane could then refuse
    commands but not forge one, and the cluster's own RBAC becomes the final
    judge. See [ROADMAP.md](../ROADMAP.md).
@@ -301,13 +301,13 @@ of them are planned work.
 | Request body limit | 1 MiB | On non-streaming routes |
 | Frame payload | 1 MiB | Both codecs |
 | Command timeout | 30s default, 5m max | Per one-shot command |
-| Agent poll | 2s | How often an agent asks for queued work |
-| Heartbeat | 30s, server-directed | The control plane returns the next interval in its response, so it can slow agents down without redeploying them |
-| Disconnect sweep | 15s | How often the control plane marks silent agents disconnected |
+| Connector poll | 2s | How often a connector asks for queued work |
+| Heartbeat | 30s, server-directed | The control plane returns the next interval in its response, so it can slow connectors down without redeploying them |
+| Disconnect sweep | 15s | How often the control plane marks silent connectors disconnected |
 | Login rate limit | 5 per minute, burst 5 | Per client |
 
 A client disconnect cancels its session through context cancellation, and the
-agent's child process is killed rather than orphaned.
+connector's child process is killed rather than orphaned.
 
 ## Configuration
 
@@ -319,7 +319,7 @@ DefaultConfig() → LoadConfig(path) → resolve secrets → Validate()
 
 Secrets resolve from, in precedence order, a `_FILE` environment variable, a
 plain environment variable, a `*_file` config key, then an inline value. That
-applies to the JWT secret, the agent-token pepper, the admin password, and each
+applies to the JWT secret, the connector-token pepper, the admin password, and each
 notification webhook URL and signing secret. Mounting a secret from a file is
 therefore always possible, which is what the Helm charts do.
 
@@ -333,6 +333,6 @@ A short secret fails startup rather than running insecurely.
 | How a command is routed | `internal/controlplane/http.go`, `authorizeExec` |
 | Stream multiplexing | `internal/controlplane/stream_manager.go` |
 | The bidirectional relays | `internal/controlplane/exec_http.go`, `portforward_http.go` |
-| Agent execution | `internal/agent/executor.go` |
+| Connector execution | `internal/connector/executor.go` |
 | Grant lifecycle | `internal/controlplane/grants.go` |
 | CLI dispatch | `internal/cli/dispatch.go`, then `kubectl.go` |

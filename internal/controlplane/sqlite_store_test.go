@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// testPepper is the agent-token HMAC pepper used across tests. Token creation
+// testPepper is the connector-token HMAC pepper used across tests. Token creation
 // and verification must use the same pepper, so all test fixtures share this.
-const testPepper = "test-agent-token-pepper"
+const testPepper = "test-connector-token-pepper"
 
 func newTestStore(t *testing.T) *SQLiteStore {
 	t.Helper()
@@ -45,9 +45,9 @@ func TestSQLiteStore_Migrate(t *testing.T) {
 				t.Fatalf("table should exist: %v", err)
 			}
 		}},
-		{"agent_tokens table", func(t *testing.T) {
+		{"connector_tokens table", func(t *testing.T) {
 			var count int
-			if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM agent_tokens").Scan(&count); err != nil {
+			if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM connector_tokens").Scan(&count); err != nil {
 				t.Fatalf("table should exist: %v", err)
 			}
 		}},
@@ -291,7 +291,7 @@ func TestSQLiteStore_Clusters(t *testing.T) {
 	}
 }
 
-func TestSQLiteStore_AgentTokens(t *testing.T) {
+func TestSQLiteStore_ConnectorTokens(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 
@@ -304,18 +304,18 @@ func TestSQLiteStore_AgentTokens(t *testing.T) {
 		fn   func(t *testing.T)
 	}{
 		{"create and get by hash", func(t *testing.T) {
-			tok := &AgentToken{
+			tok := &ConnectorToken{
 				ClusterID:   cluster.ID,
 				TokenHash:   "hash123",
 				TokenPrefix: "kb_",
 				Description: "test token",
 			}
-			if err := store.CreateAgentToken(ctx, tok); err != nil {
-				t.Fatalf("create agent token: %v", err)
+			if err := store.CreateConnectorToken(ctx, tok); err != nil {
+				t.Fatalf("create connector token: %v", err)
 			}
-			got, err := store.GetAgentTokenByHash(ctx, "hash123")
+			got, err := store.GetConnectorTokenByHash(ctx, "hash123")
 			if err != nil {
-				t.Fatalf("get agent token: %v", err)
+				t.Fatalf("get connector token: %v", err)
 			}
 			if got == nil {
 				t.Fatal("token not found")
@@ -325,7 +325,7 @@ func TestSQLiteStore_AgentTokens(t *testing.T) {
 			}
 		}},
 		{"get non-existent returns nil", func(t *testing.T) {
-			got, err := store.GetAgentTokenByHash(ctx, "nonexistent")
+			got, err := store.GetConnectorTokenByHash(ctx, "nonexistent")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -334,41 +334,41 @@ func TestSQLiteStore_AgentTokens(t *testing.T) {
 			}
 		}},
 		{"list by cluster", func(t *testing.T) {
-			tok2 := &AgentToken{
+			tok2 := &ConnectorToken{
 				ClusterID:   cluster.ID,
 				TokenHash:   "hash456",
 				TokenPrefix: "kb_",
 			}
-			store.CreateAgentToken(ctx, tok2)
-			tokens, err := store.ListAgentTokensByCluster(ctx, cluster.ID)
+			store.CreateConnectorToken(ctx, tok2)
+			tokens, err := store.ListConnectorTokensByCluster(ctx, cluster.ID)
 			if err != nil {
-				t.Fatalf("list agent tokens: %v", err)
+				t.Fatalf("list connector tokens: %v", err)
 			}
 			if len(tokens) < 2 {
 				t.Errorf("expected at least 2 tokens, got %d", len(tokens))
 			}
 		}},
 		{"revoke token", func(t *testing.T) {
-			tok := &AgentToken{
+			tok := &ConnectorToken{
 				ClusterID:   cluster.ID,
 				TokenHash:   "revokeme",
 				TokenPrefix: "kb_",
 			}
-			store.CreateAgentToken(ctx, tok)
-			if err := store.RevokeAgentToken(ctx, tok.ID); err != nil {
+			store.CreateConnectorToken(ctx, tok)
+			if err := store.RevokeConnectorToken(ctx, tok.ID); err != nil {
 				t.Fatalf("revoke token: %v", err)
 			}
-			got, _ := store.GetAgentTokenByHash(ctx, "revokeme")
+			got, _ := store.GetConnectorTokenByHash(ctx, "revokeme")
 			if !got.IsRevoked {
 				t.Error("token should be revoked")
 			}
-			if err := store.RevokeAgentToken(ctx, tok.ID); err != nil {
+			if err := store.RevokeConnectorToken(ctx, tok.ID); err != nil {
 				t.Fatalf("revoking again should succeed: %v", err)
 			}
 		}},
 		{"revoke unknown token", func(t *testing.T) {
-			if err := store.RevokeAgentToken(ctx, "not-a-uuid"); !errors.Is(err, ErrAgentTokenNotFound) {
-				t.Fatalf("want ErrAgentTokenNotFound, got %v", err)
+			if err := store.RevokeConnectorToken(ctx, "not-a-uuid"); !errors.Is(err, ErrConnectorTokenNotFound) {
+				t.Fatalf("want ErrConnectorTokenNotFound, got %v", err)
 			}
 		}},
 	}

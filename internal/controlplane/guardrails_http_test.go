@@ -120,7 +120,7 @@ func TestGuardrail_RequireReasonWithoutOne(t *testing.T) {
 }
 
 // TestGuardrail_ReasonAdmitsAndIsAudited covers the accepted path: a reason gets
-// the command past the guardrail and is stored on the audit entry. No agent
+// the command past the guardrail and is stored on the audit entry. No connector
 // answers, so the command then times out; the short client timeout keeps the
 // wait to the handler's fixed grace period.
 func TestGuardrail_ReasonAdmitsAndIsAudited(t *testing.T) {
@@ -154,9 +154,9 @@ func TestGuardrail_NonProdClusterUnaffected(t *testing.T) {
 	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
 	eng := mustPolicyEngine(t, guardedPolicyYAML)
 
-	agents := NewAgentStore()
-	agents.Register(&AgentInfo{ID: "a2", ClusterName: "dev-1"})
-	srv := NewHTTPServer(agents, NewCommandQueue(),
+	connectors := NewConnectorStore()
+	connectors.Register(&ConnectorInfo{ID: "a2", ClusterName: "dev-1"})
+	srv := NewHTTPServer(connectors, NewCommandQueue(),
 		NewAuthHandlers(store, jm, time.Hour), NewAdminHandlers(store, testPepper, nil), eng,
 		NewAuditRecorder(store), nil, jm)
 	token := userToken(t, jm, store, "dev@corp.com")

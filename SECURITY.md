@@ -35,8 +35,8 @@ a fix before public disclosure.
 ### Transport security
 
 - **Server-authenticated TLS** is supported on both the HTTP REST API and the
-  agent↔control plane gRPC channel. Enable it in `control-plane.yaml` under `tls:`.
-- **mTLS** (mutual TLS for agents) is planned but currently deferred. The
+  connector↔control plane gRPC channel. Enable it in `control-plane.yaml` under `tls:`.
+- **mTLS** (mutual TLS for connectors) is planned but currently deferred. The
   channel is protected by server-auth TLS only.
 
 ### Authentication and secrets
@@ -47,7 +47,7 @@ a fix before public disclosure.
   refuses to start with a shorter value (fail-closed).
 - Secrets can be supplied as a mounted file (recommended in Kubernetes), an
   environment variable, or an inline config value.
-- **Agent tokens** are high-entropy random secrets shown once at creation time
+- **Connector tokens** are high-entropy random secrets shown once at creation time
   and stored only as an HMAC-SHA256 digest keyed by the server-side
   `token_pepper`. A stolen database alone cannot be used to verify guessed
   tokens.
@@ -66,4 +66,4 @@ The official Helm charts ship with:
 - Non-root user and group (`runAsNonRoot: true`).
 - Read-only root filesystem.
 - All Linux capabilities dropped.
-- Agent liveness probed via an exec check against the heartbeat health file.
+- Connector liveness probed via an exec check against the heartbeat health file.

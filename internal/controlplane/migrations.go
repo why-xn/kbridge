@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS clusters (
     id           TEXT PRIMARY KEY,
     name         TEXT NOT NULL UNIQUE,
     status       TEXT NOT NULL DEFAULT 'disconnected',
-    agent_id     TEXT,
+    connector_id     TEXT,
     last_seen_at TEXT,
     created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS clusters (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_clusters_name ON clusters(name);
 CREATE INDEX IF NOT EXISTS idx_clusters_status ON clusters(status);
 
-CREATE TABLE IF NOT EXISTS agent_tokens (
+CREATE TABLE IF NOT EXISTS connector_tokens (
     id           TEXT PRIMARY KEY,
     cluster_id   TEXT NOT NULL REFERENCES clusters(id) ON DELETE CASCADE,
     token_hash   TEXT NOT NULL,
@@ -42,8 +42,8 @@ CREATE TABLE IF NOT EXISTS agent_tokens (
     expires_at   TEXT,
     created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
-CREATE INDEX IF NOT EXISTS idx_agent_tokens_cluster_id ON agent_tokens(cluster_id);
-CREATE INDEX IF NOT EXISTS idx_agent_tokens_token_hash ON agent_tokens(token_hash);
+CREATE INDEX IF NOT EXISTS idx_connector_tokens_cluster_id ON connector_tokens(cluster_id);
+CREATE INDEX IF NOT EXISTS idx_connector_tokens_token_hash ON connector_tokens(token_hash);
 
 CREATE TABLE IF NOT EXISTS audit_logs (
     id            TEXT PRIMARY KEY,

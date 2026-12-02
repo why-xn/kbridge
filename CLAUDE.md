@@ -1,6 +1,6 @@
 # kbridge Development Guide
 
-kbridge is a safer kubectl: a CLI, a control plane, and an in-cluster agent.
+kbridge is a safer kubectl: a CLI, a control plane, and an in-cluster connector.
 Users hold no cluster credentials; every command is checked, run as the user,
 and recorded. Think, plan, and execute as a Staff Software, DevOps, and Site
 Reliability Engineer. `ROADMAP.md` says where the project is going.
@@ -10,18 +10,18 @@ Reliability Engineer. `ROADMAP.md` says where the project is going.
 ```
 cmd/kb/                 # CLI entry point (binary `kb`, `kbridge` symlink)
 cmd/controlplane/       # Control plane entry point
-cmd/agent/              # Agent entry point
+cmd/connector/              # Connector entry point
 internal/cli/           # CLI commands (Cobra): what the user types and sees
 internal/controlplane/  # Control plane: HTTP + gRPC servers, authz, store, audit, grants
-internal/agent/         # Agent: gRPC client, kubectl executor, streams, port-forward
+internal/connector/         # Connector: gRPC client, kubectl executor, streams, port-forward
 internal/policy/        # RBAC + guardrail decisions. Pure: no I/O, no server types
 internal/auth/          # JWT, passwords, auth middleware
 internal/execframe/     # Wire framing for interactive exec
 internal/pfframe/       # Wire framing for port-forward
 internal/version/       # Build-time version stamping
 api/proto/              # Protobuf definitions
-api/proto/agentpb/      # Generated gRPC code — do not edit by hand
-charts/                 # Helm charts (control-plane, agent)
+api/proto/connectorpb/      # Generated gRPC code — do not edit by hand
+charts/                 # Helm charts (control-plane, connector)
 build/                  # Dockerfiles
 configs/                # Example YAML configs
 scripts/                # Build and test scripts
@@ -34,7 +34,7 @@ tests/e2e/              # End-to-end tests (require Kind + Docker)
 - `make test` — run unit tests with coverage
 - `make test-e2e` — run E2E tests (requires Docker and Kind). Read the
   `e2e` skill in `.claude/skills/e2e/` before running it
-- `make proto` — regenerate gRPC code from `api/proto/agent.proto`
+- `make proto` — regenerate gRPC code from `api/proto/connector.proto`
 
 ## Principles
 
@@ -42,10 +42,10 @@ Security is the floor, not a principle to trade off. Nothing below overrides
 it:
 
 - A user never receives a cluster credential, through any path: not in output,
-  not through a kubectl flag, not through a file the agent can read.
-- The agent sets identity; the client only claims it. Anything a client sends
+  not through a kubectl flag, not through a file the connector can read.
+- The connector sets identity; the client only claims it. Anything a client sends
   is hostile until checked.
-- Every check fails closed. Unknown verb, unknown flag, unknown agent
+- Every check fails closed. Unknown verb, unknown flag, unknown connector
   capability: refuse, with a message that says what would be allowed.
 - A new flag, path, or endpoint is assumed to widen access until shown
   otherwise. Say in the PR how it was shown.
@@ -74,7 +74,7 @@ Then, in priority order:
 - User-facing wording, flags, prompts, and exit codes: `internal/cli/`.
 - Who may do what: `internal/policy/` decides, `internal/controlplane/`
   enforces. The policy package stays free of HTTP, gRPC, and storage.
-- Anything that touches the cluster: `internal/agent/`.
+- Anything that touches the cluster: `internal/connector/`.
 - A shared type goes in the package that owns the concept. There is no `utils`,
   `helpers`, or `common` package and none will be added.
 - Unit tests sit next to the code. Behaviour that crosses two components gets
@@ -107,16 +107,16 @@ Refuse these unless the task asks for them by name:
 
 - **CLI**: Cobra + Viper (`internal/cli/`)
 - **HTTP server**: Gin (`internal/controlplane/http.go`)
-- **RPC**: gRPC + Protocol Buffers (`internal/controlplane/grpc.go`, `internal/agent/agent.go`)
+- **RPC**: gRPC + Protocol Buffers (`internal/controlplane/grpc.go`, `internal/connector/connector.go`)
 - **Config**: YAML files with environment variable overrides
 - **Store**: SQLite (`internal/controlplane/store.go`)
 
 ### Proto changes
 
-Edit `api/proto/agent.proto`, then run `make proto`. Never edit files in
-`api/proto/agentpb/` directly. Control plane and agent must tolerate the other
+Edit `api/proto/connector.proto`, then run `make proto`. Never edit files in
+`api/proto/connectorpb/` directly. Control plane and connector must tolerate the other
 side being one release older: new fields are optional, new RPCs are gated by a
-capability the agent reports.
+capability the connector reports.
 
 ## Working rules
 

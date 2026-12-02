@@ -138,29 +138,29 @@ chart version rather than overriding the image tag. From a clone, use
   the `Recreate` strategy, so the old pod stops before the new one starts.
   Expect a brief downtime (seconds) during pod replacement.
 
-### Upgrading agents
+### Upgrading connectors
 
-Upgrade the control plane first, then the agents, one cluster at a time. In
+Upgrade the control plane first, then the connectors, one cluster at a time. In
 each target cluster:
 
 ```bash
-helm get values kbridge-agent -n kbridge -o yaml > agent-values.yaml
-helm upgrade kbridge-agent oci://ghcr.io/why-xn/charts/kbridge-agent \
-  -n kbridge --version 0.3.1-alpha.1 -f agent-values.yaml
-rm agent-values.yaml
-kubectl -n kbridge rollout status deploy/kbridge-agent
+helm get values kbridge-connector -n kbridge -o yaml > connector-values.yaml
+helm upgrade kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
+  -n kbridge --version 0.3.1-alpha.1 -f connector-values.yaml
+rm connector-values.yaml
+kubectl -n kbridge rollout status deploy/kbridge-connector
 kb clusters list                     # the cluster's STATUS is connected again
 ```
 
 The first command saves the values you set at install, so the upgrade keeps
 them and takes the new chart's defaults, including its image tag. The file
-holds the agent token if you set `controlPlane.token`, so the commands delete
-it. From a clone, use `./charts/agent` in place of the `oci://…` reference.
+holds the connector token if you set `controlPlane.token`, so the commands delete
+it. From a clone, use `./charts/connector` in place of the `oci://…` reference.
 
-The control plane works with agents one release older, so each cluster keeps
-working while its agent waits; upgrade every agent before the next control
+The control plane works with connectors one release older, so each cluster keeps
+working while its connector waits; upgrade every connector before the next control
 plane upgrade. The upgrade
-rolls the agent pod the same way a [token rotation](#agent-token-rotation)
+rolls the connector pod the same way a [token rotation](#connector-token-rotation)
 does: the new pod takes the cluster over as soon as it registers, and a stream
 the old pod serves ends with it.
 
@@ -175,88 +175,88 @@ kubectl -n kbridge rollout restart deploy/kbridge-control-plane
 
 The control plane reads its TLS certificate only when it starts. When
 cert-manager renews the Secret, restart the control plane before the old
-certificate expires, or users and agents get `x509: certificate has expired`.
+certificate expires, or users and connectors get `x509: certificate has expired`.
 `renewalTime` is when cert-manager replaces the Secret: restart after that
 time and before the old certificate's `notAfter`
 (`-o jsonpath='{.status.notAfter}'`). After you add a host to the
 Certificate's `dnsNames`, restart the same way once cert-manager reissues it.
 
-## Agent-Token Rotation
+## Connector-Token Rotation
 
-Rotate in three steps: issue the new token, give it to the agent, then
+Rotate in three steps: issue the new token, give it to the connector, then
 revoke the old one. In that order the cluster stays connected.
 
 **1. Issue the new token:**
 
 ```bash
-kb admin agent-tokens create --cluster <cluster-name>
-# Note the kbat_... value: it is shown only once.
+kb admin connector-tokens create --cluster <cluster-name>
+# Note the kbc_... value: it is shown only once.
 ```
 
-**2. Give it to the agent**, the same way the agent was installed.
+**2. Give it to the connector**, the same way the connector was installed.
 
 Inline token (`controlPlane.token`): the upgrade changes the config Secret,
-which restarts the agent.
+which restarts the connector.
 
 ```bash
-helm get values kbridge-agent -n kbridge -o yaml > agent-values.yaml
-helm upgrade kbridge-agent oci://ghcr.io/why-xn/charts/kbridge-agent \
+helm get values kbridge-connector -n kbridge -o yaml > connector-values.yaml
+helm upgrade kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
   -n kbridge --version 0.3.1-alpha.1 \
-  -f agent-values.yaml --set controlPlane.token=<new-token>
-rm agent-values.yaml
+  -f connector-values.yaml --set controlPlane.token=<new-token>
+rm connector-values.yaml
 ```
 
-The file keeps the agent's other values and holds the old token, so the
+The file keeps the connector's other values and holds the old token, so the
 commands delete it (not `--reuse-values`: see [Helm upgrade](#helm-upgrade)).
 
-Existing Secret (`controlPlane.existingSecret`, `kbridge-agent-secrets` in the
-[production guide](production-install.md)): update it, then restart the agent.
+Existing Secret (`controlPlane.existingSecret`, `kbridge-connector-secrets` in the
+[production guide](production-install.md)): update it, then restart the connector.
 
 ```bash
-kubectl -n kbridge create secret generic kbridge-agent-secrets \
+kubectl -n kbridge create secret generic kbridge-connector-secrets \
   --from-literal=token=<new-token> \
   --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n kbridge rollout restart deploy/kbridge-agent
+kubectl -n kbridge rollout restart deploy/kbridge-connector
 ```
 
-**3. Check the agent reconnected, then revoke the old token:**
+**3. Check the connector reconnected, then revoke the old token:**
 
 ```bash
-kubectl -n kbridge rollout status deploy/kbridge-agent
+kubectl -n kbridge rollout status deploy/kbridge-connector
 kb clusters list                                     # STATUS back to connected
-kb admin agent-tokens list --cluster <cluster-name>  # the old token's ID
-kb admin agent-tokens revoke <old-token-id>
+kb admin connector-tokens list --cluster <cluster-name>  # the old token's ID
+kb admin connector-tokens revoke <old-token-id>
 ```
 
 To tell the tokens apart, match the `PREFIX` column against the first 13
-characters of the old `kbat_...` value (still in the agent's previous Secret
+characters of the old `kbc_...` value (still in the connector's previous Secret
 or values), or pick the token whose last use stopped: `last_used_at` in
-`GET /api/v1/admin/agent-tokens` and Last Used on the console's Agent Tokens
-screen. The new token's last use is the agent's registration just now.
+`GET /api/v1/admin/connector-tokens` and Last Used on the console's Connector Tokens
+screen. The new token's last use is the connector's registration just now.
 
-Revoke only after the agent is back on the new token: revocation disconnects
-any agent still using the old one at once, and that agent stops
+Revoke only after the connector is back on the new token: revocation disconnects
+any connector still using the old one at once, and that connector stops
 (CrashLoopBackOff) until it gets a new token.
 
 If the control plane's `auth.token_pepper` (or `jwt_secret`) is rotated, all existing
-agent tokens become invalid and must be re-issued.
+connector tokens become invalid and must be re-issued.
 
-### What happens to the agent during rotation
+### What happens to the connector during rotation
 
-Hot rotation (no reconnect) is not implemented; each rotation rolls the agent
+Hot rotation (no reconnect) is not implemented; each rotation rolls the connector
 pod. That costs no outage: the new pod serves the cluster as soon as it
 registers, and the old one, once replaced, stands by until Kubernetes stops it
-(it does not exit or register again while the new agent is connected, so it
-does not take the cluster back). If the new agent dies or disconnects first, the
-standing-by agent registers again within 30 s and serves the cluster. A
+(it does not exit or register again while the new connector is connected, so it
+does not take the cluster back). If the new connector dies or disconnects first, the
+standing-by connector registers again within 30 s and serves the cluster. A
 command running on the old pod finishes there, within the pod's termination
 grace period (`terminationGracePeriodSeconds`, 30 s by default); a longer one
-is killed with the pod and fails with `agent shut down while the command was
+is killed with the pod and fails with `connector shut down while the command was
 running; retry it`. A stream the old pod serves (`logs -f`, `exec -it`,
-`port-forward`) ends when it stops. A replaced agent that is never stopped
-exits after 10 minutes with `replaced by a newer agent and never stopped:
+`port-forward`) ends when it stops. A replaced connector that is never stopped
+exits after 10 minutes with `replaced by a newer connector and never stopped:
 exiting`; Kubernetes restarts it and it takes the cluster over, so two
-replicas for one cluster swap it about every 10 minutes. Run one agent replica
+replicas for one cluster swap it about every 10 minutes. Run one connector replica
 per cluster (`replicaCount: 1`, the chart default).
 
 ---
@@ -268,10 +268,10 @@ kb admin rbac status
 # CLUSTER   VERSION   STATE    ERRORS  REPORTED
 # prod      426e2298  in sync  0       2026-11-05T20:09:44Z
 # staging   1c9b07aa  drift    1       2026-11-05T20:09:41Z
-#     binding kbridge-developer-admin: clusterRole admin is outside this cluster's accessCeiling (agent chart value accessCeiling.clusterRoles); ask the cluster owner to raise it
+#     binding kbridge-developer-admin: clusterRole admin is outside this cluster's accessCeiling (connector chart value accessCeiling.clusterRoles); ask the cluster owner to raise it
 ```
 
-Each agent keeps its cluster's RoleBindings for `kbridge:<email>` users in
+Each connector keeps its cluster's RoleBindings for `kbridge:<email>` users in
 step with the policy's `clusterAccess` (see
 [rbac.md](rbac.md#cluster-bindings-clusteraccess)). It reconciles when it
 starts, when a heartbeat (every 30s) brings a new policy version, about 2s
@@ -282,29 +282,29 @@ a new, disabled or deleted user therefore reaches each cluster within about
 
 | State | Meaning |
 |-------|---------|
-| `in sync` | The agent's last report is for the current policy and every binding applied |
+| `in sync` | The connector's last report is for the current policy and every binding applied |
 | `drift` | The last report is for an older policy version (wait one heartbeat), or some bindings could not be applied; the errors say which |
-| `unreported` | The agent has not reported yet, or is older than this feature |
+| `unreported` | The connector has not reported yet, or is older than this feature |
 
-Someone editing a managed binding by hand is not drift for long: the agent
+Someone editing a managed binding by hand is not drift for long: the connector
 puts it back within a few seconds. Common errors:
 
 - `clusterRole <name> is outside this cluster's accessCeiling`: policy binds a
-  ClusterRole the agent chart's `accessCeiling.clusterRoles` does not list.
+  ClusterRole the connector chart's `accessCeiling.clusterRoles` does not list.
   The cluster owner adds it with `helm upgrade`, or you change the policy.
 - any other `403` on create or update: the binding is in a namespace outside
   `accessCeiling.namespaces`, or is cluster-wide while
   `accessCeiling.clusterWide` is false. Raise that value with `helm upgrade`,
   or change the policy.
-- `namespace "<ns>" is reserved for the kbridge agent`: policy names the
-  agent's own namespace or a `protectedNamespaces` entry. Remove it from the
-  policy; the agent never writes there.
+- `namespace "<ns>" is reserved for the kbridge connector`: policy names the
+  connector's own namespace or a `protectedNamespaces` entry. Remove it from the
+  policy; the connector never writes there.
 - `exists and is not managed by kbridge`: a binding with the same name was
-  made by hand. Delete it and the agent creates its own.
+  made by hand. Delete it and the connector creates its own.
 - `name is not a valid kubernetes name`: the role or ClusterRole name cannot
   form a binding name (capitals, `_`, `:`). Rename the role.
 
-The ceiling is the agent chart's `accessCeiling`; see
+The ceiling is the connector chart's `accessCeiling`; see
 [security.md](security.md#binding-kbridge-users-in-the-cluster) for the
 permissions it renders.
 
@@ -316,9 +316,9 @@ Find the row that starts with what you see.
 
 | What you see | Cause | Fix |
 |--------------|-------|-----|
-| `Error: cluster "<name>": agent is disconnected` (a stream says `Error: cluster "<name>" cannot stream right now`, `exec -i` says `Error: cluster agent is disconnected`); `kb clusters list` shows `disconnected` | The cluster's agent is down, crash-looping, or cannot reach the control plane | `kubectl -n kbridge get pod -l app.kubernetes.io/name=kbridge-agent`, then `kubectl -n kbridge logs <agent-pod> --tail=50` for the pod that is not `Running` (during a rollout, `logs deploy/kbridge-agent` may show the healthy old pod): the log names the cause (next rows). A pod that restarts without an error failed its exec probe, which reads `/tmp/kbridge-agent-healthy`; see `kubectl -n kbridge describe pod <agent-pod>` |
-| Agent log `Agent error: registering with control plane: registration rejected: <reason>`, where `<reason>` is `invalid agent token`, `agent token revoked`, `agent token expired` or `token not valid for requested cluster`; the pod is in `CrashLoopBackOff` | The token is revoked, expired or wrong, or the control plane's `auth.token_pepper` (or, with the pepper empty, `jwt_secret`) changed | `kb admin agent-tokens list`: the agent's token `PREFIX` must be listed with `REVOKED` `false`; a token created with `--expires-in-days` also has an `expires_at` (`GET /api/v1/admin/agent-tokens`) that must be in the future. Issue a new one and give it to the agent as in [Agent-Token Rotation](#agent-token-rotation). Rotating `jwt_secret` with `token_pepper` empty does this to every agent (users are refreshed silently while their refresh token is valid): set a dedicated `token_pepper` before rotating, or re-issue every agent token afterwards |
-| Agent log `dialing control plane: context deadline exceeded` | Port 9090 is not reachable from the agent, a NetworkPolicy blocks it, or the agent's TLS does not match the control plane's certificate | `kubectl -n kbridge exec deploy/kbridge-agent -- nc -zv <control-plane-host> 9090`; check that `controlPlane.tls.caCert` is the CA that signed the control plane's certificate and that the host is in its names ([production install §8](production-install.md#8-verify-the-deployment)) |
+| `Error: cluster "<name>": connector is disconnected` (a stream says `Error: cluster "<name>" cannot stream right now`, `exec -i` says `Error: cluster connector is disconnected`); `kb clusters list` shows `disconnected` | The cluster's connector is down, crash-looping, or cannot reach the control plane | `kubectl -n kbridge get pod -l app.kubernetes.io/name=kbridge-connector`, then `kubectl -n kbridge logs <connector-pod> --tail=50` for the pod that is not `Running` (during a rollout, `logs deploy/kbridge-connector` may show the healthy old pod): the log names the cause (next rows). A pod that restarts without an error failed its exec probe, which reads `/tmp/kbridge-connector-healthy`; see `kubectl -n kbridge describe pod <connector-pod>` |
+| Connector log `Connector error: registering with control plane: registration rejected: <reason>`, where `<reason>` is `invalid connector token`, `connector token revoked`, `connector token expired` or `token not valid for requested cluster`; the pod is in `CrashLoopBackOff` | The token is revoked, expired or wrong, or the control plane's `auth.token_pepper` (or, with the pepper empty, `jwt_secret`) changed | `kb admin connector-tokens list`: the connector's token `PREFIX` must be listed with `REVOKED` `false`; a token created with `--expires-in-days` also has an `expires_at` (`GET /api/v1/admin/connector-tokens`) that must be in the future. Issue a new one and give it to the connector as in [Connector-Token Rotation](#connector-token-rotation). Rotating `jwt_secret` with `token_pepper` empty does this to every connector (users are refreshed silently while their refresh token is valid): set a dedicated `token_pepper` before rotating, or re-issue every connector token afterwards |
+| Connector log `dialing control plane: context deadline exceeded` | Port 9090 is not reachable from the connector, a NetworkPolicy blocks it, or the connector's TLS does not match the control plane's certificate | `kubectl -n kbridge exec deploy/kbridge-connector -- nc -zv <control-plane-host> 9090`; check that `controlPlane.tls.caCert` is the CA that signed the control plane's certificate and that the host is in its names ([production install §8](production-install.md#8-verify-the-deployment)) |
 | `Error: authentication required: run 'kb login' first` | You are logged out, or the refresh token expired (`kb` refreshes the access token on its own until then) | `kb login` |
 | `x509: certificate signed by unknown authority` | The control plane's certificate comes from a private CA the CLI does not trust | Give the CLI the CA as [security.md](security.md#4-trust-the-control-planes-ca-on-the-cli-keep-insecure_skip_verify-off) describes |
 | `x509: certificate is valid for <names>, not <host>` | The host you dial is not in the certificate | Add it to the Certificate's `dnsNames` ([production install §3a](production-install.md#3a-issue-the-control-planes-certificate)) and restart once it is reissued ([Certificate renewal](#certificate-renewal)); for a dev certificate, regenerate it with `make certs` |
@@ -347,38 +347,38 @@ curl http://localhost:8080/health             # quick start, through the port-fo
 # {"status":"healthy","version":"v0.3.1-alpha.1"}
 ```
 
-### Agent
+### Connector
 
-The agent touches a sentinel file at `/tmp/kbridge-agent-healthy` on every
+The connector touches a sentinel file at `/tmp/kbridge-connector-healthy` on every
 successful heartbeat. The chart's `exec` probes check its age: the pod is not
 ready after 60 s without a heartbeat and is restarted after 180 s:
 
 ```yaml
 livenessProbe:
   exec:
-    command: ["sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /tmp/kbridge-agent-healthy) )) -lt 180"]
+    command: ["sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /tmp/kbridge-connector-healthy) )) -lt 180"]
 ```
 
-If the agent stops sending heartbeats (e.g., the gRPC stream to the control plane drops),
+If the connector stops sending heartbeats (e.g., the gRPC stream to the control plane drops),
 the file goes stale and Kubernetes will restart the pod.
 
-The control plane notices a dead agent within seconds, without waiting for
-heartbeats: when the agent's gRPC stream closes, `kb clusters list` shows the
-cluster `disconnected` and its queued commands fail with `agent is
-disconnected`. If the agent's process died the stream closes at once; if its
+The control plane notices a dead connector within seconds, without waiting for
+heartbeats: when the connector's gRPC stream closes, `kb clusters list` shows the
+cluster `disconnected` and its queued commands fail with `connector is
+disconnected`. If the connector's process died the stream closes at once; if its
 node vanished, keepalive pings (every 5 s, 5 s to answer) close it within
-about 10 s. An agent that is still alive reconnects and its next heartbeat
+about 10 s. A connector that is still alive reconnects and its next heartbeat
 shows it `connected` again.
 
-The agent runs one-shot commands (`get`, `apply`, `exec` without `-it`, ...)
+The connector runs one-shot commands (`get`, `apply`, `exec` without `-it`, ...)
 one at a time, so a long one delays the others on the same cluster, for every
 user, until it ends. Interactive exec, `logs -f`, `get -w` and `port-forward`
-run on the agent's stream and are not delayed.
+run on the connector's stream and are not delayed.
 
-View agent logs:
+View connector logs:
 
 ```bash
-kubectl -n kbridge logs deploy/kbridge-agent -f
+kubectl -n kbridge logs deploy/kbridge-connector -f
 ```
 
 ---

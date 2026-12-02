@@ -54,10 +54,10 @@ func newJITServer(t *testing.T, now time.Time) *jitServer {
 	grants := NewGrantService(store, audit, limits)
 	grants.now = func() time.Time { return now }
 
-	agents := NewAgentStore()
-	agents.Register(&AgentInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
+	connectors := NewConnectorStore()
+	connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
 
-	srv := NewHTTPServer(agents, NewCommandQueue(),
+	srv := NewHTTPServer(connectors, NewCommandQueue(),
 		NewAuthHandlers(store, jm, time.Hour), NewAdminHandlers(store, testPepper, nil), eng,
 		audit, nil, jm, WithGrants(grants, limits))
 
@@ -383,9 +383,9 @@ func TestGrantHTTP_DisabledWhenNotWired(t *testing.T) {
 	store := newTestStore(t)
 	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
 	eng := mustPolicyEngine(t, approvalPolicyYAML)
-	agents := NewAgentStore()
-	agents.Register(&AgentInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
-	srv := NewHTTPServer(agents, NewCommandQueue(),
+	connectors := NewConnectorStore()
+	connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
+	srv := NewHTTPServer(connectors, NewCommandQueue(),
 		NewAuthHandlers(store, jm, time.Hour), NewAdminHandlers(store, testPepper, nil), eng,
 		NewAuditRecorder(store), nil, jm)
 	token := userToken(t, jm, store, "dev@corp.com")

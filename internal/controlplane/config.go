@@ -1,5 +1,5 @@
 // Package control plane provides the control plane implementation for kbridge.
-// It includes HTTP REST API for CLI communication and gRPC server for agent communication.
+// It includes HTTP REST API for CLI communication and gRPC server for connector communication.
 package controlplane
 
 import (
@@ -122,12 +122,12 @@ type RBACConfig struct {
 	PolicyFile string `yaml:"policy_file"`
 }
 
-// BootstrapConfig optionally seeds an agent token on startup for development
-// and bootstrapping. When AgentToken is empty no token is seeded; in production
+// BootstrapConfig optionally seeds a connector token on startup for development
+// and bootstrapping. When ConnectorToken is empty no token is seeded; in production
 // tokens should be created via the admin API.
 type BootstrapConfig struct {
-	AgentToken   string `yaml:"agent_token"`
-	AgentCluster string `yaml:"agent_cluster"`
+	ConnectorToken   string `yaml:"connector_token"`
+	ConnectorCluster string `yaml:"connector_cluster"`
 }
 
 // ServerConfig holds the server-related configuration.
@@ -199,7 +199,7 @@ func DefaultConfig() *Config {
 }
 
 // DefaultConfigWithEnv returns a Config with defaults and env-variable secret
-// overrides applied. It mirrors agent.DefaultConfigWithEnv so control plane can be
+// overrides applied. It mirrors connector.DefaultConfigWithEnv so control plane can be
 // started with no config file when secrets are injected via KBRIDGE_JWT_SECRET
 // (or _FILE) and friends.
 func DefaultConfigWithEnv() *Config {
@@ -484,10 +484,10 @@ func (c *Config) resolveSecrets() error {
 	return nil
 }
 
-// AgentTokenPepper returns the secret used to HMAC agent tokens at rest. A
+// ConnectorTokenPepper returns the secret used to HMAC connector tokens at rest. A
 // dedicated token_pepper is preferred for key separation; when unset it falls
 // back to jwt_secret, which Validate already requires to be non-empty.
-func (c *Config) AgentTokenPepper() string {
+func (c *Config) ConnectorTokenPepper() string {
 	if c.Auth.TokenPepper != "" {
 		return c.Auth.TokenPepper
 	}
