@@ -107,6 +107,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names such as `deployments.apps`, and `all` still match only as written.
   `kb get pods,svc` checks pods and services. Denials name the plural. The
   policy file, `kb whoami` and the console show the rules as written.
+- **kubectl receives kbridge's copy of a manifest.** A manifest sent with
+  `-f -` (or `kb apply -f file`) reaches kubectl as kbridge's own YAML, one
+  document per object, with each value written as you wrote it. Comments are
+  not forwarded, and a `List` arrives as its items. A manifest with a
+  duplicate key, or that does not parse to the end, is refused (exit 13)
+  with the line to fix.
+- **`-v N` is read as the log level** wherever it is written, as kubectl
+  reads it.
 - **The policy reads past a subcommand.** `rollout status|restart|undo|history|pause|resume`
   and `set image|env|resources|selector|serviceaccount|subject` check the
   resource after the subcommand; `top pod|node` checks pods or nodes,
@@ -170,23 +178,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     namespace (`*`), so only a role on every namespace and every resource
     may run it (`admin` in the default policy); anyone else is denied.
     Plain `cluster-info` is unchanged.
-  - Manifests on stdin are checked whenever the command reads them with
-    `-f -` (as `kb` sends `-f` files), for every verb, and the items of a
-    `List` are read: each object's namespace is checked, and the flag
-    namespace too when an object names none. Before, only `apply`,
-    `create`, `replace`, `delete` and `patch` had them checked, a `List`'s
-    items were not read, and stdin sent with one of those five verbs but
-    without `-f -`, which kubectl ignores, moved the check to the
-    manifest's namespace. Stdin a command does not read no longer affects
-    the check.
+  - Manifests on stdin are parsed by kbridge and checked object by object,
+    and kubectl receives kbridge's own serialisation of exactly the objects
+    that were checked, never the bytes the client sent. This applies
+    whenever the command reads stdin with `-f -` (as `kb` sends `-f` files),
+    for every verb. An object with `items`, whatever its `kind`, stands for
+    its items. Each object's namespace is checked, and the flag namespace
+    for an object that names none. A manifest that two YAML parsers could
+    read differently is refused: one that does not parse to the end (for
+    example JSON documents run together), a duplicate key, a document that
+    is not an object, `kind`, `metadata` or `items` written through a merge
+    key or an alias, or a namespace that is not a plain namespace name.
+    Before, only `apply`, `create`, `replace`, `delete` and `patch` had their
+    manifests checked. kbridge's parser and kubectl's could disagree, so
+    kubectl could act in a namespace that was never checked: through `items`
+    on a non-List kind, a duplicate `namespace` key, or a second JSON
+    document. And stdin sent without `-f -`, which kubectl ignores, moved the
+    check to the manifest's namespace. Stdin a command does not read no
+    longer affects the check.
+  - `cluster-info dump --output-directory` wrote files on the connector; the
+    flag is refused, and the dump goes to stdout.
   - Flags written before the verb were not read: in `kb -n kube-system
     delete pods x` the policy checked the verb `-n` and not the namespace
     kubectl ran in. The verb is now the first word that is not a flag, and
     flags before it count.
 
   The `--` words, `--raw`, `create token`, `cluster-info dump`, flags before
-  the verb, `List` manifests, stdin manifests on other verbs, and stdin
-  without `-f -` on the five manifest verbs affect v0.3.0-alpha.1 and
+  the verb, stdin manifests the two parsers read differently (`items`,
+  duplicate keys, run-together JSON), stdin manifests on other verbs, and
+  stdin without `-f -` on the five manifest verbs affect v0.3.0-alpha.1 and
   v0.3.1-alpha.1 as well.
 
 ### Upgrading from 0.3.1-alpha.1
