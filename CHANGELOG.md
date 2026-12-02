@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.4.0-alpha.1] - 2026-12-01
+## [0.4.0-alpha.1] - 2026-12-02
 
 `kb` is ready for AI agents and CI: an AI agent or a CI job signs in with a
 user token, runs with no prompt and no config file, and gets a stable exit
