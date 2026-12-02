@@ -149,7 +149,11 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 
 // print writes kubectl's stdout to stdout and its stderr to stderr.
 func (r *ExecResponse) print() {
-	fmt.Print(r.Output)
+	if len(r.OutputBytes) > 0 {
+		os.Stdout.Write(r.OutputBytes) //nolint:errcheck
+	} else {
+		fmt.Print(r.Output)
+	}
 	fmt.Fprint(os.Stderr, r.Stderr)
 }
 

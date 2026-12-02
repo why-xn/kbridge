@@ -561,11 +561,13 @@ type ExecRequest struct {
 
 // ExecResponse represents a command execution response.
 type ExecResponse struct {
-	Output   string `json:"output"`           // kubectl's stdout; a control plane before v0.4.0 adds its stderr
-	Stderr   string `json:"stderr,omitempty"` // kubectl's stderr
-	ExitCode int32  `json:"exit_code"`
-	Error    string `json:"error,omitempty"`
-	Kind     string `json:"kind,omitempty"` // set only when the command did not run to its own end
+	Output string `json:"output"` // kubectl's stdout; a control plane before v0.4.0 adds its stderr
+	// OutputBytes is the stdout byte for byte when it is not UTF-8.
+	OutputBytes []byte `json:"output_bytes,omitempty"`
+	Stderr      string `json:"stderr,omitempty"` // kubectl's stderr
+	ExitCode    int32  `json:"exit_code"`
+	Error       string `json:"error,omitempty"`
+	Kind        string `json:"kind,omitempty"` // set only when the command did not run to its own end
 }
 
 // ExecCommand executes a kubectl command on the specified cluster.

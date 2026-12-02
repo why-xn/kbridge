@@ -114,7 +114,10 @@ does not read has no effect on the check. A body over 1 MiB is `400`
 `{"error":"invalid request: http: request body too large","kind":"usage"}`.
 
 Returns `{output, stderr, exit_code, error}`: `output` is kubectl's stdout
-and `stderr` its stderr, omitted when empty:
+and `stderr` its stderr, omitted when empty. When the stdout is not UTF-8
+(a binary file read with `exec ... -- cat`), JSON text cannot carry it:
+`output_bytes` then holds it byte for byte, base64-encoded, and `output` a
+lossy copy for older clients:
 
 ```json
 {"output":"","stderr":"Error from server (NotFound): pods \"nosuch\" not found\n","exit_code":1}

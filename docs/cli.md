@@ -187,7 +187,10 @@ is in `kb get pod/x -- secret/y -n team-a`.
 `exec -i`/`-it` is one-shot: the connector runs it and `kb` prints the output when
 it ends, kubectl's stdout on stdout and its stderr (warnings,
 `No resources found`, `Error from server`) on stderr, so
-`kb get pods -o json 2>/dev/null | jq` reads clean JSON. It may run for up to 5 minutes, or for `KBRIDGE_TIMEOUT` (`1s` to
+`kb get pods -o json 2>/dev/null | jq` reads clean JSON. Binary output comes
+through byte for byte: `kb exec web -- cat /data/dump.gz > dump.gz` copies a
+file out (`kb cp` is refused); `kb exec web -- tar cf - /data > data.tar` a
+directory. It may run for up to 5 minutes, or for `KBRIDGE_TIMEOUT` (`1s` to
 `5m`); then the connector stops it and `kb` prints
 `Error: command execution timed out` and exits 15 (`kb admin audit` shows it
 as `timeout`). Output it printed before that is not shown.

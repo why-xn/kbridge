@@ -404,3 +404,18 @@ func TestDottedNameDenialHintsPlainName(t *testing.T) {
 		t.Errorf("got %d %s, want 403 with no hint: the plain name is not allowed either", w.Code, w.Body.String())
 	}
 }
+
+// Output that is not UTF-8 survives the JSON response byte for byte, in
+// output_bytes; output keeps the text an older kb reads.
+func TestOneShot_BinaryOutput(t *testing.T) {
+	raw := []byte{0x00, 0xff, 0xfe, 'a', 0x9b, '\n'}
+	w := newRouteFixture(t, teamAPods).runOneShot(t, CommandResult{Stdout: raw}, execBody("", "exec", "web", "--", "cat", "f"))
+	var got ExecResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || !bytes.Equal(got.OutputBytes, raw) || got.Output == "" {
+		t.Errorf("got %s, want output_bytes holding the raw bytes and output the text", w.Body.String())
+	}
+	w = newRouteFixture(t, teamAPods).runOneShot(t, CommandResult{Stdout: []byte("text\n")}, execBody("", "get", "pods"))
+	if strings.Contains(w.Body.String(), "output_bytes") {
+		t.Errorf("got %s, want no output_bytes for text", w.Body.String())
+	}
+}

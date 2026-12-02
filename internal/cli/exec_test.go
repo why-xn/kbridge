@@ -110,3 +110,17 @@ func TestSessionEnd(t *testing.T) {
 		})
 	}
 }
+
+// A one-shot's output that is not UTF-8 is printed byte for byte.
+func TestExecResponsePrintsBytes(t *testing.T) {
+	raw := string([]byte{0x00, 0xff, 'a', 0x9b})
+	for _, r := range []ExecResponse{{Output: "�", OutputBytes: []byte(raw)}, {Output: "text"}} {
+		want := r.Output
+		if r.OutputBytes != nil {
+			want = raw
+		}
+		if got := captureStdout(t, func() { r.print() }); got != want {
+			t.Errorf("printed %q, want %q", got, want)
+		}
+	}
+}

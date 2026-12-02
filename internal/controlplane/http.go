@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/why-xn/kbridge/internal/auth"
@@ -38,11 +39,14 @@ type ExecRequest struct {
 
 // ExecResponse represents a command execution response.
 type ExecResponse struct {
-	Output   string `json:"output"`           // kubectl's stdout
-	Stderr   string `json:"stderr,omitempty"` // kubectl's stderr; a control plane before v0.4.0 merged it into output
-	ExitCode int32  `json:"exit_code"`
-	Error    string `json:"error,omitempty"`
-	Kind     string `json:"kind,omitempty"` // set only when the command did not run to its own end
+	Output string `json:"output"` // kubectl's stdout
+	// OutputBytes is kubectl's stdout again, base64 in JSON, when it is not
+	// UTF-8: JSON text would replace those bytes. Older clients read Output.
+	OutputBytes []byte `json:"output_bytes,omitempty"`
+	Stderr      string `json:"stderr,omitempty"` // kubectl's stderr; a control plane before v0.4.0 merged it into output
+	ExitCode    int32  `json:"exit_code"`
+	Error       string `json:"error,omitempty"`
+	Kind        string `json:"kind,omitempty"` // set only when the command did not run to its own end
 }
 
 // DefaultExecTimeout is the default timeout for command execution.
@@ -387,6 +391,9 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 
 	// kubectl's stderr stays apart from its stdout, so -o json output parses.
 	response.Output, response.Stderr = string(result.Stdout), string(result.Stderr)
+	if !utf8.Valid(result.Stdout) {
+		response.OutputBytes = result.Stdout
+	}
 
 	if result.ErrorMessage != "" {
 		response.Error = result.ErrorMessage

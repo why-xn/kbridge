@@ -61,6 +61,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   grace, and a token typed as the password is never sent.
   A new **Roles** screen shows each role in the loaded policy, from the new
   `GET /api/v1/admin/policy`. See [docs/console.md](docs/console.md).
+- **Binary one-shot output arrives byte for byte.** `kb exec web -- cat
+  file.gz > file.gz` used to come back altered (every byte that is not UTF-8
+  replaced); the response gains an optional `output_bytes` with the raw
+  stdout when it is not UTF-8, which `kb` prints. See
+  [docs/api.md](docs/api.md#post-apiv1clustersnameexec).
 - **`stderr` in the one-shot response.** `POST /api/v1/clusters/{name}/exec`
   returns kubectl's stderr in a new optional `stderr` field; `output` holds
   its stdout only. See [docs/api.md](docs/api.md#post-apiv1clustersnameexec).
