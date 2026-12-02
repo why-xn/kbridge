@@ -52,9 +52,10 @@ type ConnectorStore struct {
 	// validTokens holds pre-configured connector tokens for validation.
 	// In production, this would be stored in a database.
 	validTokens map[string]bool
-	// revoked names clusters whose connector was dropped by token revocation, so
-	// the clusters list shows them disconnected until a connector registers again.
-	revoked map[string]bool
+	// revoked maps clusters whose connector was dropped by token revocation to
+	// that connector's last heartbeat, so the clusters list shows them
+	// disconnected, and why, until a connector registers again.
+	revoked map[string]time.Time
 	// replaced holds ids a newer registration for the same cluster replaced,
 	// with when and for which cluster, so their late calls are refused instead
 	// of re-registering while the replacing connector is connected.
@@ -69,7 +70,7 @@ func NewConnectorStore() *ConnectorStore {
 	return &ConnectorStore{
 		connectors:  make(map[string]*ConnectorInfo),
 		validTokens: make(map[string]bool),
-		revoked:     make(map[string]bool),
+		revoked:     make(map[string]time.Time),
 		replaced:    make(map[string]replacedConnector),
 	}
 }
@@ -248,7 +249,7 @@ func (s *ConnectorStore) DropByToken(tokenID string) []string {
 	for id, connector := range s.connectors {
 		if connector.TokenID == tokenID {
 			delete(s.connectors, id)
-			s.revoked[connector.ClusterName] = true
+			s.revoked[connector.ClusterName] = connector.LastSeen
 			dropped = append(dropped, connector)
 			ids = append(ids, id)
 		}
@@ -268,6 +269,15 @@ func (s *ConnectorStore) RevokedClusters() []string {
 		names = append(names, name)
 	}
 	return names
+}
+
+// RevokedHeartbeat is the last heartbeat of the connector a token revocation
+// dropped from cluster, and whether one was dropped and none registered since.
+func (s *ConnectorStore) RevokedHeartbeat(cluster string) (time.Time, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	t, ok := s.revoked[cluster]
+	return t, ok
 }
 
 // notifyDisconnected fires OnDisconnect for each connector; call without the lock.

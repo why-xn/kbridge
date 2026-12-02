@@ -108,7 +108,7 @@ func (s *HTTPServer) setupRoutes() {
 
 	// Auth routes (no auth required for login/refresh)
 	if s.authHandlers != nil {
-		authGroup := s.router.Group("/auth")
+		authGroup := s.router.Group("/auth", noStore)
 		authGroup.Use(loginRateLimitMiddleware(s.loginLimiter))
 		authGroup.Use(bodyLimitMiddleware(1 << 20))
 		{
@@ -118,7 +118,7 @@ func (s *HTTPServer) setupRoutes() {
 	}
 
 	// Protected API routes
-	api := s.router.Group("/api/v1")
+	api := s.router.Group("/api/v1", noStore)
 	if s.jwtManager != nil {
 		api.Use(auth.AuthMiddleware(s.jwtManager, s.userTokens()))
 	}
@@ -202,7 +202,10 @@ type AdminCluster struct {
 	Status        string     `json:"status"`
 	LastHeartbeat *time.Time `json:"last_heartbeat"`
 	EverConnected bool       `json:"ever_connected"`
-	CreatedAt     time.Time  `json:"created_at"`
+	// TokenRevoked is set while the cluster is down because its connector's
+	// token was revoked; LastHeartbeat is then that connector's last one.
+	TokenRevoked bool      `json:"token_revoked,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 // handleAdminClusters lists every known cluster with its connector's last
@@ -239,6 +242,8 @@ func (s *HTTPServer) adminClusters(statuses map[string]string, persisted []*Clus
 		}
 		if connector, ok := s.connectorStore.GetByClusterName(name); ok {
 			ac.LastHeartbeat = &connector.LastSeen
+		} else if seen, ok := s.connectorStore.RevokedHeartbeat(name); ok {
+			ac.LastHeartbeat, ac.TokenRevoked = &seen, true
 		}
 		clusters = append(clusters, ac)
 	}
@@ -652,6 +657,10 @@ func accessLogMiddleware() gin.HandlerFunc {
 
 // bodyLimitMiddleware caps the request body size. /stream streams its response,
 // but its request is one JSON command like /exec's.
+// noStore keeps every response that may carry a session or a token out of
+// browser and proxy caches, refusals included.
+func noStore(c *gin.Context) { c.Header("Cache-Control", "no-store") }
+
 func bodyLimitMiddleware(max int64) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, max)

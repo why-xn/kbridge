@@ -344,3 +344,73 @@ func TestHTTPServer_UserTokenSignIn(t *testing.T) {
 		})
 	}
 }
+
+// Every /auth and /api/v1 response may carry a session, a user token or a
+// connector token, so none may be cached, refusals included.
+func TestSecretResponsesAreNotCached(t *testing.T) {
+	db := newTestStore(t)
+	hash, _ := auth.HashPassword("long-enough-pass")
+	db.CreateUser(context.Background(), &User{Email: "root@x.io", Name: "r", PasswordHash: hash, IsActive: true, IsAdmin: true})
+	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
+	srv := NewHTTPServer(NewConnectorStore(), NewCommandQueue(), NewAuthHandlers(db, jm, time.Hour),
+		NewAdminHandlers(db, testPepper, NewConnectorStore()), nil, nil, nil, jm)
+	admin, _ := jm.GenerateAccessToken(&auth.UserClaims{UserID: "a1", Email: "root@x.io", IsAdmin: true})
+	tests := []struct {
+		name, method, path, bearer, body string
+		wantCode                         int
+	}{
+		{"login", "POST", "/auth/login", "", `{"email":"root@x.io","password":"long-enough-pass"}`, http.StatusOK},
+		{"refresh refused", "POST", "/auth/refresh", "", `{"refresh_token":"nope"}`, http.StatusUnauthorized},
+		{"admin api without a session", "GET", "/api/v1/admin/users", "", "", http.StatusUnauthorized},
+		{"connector token create", "POST", "/api/v1/admin/connector-tokens", admin, `{"cluster_name":"prod"}`, http.StatusCreated},
+		{"user token create", "POST", "/api/v1/admin/users", admin, `{"email":"bot@x.io","name":"b","token":true}`, http.StatusCreated},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, tt.path, bytes.NewBufferString(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+			if tt.bearer != "" {
+				req.Header.Set("Authorization", "Bearer "+tt.bearer)
+			}
+			w := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, req)
+			if w.Code != tt.wantCode || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("got %d with Cache-Control %q, want %d with no-store: %s", w.Code, w.Header().Get("Cache-Control"), tt.wantCode, w.Body.String())
+			}
+		})
+	}
+}
+
+// A connector dropped because its token was revoked says so, and keeps the
+// heartbeat it last sent, instead of looking like one that never connected.
+func TestAdminClusters_RevokedTokenIsNamed(t *testing.T) {
+	db := newTestStore(t)
+	db.CreateCluster(context.Background(), &Cluster{Name: "c1"})
+	connectors := NewConnectorStore()
+	connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "c1", TokenID: "t1"})
+	seen, _ := connectors.Get("a1")
+	connectors.DropByToken("t1")
+	srv := NewHTTPServer(connectors, NewCommandQueue(), nil, NewAdminHandlers(db, testPepper, connectors), nil, nil, nil, nil)
+
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/clusters", nil))
+	var out struct {
+		Clusters []AdminCluster `json:"clusters"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &out)
+	if len(out.Clusters) != 1 {
+		t.Fatalf("clusters = %s", w.Body.String())
+	}
+	got := out.Clusters[0]
+	if got.Status != ConnectorStatusDisconnected || !got.TokenRevoked || got.LastHeartbeat == nil || !got.LastHeartbeat.Equal(seen.LastSeen) {
+		t.Fatalf("cluster = %+v, want disconnected, token revoked, last heartbeat %v", got, seen.LastSeen)
+	}
+	connectors.Register(&ConnectorInfo{ID: "a2", ClusterName: "c1", TokenID: "t2"})
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/clusters", nil))
+	out.Clusters = nil
+	json.Unmarshal(w.Body.Bytes(), &out)
+	if len(out.Clusters) != 1 || out.Clusters[0].TokenRevoked {
+		t.Error("a connector that registered again is still marked revoked")
+	}
+}
