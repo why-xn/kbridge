@@ -106,7 +106,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `deploy*` matches, `sv*` no longer matches `svc`. Custom resources, dotted
   names such as `deployments.apps`, and `all` still match only as written.
   `kb get pods,svc` checks pods and services. Denials name the plural. The
-  policy file, `kb whoami` and the console show the rules as written.
+  policy file, `kb whoami` and the console show the rules as written. See
+  [docs/rbac.md](docs/rbac.md#resource-names).
 - **kubectl receives kbridge's copy of a manifest.** A manifest sent with
   `-f -` (or `kb apply -f file`) reaches kubectl as kbridge's own YAML, one
   document per object, with each value written as you wrote it. Comments are
@@ -131,9 +132,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`*`), `run` checks pods (and services with `--expose`), `debug` checks
   pods (and the type of `debug TYPE/NAME`), `set env --resolve` also checks
   secrets and configmaps, `expose` also services and `autoscale` also
-  horizontalpodautoscalers. The policy verb is still the first word. They used to be checked against the subcommand or the name
-  (`status`, `image`, `node-1`), which only `resources: ["*"]` admitted; an
-  unknown subcommand still needs `*`.
+  horizontalpodautoscalers. The policy verb is still the verb (`rollout`,
+  `set`), not the subcommand. These used to be checked against the
+  subcommand or the name (`status`, `image`, `node-1`), which only
+  `resources: ["*"]` admitted; an unknown subcommand still needs `*`. See
+  [docs/rbac.md](docs/rbac.md#verbs-that-act-on-other-objects).
 
 ### Security
 
