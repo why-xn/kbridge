@@ -55,6 +55,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   user token expiring within 7 days is flagged.
   A new **Roles** screen shows each role in the loaded policy, from the new
   `GET /api/v1/admin/policy`. See [docs/console.md](docs/console.md).
+- **`stderr` in the one-shot response.** `POST /api/v1/clusters/{name}/exec`
+  returns kubectl's stderr in a new optional `stderr` field; `output` holds
+  its stdout only. See [docs/api.md](docs/api.md#post-apiv1clustersnameexec).
+- **`kb port-forward --address`** binds the given addresses (IP addresses or
+  `localhost`, comma separated) on your machine. See
+  [docs/cli.md](docs/cli.md#kb-port-forward-pod-localremote-).
 - **Admin actions are logged** by the control plane, with the admin who did
   them: users created and deleted, user tokens created, rotated and revoked,
   and connector tokens created and revoked. A token is named only by its
@@ -116,6 +122,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `!`, a `%TAG` directive), written in UTF-16, or that does not parse to the
   end, is refused (exit 13) with the line to fix. JSON's `\/` escape is read
   as `/`.
+- **kbridge reads a command line as kubectl v1.31 does**, with kubectl's own
+  tables of commands and of each command's flags. A flag kubectl v1.31 does
+  not have for that command is refused (exit 13) wherever it is written,
+  naming the flag. The rule that an unknown flag before the resource needs a
+  `*` role, and its `(write flags as --flag=value or put them after the
+  resource)` advice, are gone; boolean flags before the resource work, and a
+  value flag takes the next word as kubectl does. See
+  [docs/rbac.md](docs/rbac.md#flags).
+- **An unknown command is refused with a "did you mean"**: `kb logn` says
+  `did you mean "kb login" or "kb logs"?` (exit 13). It used to be sent to
+  kubectl and denied with "ask a kbridge admin to extend your role". `kb`
+  refuses locally, before it reads a file or sends anything, what the control
+  plane would refuse.
+- **Every object of a manifest is checked as its own kind**: the command's
+  verb, the object's resource and its namespace. A role on deployments can now
+  `kb apply -f deploy.yaml`, which used to need `resources: ["*"]`. If one
+  object is not covered, nothing is applied: one denial (exit 12) names each
+  such object and ends `nothing was applied: remove these objects from the
+  manifest, or ask a kbridge admin to extend your role`. A custom kind matches
+  a rule that lists its lower-cased kind or plural, with or without the
+  group; a cluster-scoped kind is checked in the command's namespace, as
+  `get nodes` is. `kb edit` needs `get` and `apply` on the kind. See
+  [docs/rbac.md](docs/rbac.md#manifests--f).
+- **A manifest error names the file and its real line**
+  (`the manifest in dup.yaml, line 5: …`); it used to say stdin and give a
+  line one too high.
+- **A reserved namespace is refused for everyone before the policy**: exit 13
+  `namespace "kbridge" is reserved for the kbridge connector`, on one-shot
+  commands, streams, exec and port-forward, a manifest object's namespace
+  included. A non-admin used to get exit 12 and "ask a kbridge admin to
+  extend your role", which no role can do. The connector reports the
+  namespaces at registration; an older connector's own refusal still applies.
+- **kubectl's stderr is on `kb`'s stderr** for one-shot commands, so
+  `kb get -o json | jq` parses whatever kubectl warns. `kb edit` keeps
+  warnings out of the editor's buffer. Streams (`logs -f`, `get -w`) still
+  carry both on stdout.
+- **`port-forward` runs only as `kb port-forward`.** `-n` works before or
+  after the verb in any spelling; any other flag, or a line without a pod and
+  a port, is a usage error (exit 10) with the form it runs. The control plane
+  refuses `port-forward` on `/exec` and `/stream`.
+- **`-f` is uploaded only where kubectl reads it as `--filename`**, before a
+  real `--`: in `kb exec web -- tail -f app.log` the words reach the
+  container untouched and no local file is read. `-fFILE`, `-f=FILE` and
+  `-Rf DIR` are uploaded. `-h`, `-k` and `-w` after `--` belong to the
+  container command too.
+- **Interactive `kb exec` reads `-n` and `-c` as kubectl does**, before or
+  after the verb (`kb -n team exec -it web -- sh`, `-itn team`). A flag the
+  interactive path does not carry is a usage error (exit 10) instead of being
+  dropped.
+- **Control characters are escaped** as `\xNN` in every error message `kb`
+  prints and in `kb admin audit` cells (tab and newline too there).
 - **The raw `edit` verb, `apply edit-last-applied` and `--edit` are
   refused** with a pointer to `kb edit`, which is unchanged. `--edit=false`
   is still accepted.
@@ -135,7 +192,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   horizontalpodautoscalers. The policy verb is still the verb (`rollout`,
   `set`), not the subcommand. These used to be checked against the
   subcommand or the name (`status`, `image`, `node-1`), which only
-  `resources: ["*"]` admitted; an unknown subcommand still needs `*`. See
+  `resources: ["*"]` admitted; an unknown subcommand still needs `*`.
+  `auth reconcile` is checked as the objects of its manifest. See
   [docs/rbac.md](docs/rbac.md#verbs-that-act-on-other-objects).
 
 ### Security
@@ -172,14 +230,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     secret/db` deleted it. They are checked now; no flag after `--` is read.
   - A word an unknown flag may have taken as its value before the resource
     was not checked: `get --show-kind secrets.v1. pods db2` printed the
-    secret. Such a command now also needs `resources: ["*"]`, and the denial
-    says to write the flag as `--flag=value`. kbridge now knows kubectl's
-    common value flags (`--timeout`, `--sort-by`, `--field-selector`,
-    `--for`, `--replicas`, `--to-revision`, `--revision`, `--chunk-size`,
-    `--type`, `--patch`, `--subresource`, `--grace-period`,
-    `--current-replicas`, and `-p` for `patch`) and boolean flags (`--all`,
-    `--no-headers`, `--show-kind`, `--show-labels`, `--watch`,
-    `--ignore-not-found`, `--expose`, `--resolve`, `--force`).
+    secret. kbridge now reads every flag with kubectl v1.31's own tables and
+    refuses any flag not in them.
+  - A value flag kbridge did not know could take `-n` as its value and move
+    the namespace: `create rolebinding --field-manager -n team-a` was checked
+    in `team-a` while kubectl ran it in the namespace before. It is now
+    checked where kubectl runs it.
+  - `port-forward` with a flag `kb` did not read, `--address 0.0.0.0` among
+    them, fell through to the one-shot path, where kubectl listened on the
+    connector pod until the timeout: a tunnel into the target, made as the
+    user, open to any pod that could reach the connector. The control plane
+    refuses `port-forward` there now, and `kb` never sends one there.
+  - Manifest objects were checked only for their namespace, against no
+    resource: a role with `resources: ["*"]` in `team-a` could apply a
+    Secret, a Role or a Namespace object there as freely as a Deployment.
+    Each object is now checked as its own kind.
+  - `auth reconcile` was checked under its subcommand word, so any role with
+    the `auth` verb and `resources: ["*"]` (the default `viewer`) passed
+    kbridge's check for writing RBAC. It is now checked as its manifest's
+    objects.
+  - `kb admin audit` printed other users' command text raw: an escape
+    sequence in a command could write to the admin's clipboard, hide a row,
+    or forge one with a newline. Control characters are now escaped.
+  - A mistyped command made kubectl look for a plugin, and its error could
+    quote the connector's own kubectl arguments (`--server`, the per-command
+    `--token`). kbridge refuses the command, and the connector removes those
+    arguments from kubectl's stderr.
   - The object a `--from` value names (`set env`, `create job`) is checked.
   - `get --raw`, any verb's `--raw`, reached any API path whatever the
     namespace, and `create token` returned a service account token, a
@@ -225,10 +301,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     flags before it count.
 
   The `--` words, `--raw`, `create token`, `cluster-info dump`, flags before
-  the verb, stdin manifests the two parsers read differently (`items`,
-  duplicate keys, run-together JSON), stdin manifests on other verbs, and
-  stdin without `-f -` on the five manifest verbs affect v0.3.0-alpha.1 and
-  v0.3.1-alpha.1 as well: in those releases kubectl received the client's
+  the verb, the namespace a value flag moved, `port-forward` on the one-shot
+  path, manifest kinds that were not checked, `auth reconcile`, raw control
+  characters in `kb admin audit`, stdin manifests the two parsers read
+  differently (`items`, duplicate keys, run-together JSON), stdin manifests
+  on other verbs, and stdin without `-f -` on the five manifest verbs affect
+  v0.3.0-alpha.1 and v0.3.1-alpha.1 as well, and in each the cluster's own
+  RBAC still applied: in those releases kubectl received the client's
   manifest bytes, so any way the two parsers could disagree, tagged keys
   included, could move the namespace kubectl acted in. The raw `edit` verb
   is accepted there too.
@@ -248,8 +327,11 @@ connector is installed.
 1. **Back up `kbridge.db`** ([docs/operations.md](docs/operations.md#backup)).
    On first start the control plane renames the `agent_tokens` table to
    `connector_tokens` and the `clusters.agent_id` column to `connector_id`,
-   keeping every row. A 0.3.1 control plane cannot open the database
-   afterwards; going back means restoring the backup.
+   keeping every row. A 0.3.1 control plane started on the upgraded database
+   comes up healthy and Ready, then answers `500` `{"error":"internal error"}`
+   on users, tokens and clusters (its log says `no such column: agent_id`):
+   a healthy pod does not mean a rollback worked. Going back means restoring
+   the backup; see [Rolling back](#rolling-back-to-031-alpha1).
 
 2. **Upgrade the control plane** with the values you set, never with
    `--reuse-values`, which keeps the old chart's defaults, its image tag
@@ -283,8 +365,11 @@ connector is installed.
    helm install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
      -n kbridge --version 0.4.0-alpha.1 -f connector-values.yaml
    kb clusters list   # STATUS back to connected
-   rm connector-values.yaml
    ```
+
+   Keep `connector-values.yaml`, the 0.3.1 agent's values, until the upgrade
+   is verified: rolling back reinstalls the agent with it. It may hold the
+   agent token, so delete it afterwards.
 
    - **The existing token keeps working.** The control plane finds a token by
      its HMAC, not by its prefix, so a `kbat_` token minted by 0.3.1 still
@@ -337,6 +422,39 @@ connector is installed.
   rotation, rotate each token user's token as well as re-issuing every
   connector token. Setting `token_pepper` later has the same effect
   ([docs/security.md](docs/security.md#2-set-a-dedicated-token_pepper)).
+- **A 0.3.1 `kb` keeps working against a 0.4.0 control plane**, so users can
+  update at their own pace, except `kb admin agent-tokens`
+  (`server returned 404: 404 page not found`). It no longer shows kubectl's
+  stderr on one-shot commands, warnings and kubectl's own errors such as
+  `Error from server (NotFound)` included, only the exit code: the control
+  plane now sends stderr in a field the 0.3.1 `kb` does not read.
+
+#### Rolling back to 0.3.1-alpha.1
+
+Anything written since the backup is lost: audit rows, users, tokens and
+password changes.
+
+1. **Put the 0.3.1 control plane back**, then restore the backup under it:
+
+   ```bash
+   helm history kbridge-control-plane -n kbridge     # the 0.3.1 revision
+   helm rollback kbridge-control-plane <revision> -n kbridge
+   ```
+
+   Then [restore](docs/operations.md#restore) the backup from step 1: start
+   the helper pod, restore the archive, scale the control plane back to 1.
+   Restoring first and rolling back after would start the 0.4.0 pod on the
+   restored database, which migrates it again.
+
+2. **In each cluster, put the agent back** with the values saved in step 3:
+
+   ```bash
+   helm uninstall kbridge-connector -n kbridge
+   helm install kbridge-agent oci://ghcr.io/why-xn/charts/kbridge-agent \
+     -n kbridge --version 0.3.1-alpha.1 -f connector-values.yaml
+   kb clusters list   # STATUS back to connected
+   rm connector-values.yaml
+   ```
 
 ## [0.3.1-alpha.1] - 2026-11-19
 
