@@ -64,13 +64,20 @@ func TestParseAccessRequests_Resources(t *testing.T) {
 		{"top unknown", []string{"top", "secrets"}, []string{""}},
 		{"certificate approve", []string{"certificate", "approve", "csr-1"}, []string{"certificatesigningrequests"}},
 		{"certificate unknown", []string{"certificate", "frob", "csr-1"}, []string{""}},
-		{"drain", []string{"drain", "node-1", "--ignore-daemonsets"}, []string{"nodes"}},
+		{"drain", []string{"drain", "node-1", "--ignore-daemonsets"}, []string{"nodes", "pods"}},
 		{"cordon", []string{"cordon", "node-1"}, []string{"nodes"}},
 		{"uncordon", []string{"uncordon", "node-1"}, []string{"nodes"}},
 		{"debug pod", []string{"debug", "web", "-it", "--image=busybox"}, []string{"pods"}},
-		{"debug typed", []string{"debug", "node/n1", "-it", "--image", "docker.io/busybox"}, []string{"nodes"}},
+		{"debug typed", []string{"debug", "node/n1", "-it", "--image", "docker.io/busybox"}, []string{"nodes", "pods"}},
 		{"debug image first", []string{"debug", "--image", "docker.io/busybox", "web"}, []string{"pods"}},
 		{"run", []string{"run", "deploy", "--image=nginx"}, []string{"pods"}},
+		{"run --expose", []string{"run", "web", "--image=nginx", "--port=80", "--expose"}, []string{"pods", "services"}},
+		{"run --expose=true", []string{"run", "web", "--image=nginx", "--expose=true"}, []string{"pods", "services"}},
+		{"set env --resolve", []string{"set", "env", "deploy/web", "--list", "--resolve"}, []string{"deployments", "secrets", "configmaps"}},
+		{"set image --resolve is not env", []string{"set", "image", "deploy/web", "app=x", "--resolve"}, []string{"deployments"}},
+		{"expose", []string{"expose", "deploy", "web", "--port", "80"}, []string{"deployments", "services"}},
+		{"autoscale", []string{"autoscale", "deploy/web", "--max=5"}, []string{"deployments", "horizontalpodautoscalers"}},
+		{"upper-case short name", []string{"get", "PO"}, []string{"pods"}},
 		{"taint", []string{"taint", "no/n1", "example.com/k=v:NoSchedule"}, []string{"nodes"}},
 		{"unknown flag took a built-in name", []string{"get", "--output-watch-events", "secrets", "pods"}, []string{"pods", "", "secrets"}},
 		{"unknown flag took a dotted name", []string{"get", "--output-watch-events", "secrets.v1.", "pods", "db2"}, []string{"pods", ""}},
@@ -89,6 +96,14 @@ func TestParseAccessRequests_Resources(t *testing.T) {
 				t.Errorf("resources = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestParseAccessRequests_DrainIsEveryNamespace(t *testing.T) {
+	for _, r := range parseAccessRequests("c1", []string{"drain", "n1", "-n", "dev"}, "") {
+		if r.Namespace != "*" {
+			t.Errorf("drain %s: namespace %q, want *", r.Resource, r.Namespace)
+		}
 	}
 }
 
@@ -117,6 +132,12 @@ func TestPolicy_AllowsByResourceName(t *testing.T) {
 		{"set env reads the secret", `["deployments"]`, []string{"set", "env", "deploy/web", "--from=secret/s"}, false},
 		{"unknown subcommand needs *", `["deployments"]`, []string{"rollout", "frob", "deploy/web"}, false},
 		{"unknown subcommand under *", `["*"]`, []string{"rollout", "frob", "deploy/web"}, true},
+		{"debug a node needs pods", `["nodes"]`, []string{"debug", "node/n1", "--image=busybox", "--", "true"}, false},
+		{"drain needs pods", `["nodes"]`, []string{"drain", "n1", "--ignore-daemonsets"}, false},
+		{"run --expose needs services", `["pods"]`, []string{"run", "web", "--image=nginx", "--port=80", "--expose"}, false},
+		{"set env --resolve needs secrets", `["deployments"]`, []string{"set", "env", "deploy/web", "--list", "--resolve"}, false},
+		{"expose needs services", `["deployments"]`, []string{"expose", "deploy", "web"}, false},
+		{"autoscale needs hpa", `["deployments"]`, []string{"autoscale", "deploy/web", "--max=5"}, false},
 		{"dotted type behind an unknown flag", `["pods"]`, []string{"get", "--output-watch-events", "secrets.v1.", "pods", "db2"}, false},
 		{"unknown flag under *", `["*"]`, []string{"get", "--output-watch-events", "secrets.v1.", "pods", "db2"}, true},
 	}

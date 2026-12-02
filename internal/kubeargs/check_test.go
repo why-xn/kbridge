@@ -188,7 +188,7 @@ func assertBoolFlagsBoolean(t *testing.T, bin string) {
 }
 
 func TestIsBoolFlag(t *testing.T) {
-	for flag, want := range map[string]bool{"--warnings-as-errors": true, "--no-headers": true, "--all": true, "--watch": true, "--containers": false, "--output-watch-events": false, "--server": false} {
+	for flag, want := range map[string]bool{"--warnings-as-errors": true, "--no-headers": true, "--all": true, "--watch": true, "--expose": true, "--resolve": true, "--containers": false, "--output-watch-events": false, "--server": false} {
 		if got := IsBoolFlag(flag); got != want {
 			t.Errorf("IsBoolFlag(%q) = %v, want %v", flag, got, want)
 		}

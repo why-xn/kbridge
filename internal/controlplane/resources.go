@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -11,8 +12,8 @@ var podScopedVerbs = map[string]bool{
 	"logs": true, "exec": true, "attach": true, "port-forward": true, "cp": true,
 }
 
-// nodeScopedVerbs operate on the nodes they name.
-var nodeScopedVerbs = map[string]bool{"cordon": true, "uncordon": true, "drain": true}
+// nodeScopedVerbs operate on the nodes they name; drain also evicts their pods.
+var nodeScopedVerbs = map[string]bool{"cordon": true, "uncordon": true}
 
 // subcommands are the subcommands of verbs whose resource follows a
 // subcommand. A subcommand not listed checks "", which only "*" admits.
@@ -99,27 +100,51 @@ func canonicalResource(word string) string {
 	return word
 }
 
-// commandResources lists the distinct resources a command names, in order, by
-// their canonical names. It is never empty: a command that names none, or whose
-// resource an unknown flag may have taken, also checks "", which only a "*"
-// pattern admits.
+// commandResources lists the distinct resources a command names or makes
+// kubectl touch, in order, by their canonical names. It is never empty.
 func commandResources(verb string, w argWords) []string {
+	var res []string
 	switch {
 	case verb == "auth":
 		return []string{firstType(w.positional)}
 	case podScopedVerbs[verb] || verb == "run":
-		return []string{"pods"}
+		res = []string{"pods"}
+	case verb == "drain": // evicts the node's pods
+		res = []string{"nodes", "pods"}
 	case nodeScopedVerbs[verb]:
-		return []string{"nodes"}
+		res = []string{"nodes"}
+	default:
+		res = argumentResources(verb, w)
 	}
+	return distinct(append(res, impliedResources(verb, w)...))
+}
+
+// argumentResources reads the resources from a command's words. A command that
+// names none, or whose resource an unknown flag may have taken, also checks "",
+// which only a "*" pattern admits.
+func argumentResources(verb string, w argWords) []string {
 	res := namedResources(verb, w.positional)
-	if len(res) == 0 || w.hid { // "" is admitted only by "*"
+	if len(res) == 0 || w.hid {
 		res = append(res, "")
 	}
 	for _, r := range w.refs {
 		res = append(res, refResources(r)...)
 	}
-	return distinct(res)
+	return res
+}
+
+// impliedResources are the objects a command creates or reads besides the ones
+// it names. A flag counts whenever it is given, even as =false: fail closed.
+func impliedResources(verb string, w argWords) []string {
+	switch {
+	case verb == "expose", verb == "run" && slices.Contains(w.flags, "--expose"):
+		return []string{"services"}
+	case verb == "autoscale":
+		return []string{"horizontalpodautoscalers"}
+	case verb == "set" && len(w.positional) > 0 && w.positional[0] == "env" && slices.Contains(w.flags, "--resolve"):
+		return []string{"secrets", "configmaps"} // prints the values the env refers to
+	}
+	return nil
 }
 
 // namedResources reads the resources from the positional words, after the
@@ -154,15 +179,13 @@ func topResource(words []string) []string {
 	return nil
 }
 
-// debugResource is what kubectl debug's one argument names: NAME is a pod.
+// debugResource is what kubectl debug's one argument names (NAME is a pod),
+// and pods: debug creates a pod, or adds a container to one.
 func debugResource(words []string) []string {
 	if len(words) == 0 {
 		return nil
 	}
-	if strings.Contains(words[0], "/") {
-		return typedResources(words[0])
-	}
-	return []string{"pods"}
+	return append(typedResources(words[0]), "pods")
 }
 
 // refResources reads a flag value that may name objects: a TYPE/NAME, or a

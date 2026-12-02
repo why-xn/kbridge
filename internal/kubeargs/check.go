@@ -225,7 +225,8 @@ var longValueFlags = []string{"--output", "--selector", "--container", "--label-
 
 // commonBoolFlags are boolean on every verb that has them (kubectl v1.30 help). --containers is not:
 // it is boolean for top pod and takes a value for set env.
-var commonBoolFlags = []string{"--all", "--no-headers", "--show-kind", "--show-labels", "--watch", "--ignore-not-found"}
+var commonBoolFlags = []string{"--all", "--no-headers", "--show-kind", "--show-labels", "--watch", "--ignore-not-found",
+	"--expose", "--resolve"}
 
 // TakesValue reports whether flag, written without "=", takes the next token as its value.
 // A short cluster takes it when its first value letter is its last, as in -itn.

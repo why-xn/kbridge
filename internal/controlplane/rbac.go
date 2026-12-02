@@ -102,7 +102,7 @@ func parseAccessRequests(cluster string, command []string, fallbackNamespace str
 	}
 	req.Verb = command[0]
 	words, all := scanArgs(&req, command[1:])
-	if all { // kubectl's -A wins over any -n
+	if all || req.Verb == "drain" { // kubectl's -A wins over any -n; drain evicts pods everywhere
 		req.Namespace = "*"
 	}
 	var out []AccessRequest
@@ -119,9 +119,10 @@ func parseAccessRequests(cluster string, command []string, fallbackNamespace str
 // --from's, which set env and create job read an object from).
 // hid is set when an unknown flag took a word before the resource: that word
 // may be the resource, under a name kbridge cannot read (such as secrets.v1.).
+// flags are the long flag names given, without any "=value".
 type argWords struct {
-	positional, refs []string
-	hid              bool
+	positional, refs, flags []string
+	hid                     bool
 }
 
 // scanArgs sets req.Namespace from the namespace flags and returns the words
@@ -154,6 +155,8 @@ func scanArgs(req *AccessRequest, args []string) (w argWords, all bool) {
 		case strings.HasPrefix(a, "--from="):
 			w.refs = append(w.refs, strings.TrimPrefix(a, "--from="))
 		case strings.HasPrefix(a, "--"):
+			name, _, _ := strings.Cut(a, "=")
+			w.flags = append(w.flags, name)
 			if kubeargs.TakesValue(a) {
 				i++
 			} else if beforeResource(req.Verb, w.positional) && unknownTakesNext(a, next) {
