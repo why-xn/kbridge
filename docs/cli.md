@@ -392,18 +392,20 @@ kb admin users create --email deploy-bot@corp.com --name "Deploy bot" --token
 
 | Flag | Description |
 |------|-------------|
-| `--email` | User email (required) |
+| `--email` | User email (required), at most 254 characters |
 | `--name` | Display name (required) |
 | `--password` | First password, at least 12 characters (prompted if omitted) |
 | `--token` | Sign in with a user token, not a password; cannot be used with `--password` |
-| `--expires-in-days` | With `--token`: days until the token expires, 1 to 365 (default 30) |
+| `--expires-in-days` | With `--token` only: days until the token expires, 1 to 365 (default 30). `0`, or the flag without `--token`, is a usage error (exit 10) |
 | `-o json` | Print the API response, which holds the token |
 
 ### `kb admin users token rotate <email>` / `revoke <email>`
 `rotate` issues a token user a new token and prints it once. The old token
 keeps working for `--grace` (whole hours, `0h` to `168h`, default `24h`;
-`0h` ends it at once), never past its own expiry. `--expires-in-days` sets the
-new token's expiry (1 to 365, default 30); `-o json` prints the API response.
+`0h` ends it at once), never past its own expiry. A second rotate during a
+grace period ends the older token at once: only the newest old token keeps
+its grace. `--expires-in-days` sets the
+new token's expiry (1 to 365, default 30; `0` is refused); `-o json` prints the API response.
 `revoke` ends every token of the user at once; the account stays.
 
 ```bash
@@ -448,9 +450,9 @@ kb admin audit --cluster prod --limit 100
 | Flag | Description | Default |
 |------|-------------|---------|
 | `--user` | Filter by user email | — |
-| `--cluster` | Filter by cluster name | — |
-| `--status` | `success` / `failed` / `denied` / `timeout` / `canceled` | — |
-| `--limit` | Max entries | 50 |
+| `--cluster` | Filter by cluster name, exact | — |
+| `--status` | `success` / `failed` / `denied` / `timeout` / `canceled`; any other value is refused (exit 10) | — |
+| `--limit` | Max entries, 1 or more (the control plane returns at most 200) | 50 |
 
 Control characters in a cell, a tab or newline included, are written as
 `\xNN`, so another user's command text cannot rewrite the admin's terminal

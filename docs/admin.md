@@ -145,7 +145,8 @@ kb admin users token revoke deploy-bot@example.com
 
 - A token always expires: 1 to 365 days, 30 by default.
 - Rotate keeps the old token working for the grace period (0 to 168 hours,
-  24 by default), so the job can switch over without a gap.
+  24 by default), so the job can switch over without a gap. A second rotate
+  during a grace period ends the older token at once.
 - Revoke ends every token of the account at once. The account and its roles
   stay; rotate to issue a new token.
 - A token user cannot use `kb admin`, the console, or password sign-in, and a
@@ -223,8 +224,11 @@ are in the [console](console.md)'s row details and in the API response
 (`kb admin audit -o json`).
 
 ```bash
-kb admin audit --cluster prod --status denied --limit 100
+kb admin audit --cluster prod-us-east --status denied --limit 100
 ```
+
+`--cluster` and `--status` match exactly (`--cluster prod` shows nothing for
+`prod-us-east`); `--user` matches the email ignoring case.
 
 Or `GET /api/v1/admin/audit` with `user`, `cluster`, `status`, `namespace`,
 `command` (substring), `from`/`to` (RFC3339), `page`, `per_page` filters.

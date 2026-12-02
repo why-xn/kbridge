@@ -248,7 +248,7 @@ No role unblocks these:
 | `create token` | it returns a service account token, a cluster credential | none: kbridge never hands a user one |
 | the `edit` verb, `apply edit-last-applied`, `--edit` | they start an editor on the connector | `kb edit`, which edits on your machine |
 | `cluster-info dump --output-directory` | it writes files on the connector | leave it out: the dump goes to stdout |
-| connection and file flags (`--kubeconfig`, `--server`, `--from-file`, `-k`, …), `-f` other than `-` on the API, the verbs `cp`, `proxy`, `plugin`, `config`, `kustomize` | they change the connection or read files on the connector | see [security.md](security.md#layer-2--the-connector-what-kubectl-can-actually-do) |
+| connection and file flags (`--kubeconfig`, `--server`, `--from-file`, `-k`, …), `-f` other than `-` on the API, the verbs `cp`, `proxy`, `plugin`, `config`, `kustomize` | they change the connection or read files on the connector | see [security.md](security.md#layer-2--the-connector-what-kubectl-can-actually-do). `kb` itself refuses `-k` before sending anything, as a usage error (exit 10) that says to pipe `kubectl kustomize` into `kb apply -f -`; the control plane refuses it (13) from any other client |
 | anything in a protected namespace, a manifest object in one included | the connector reserves it; the control plane refuses it before the policy, so no role is asked about it (`namespace "kbridge" is reserved for the kbridge connector`) | see [security.md](security.md#layer-2--the-connector-what-kubectl-can-actually-do) |
 | the cluster-wide secrets list, the node proxy | the connector refuses them | see [security.md](security.md#layer-2--the-connector-what-kubectl-can-actually-do) |
 

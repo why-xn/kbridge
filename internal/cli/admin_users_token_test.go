@@ -205,3 +205,30 @@ func TestUsersCreateNoPasswordNoTerminal(t *testing.T) {
 		t.Errorf("stderr %q, want it to name --password and --token", stderr)
 	}
 }
+
+// --expires-in-days 0, or with a password user, is refused before anything is
+// sent: it used to mean 30 days, or nothing, without a word.
+func TestExpiresInDaysRefusals(t *testing.T) {
+	t.Cleanup(func() { resetFlags(rootCmd) })
+	routes := map[string][2]string{}
+	for _, args := range [][]string{
+		{"admin", "users", "create", "--email", "b@x.com", "--name", "B", "--token", "--expires-in-days", "0"},
+		{"admin", "users", "create", "--email", "b@x.com", "--name", "B", "--password", "a-long-password", "--expires-in-days", "5"},
+		{"admin", "users", "token", "rotate", "b@x.com", "--expires-in-days", "0"},
+	} {
+		code, _, stderr, bodies := kbRun(t, routes, args...)
+		if code != 10 || len(bodies) != 0 || !strings.Contains(stderr, "--expires-in-days") {
+			t.Errorf("%q: exit %d stderr %q requests %d, want 10 naming the flag and nothing sent", args, code, stderr, len(bodies))
+		}
+	}
+}
+
+func TestAuditLimitRefused(t *testing.T) {
+	t.Cleanup(func() { resetFlags(rootCmd) })
+	for _, limit := range []string{"0", "-5"} {
+		code, _, stderr, bodies := kbRun(t, map[string][2]string{}, "admin", "audit", "--limit", limit)
+		if code != 10 || len(bodies) != 0 || !strings.Contains(stderr, "--limit") {
+			t.Errorf("--limit %s: exit %d %q requests %d, want 10 and nothing sent", limit, code, stderr, len(bodies))
+		}
+	}
+}

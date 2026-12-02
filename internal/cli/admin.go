@@ -176,7 +176,7 @@ func runAdminUsersCreate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	payload, err := createUserPayload()
+	payload, err := createUserPayload(cmd)
 	if err != nil {
 		return err
 	}
@@ -208,8 +208,15 @@ func runAdminUsersCreate(cmd *cobra.Command, args []string) error {
 
 // createUserPayload is the request body for the flags given: a token user has
 // no password, any other user needs one.
-func createUserPayload() (map[string]any, error) {
+func createUserPayload(cmd *cobra.Command) (map[string]any, error) {
 	payload := map[string]any{"email": createUserEmail, "name": createUserName}
+	daysSet := cmd.Flags().Changed("expires-in-days")
+	if err := checkTokenDays(daysSet, createUserDays); err != nil {
+		return nil, err
+	}
+	if daysSet && !createUserToken {
+		return nil, &failure{kindUsage, "--expires-in-days applies only with --token: a password does not expire"}
+	}
 	if createUserToken {
 		if createUserPassword != "" {
 			return nil, &failure{kindUsage, "--token and --password cannot be used together: a token user has no password"}
@@ -238,6 +245,9 @@ func runAdminAudit(cmd *cobra.Command, args []string) error {
 	asJSON, err := wantJSON(cmd)
 	if err != nil {
 		return err
+	}
+	if auditLimit < 1 {
+		return &failure{kindUsage, fmt.Sprintf("--limit %d is not allowed: give 1 or more (the control plane shows at most 200)", auditLimit)}
 	}
 	client, err := adminClient()
 	if err != nil {

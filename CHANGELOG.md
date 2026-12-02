@@ -215,6 +215,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A port-forward kubectl cannot open says why**: a missing pod ends with
   kubectl's `Error from server (NotFound): pods "nope" not found` after
   `did not establish all ports`, where it used to give no reason.
+- **Silently ignored admin input is refused**: `--expires-in-days 0` for a
+  user token (it meant 30) and `--expires-in-days` without `--token` (it
+  meant nothing) exit 10; `kb admin audit --limit` below 1 exits 10, and an
+  unknown `--status` (or `status=` on `GET /api/v1/admin/audit`) is a 400
+  naming the valid ones instead of an empty list; an email longer than 254
+  characters is a 400.
 - **`kb attach` runs only as `kb attach -i POD`** (or `-it`), on the
   interactive path, with `-n` and `-c` and no command. Without `-i` it went
   the one-shot path, never ended, and held every user's one-shot commands on

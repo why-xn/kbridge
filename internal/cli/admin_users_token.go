@@ -81,6 +81,15 @@ func runTokenRotate(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// checkTokenDays refuses --expires-in-days 0 for a user token, which the API
+// would read as "the default"; a negative one is left for the API to refuse.
+func checkTokenDays(set bool, days int) error {
+	if set && days == 0 {
+		return &failure{kindUsage, "--expires-in-days must be 1 to 365; leave it out for 30"}
+	}
+	return nil
+}
+
 // rotatePayload reads --expires-in-days and --grace; the API counts grace in whole hours.
 func rotatePayload(cmd *cobra.Command) (map[string]any, error) {
 	grace, _ := cmd.Flags().GetDuration("grace")
@@ -88,7 +97,11 @@ func rotatePayload(cmd *cobra.Command) (map[string]any, error) {
 		return nil, &failure{kindUsage, fmt.Sprintf("--grace %s is not a whole number of hours: use a value such as 24h, or 0h to end the old token now", grace)}
 	}
 	payload := map[string]any{"grace_hours": int(grace / time.Hour)}
-	if days, _ := cmd.Flags().GetInt("expires-in-days"); days != 0 { // the server refuses a negative one
+	days, _ := cmd.Flags().GetInt("expires-in-days")
+	if err := checkTokenDays(cmd.Flags().Changed("expires-in-days"), days); err != nil {
+		return nil, err
+	}
+	if days != 0 { // the server refuses a negative one
 		payload["expires_in_days"] = days
 	}
 	return payload, nil

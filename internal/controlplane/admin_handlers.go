@@ -203,6 +203,9 @@ func normalEmail(email string) string { return strings.ToLower(strings.TrimSpace
 
 // checkEmail accepts a bare address with a dotted domain, as name@example.com.
 func checkEmail(email string) error {
+	if len(email) > 254 { // the longest address mail allows; a longer one only breaks tables
+		return errors.New("email must be at most 254 characters")
+	}
 	addr, err := mail.ParseAddress(email)
 	if err != nil || addr.Address != email || !strings.Contains(email[strings.LastIndex(email, "@"):], ".") {
 		return errors.New("email must look like name@example.com")
@@ -656,6 +659,10 @@ func (h *AdminHandlers) HandleListAuditLogs(c *gin.Context) {
 		Command:     c.Query("command"),
 		Page:        atoiDefault(c.Query("page"), 1),
 		PerPage:     clampPerPage(atoiDefault(c.Query("per_page"), defaultAuditPerPage)),
+	}
+	if !auditStatuses[filter.Status] {
+		respondError(c, http.StatusBadRequest, KindUsage, "status must be one of success, failed, denied, timeout, canceled")
+		return
 	}
 
 	from, err := parseTimeParam(c.Query("from"))

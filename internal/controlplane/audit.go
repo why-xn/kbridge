@@ -15,6 +15,10 @@ const (
 	AuditStatusCanceled = "canceled"
 )
 
+// auditStatuses are the status filter's values; "" filters nothing.
+var auditStatuses = map[string]bool{"": true, AuditStatusSuccess: true, AuditStatusFailed: true,
+	AuditStatusDenied: true, AuditStatusTimeout: true, AuditStatusCanceled: true}
+
 // auditWriteTimeout bounds how long an audit insert may take.
 const auditWriteTimeout = 5 * time.Second
 

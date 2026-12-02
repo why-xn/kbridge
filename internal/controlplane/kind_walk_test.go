@@ -89,3 +89,34 @@ func TestRequestErrorsNameTheField(t *testing.T) {
 		t.Errorf("rotate with no body: %d %s, want the defaults", w.Code, w.Body.String())
 	}
 }
+
+// An audit status filter nothing can match is refused, naming the statuses.
+func TestAuditStatusFilterRefusesUnknown(t *testing.T) {
+	jm := auth.NewJWTManager("test-secret-at-least-32-chars!!", time.Hour)
+	store := newTestStore(t)
+	srv := NewHTTPServer(NewConnectorStore(), NewCommandQueue(), NewAuthHandlers(store, jm, time.Hour),
+		NewAdminHandlers(store, testPepper, nil), nil, nil, NewSessionManager(10), jm)
+	admin, _ := mintSession(t, store, jm, &auth.UserClaims{UserID: "a1", Email: "admin@x", IsAdmin: true})
+	for status, want := range map[string]int{"bogus": 400, "denied": 200, "": 200} {
+		req := httptest.NewRequest("GET", "/api/v1/admin/audit?status="+status, nil)
+		req.Header.Set("Authorization", "Bearer "+admin)
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, req)
+		if w.Code != want || (want == 400 && !strings.Contains(w.Body.String(), "success, failed, denied, timeout, canceled")) {
+			t.Errorf("status=%q: %d %s, want %d", status, w.Code, w.Body.String(), want)
+		}
+	}
+}
+
+func TestCheckEmail(t *testing.T) {
+	long := strings.Repeat("a", 243) + "@example.com" // 255 characters
+	for email, want := range map[string]string{
+		"dev@example.com": "", "dev@localhost": "email must look like name@example.com",
+		long[1:]: "", long: "email must be at most 254 characters",
+	} {
+		err := checkEmail(email)
+		if (err == nil) != (want == "") || (err != nil && err.Error() != want) {
+			t.Errorf("checkEmail(%.20q…) = %v, want %q", email, err, want)
+		}
+	}
+}

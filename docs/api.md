@@ -325,9 +325,10 @@ it, is a `400`.
 
 The email is stored trimmed and lower-cased, and compared ignoring case:
 `DEV@Example.com` beside `dev@example.com` is `409`
-`{"error":"email already in use"}`. A value that is not a bare address with a
-dotted domain is `400` `{"error":"email must look like name@example.com"}`; a
-password of only spaces is `400` `{"error":"password cannot be only spaces"}`.
+`{"error":"email already in use","kind":"usage"}`. A value that is not a bare address with a
+dotted domain is `400` `{"error":"email must look like name@example.com","kind":"usage"}`, one
+longer than 254 characters `400` `email must be at most 254 characters`; a
+password of only spaces is `400` `{"error":"password cannot be only spaces","kind":"usage"}`.
 
 ### `POST /api/v1/admin/users/{id}/token`
 Body: `{"expires_in_days?","grace_hours?"}`, or none for both defaults. Issues a token user a new token
@@ -446,7 +447,8 @@ included, that list the role, in file order. With RBAC off: `{"version":
 ### `GET /api/v1/admin/audit`
 Query params: `user`, `cluster`, `status`, `namespace` (exact), `command`
 (case-insensitive substring, first 200 characters), `from`/`to` (RFC3339),
-`page`, `per_page` (max 200). Returns `{logs, total, page, per_page}`, newest first;
+`page`, `per_page` (max 200). A `status` other than `success`, `failed`,
+`denied`, `timeout` or `canceled` is `400`. Returns `{logs, total, page, per_page}`, newest first;
 `logs` is `null`, not `[]`, when nothing matches.
 An entry's `namespace` is the one kbridge enforced: the command's `-n`/`--namespace`, else the
 request's `namespace` field, else `default`; `*` for `-A`.
