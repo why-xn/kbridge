@@ -19,6 +19,8 @@ const (
 	connectorDeployment = "deploy/kbridge-connector"
 	connectorTokenPath  = "/var/run/kbridge/sa/token"
 	reservedCopy        = `namespace "kbridge" is reserved for the kbridge connector`
+	tokenCopy           = "kubectl create token is not supported through kbridge: it returns a service account token, a cluster credential, and kbridge never hands a user one"
+	rawCopy             = "flag --raw is not allowed: it sends a request to any API path, past kbridge's policy"
 )
 
 // TestWindow drives the attacks from the external review through the real kb
@@ -46,13 +48,14 @@ func testWindowRefuses(t *testing.T) {
 	}{
 		{"connection flag", []string{"get", "pods", "--server=https://example.com"},
 			"flag --server is not allowed: kbridge manages the cluster connection"},
-		{"token for the connector account", []string{"create", "token", "kbridge-connector", "-n", connectorNamespace}, reservedCopy},
-		{"service account token", []string{"create", "token", "default", "-n", "default"},
-			"creating service account tokens is not allowed through kbridge"},
+		// kubeargs refuses these before the window sees them; the window refuses them too
+		{"token for the connector account", []string{"create", "token", "kbridge-connector", "-n", connectorNamespace}, tokenCopy},
+		{"service account token", []string{"create", "token", "default", "-n", "default"}, tokenCopy},
+		// these reach the window, which keeps its own messages covered
+		{"reserved namespace", []string{"get", "secrets", "-n", connectorNamespace}, reservedCopy},
 		{"secrets across namespaces", []string{"get", "secrets", "-A"},
 			"reading secrets across all namespaces is not allowed through kbridge"},
-		{"node proxy", []string{"get", "--raw", "/api/v1/nodes/" + nodeName + "/proxy/healthz"},
-			"node proxy is not allowed through kbridge"},
+		{"node proxy", []string{"get", "--raw", "/api/v1/nodes/" + nodeName + "/proxy/healthz"}, rawCopy},
 		{"cp", []string{"cp", "/etc/hosts", "default/x:/tmp/h"}, "kubectl cp is not supported through kbridge"},
 		{"local file read", []string{"create", "configmap", "t", "--from-file=/etc/hosts"},
 			"flag --from-file is not allowed: the connector does not read local files; build the object locally with 'kubectl create ... --dry-run=client -o yaml' and send it with 'kb apply -f -'"},
