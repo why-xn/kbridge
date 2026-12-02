@@ -267,12 +267,12 @@ func walkShortCluster(tok, next, verb string) error {
 // also checks that value if it names a resource.
 var longValueFlags = []string{"--output", "--selector", "--container", "--label-columns", "--filename", "--image",
 	"--timeout", "--sort-by", "--field-selector", "--for", "--replicas", "--to-revision", "--revision",
-	"--chunk-size", "--type", "--patch", "--subresource"}
+	"--chunk-size", "--type", "--patch", "--subresource", "--grace-period", "--current-replicas"}
 
 // commonBoolFlags are boolean on every verb that has them (kubectl v1.30 help). --containers is not:
 // it is boolean for top pod and takes a value for set env.
 var commonBoolFlags = []string{"--all", "--no-headers", "--show-kind", "--show-labels", "--watch", "--ignore-not-found",
-	"--expose", "--resolve"}
+	"--expose", "--resolve", "--force"}
 
 // TakesValue reports whether flag, written without "=", takes the next token as its value.
 // A short cluster takes it when its first value letter is its last, as in -itn.

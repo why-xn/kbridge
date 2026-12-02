@@ -194,6 +194,7 @@ func TestParseAccessRequest_SkipsFlagValues(t *testing.T) {
 		{"--field-selector takes a value", []string{"get", "--field-selector", "status.phase=Running", "pods"}, "pods", "default"},
 		{"--timeout takes a value", []string{"wait", "--timeout", "30s", "--for", "delete", "pod/a"}, "pods", "default"},
 		{"--replicas takes a value", []string{"scale", "--replicas", "3", "deploy/web"}, "deployments", "default"},
+		{"--grace-period takes a value", []string{"delete", "--grace-period", "0", "--force", "pod/web"}, "pods", "default"},
 		{"--to-revision takes a value", []string{"rollout", "undo", "--to-revision", "2", "deploy/web"}, "deployments", "default"},
 		{"patch -p takes a value", []string{"patch", "-p", "pods: 1", "secret", "db"}, "secrets", "default"},
 		{"patch --type and --patch take values", []string{"patch", "--type", "merge", "--patch", "{}", "secret", "db"}, "secrets", "default"},
