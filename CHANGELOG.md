@@ -9,506 +9,132 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.0-alpha.1] - 2026-12-01
 
-The in-cluster component is now the **connector**, AI agents and CI jobs run
-`kb` with a user token, failures kbridge produces have their own exit codes,
-and the policy checks every object a command names. A 0.3.1 agent cannot
-connect to this control plane: follow
-[Upgrading from 0.3.1-alpha.1](#upgrading-from-031-alpha1).
+`kb` is ready for AI agents and CI: an AI agent or a CI job signs in with a
+user token, runs with no prompt and no config file, and gets a stable exit
+code and a JSON error for every failure kbridge produces. The in-cluster
+agent is now called the connector, and a 0.3.1 agent cannot connect to this
+control plane: follow [Upgrading from 0.3.1-alpha.1](#upgrading-from-031-alpha1).
+The admin console can now act: it manages users, user tokens and connector
+tokens. The policy check is stricter: it reads a command line as kubectl v1.31
+does and checks a manifest object by object.
 
 ### Added
 
-#### AI agents and CI
-
-- **AI agents and CI jobs run `kb` with a user token.** A token user is an
-  ordinary kbridge user (same roles, policy check, impersonation and audit)
-  that signs in with a user token (`kbu_…`) instead of a password. With
-  `KBRIDGE_URL` and `KBRIDGE_TOKEN` (or `KBRIDGE_TOKEN_FILE`) set, `kb` needs
-  no `kb login`, asks nothing, and reads and writes no config file. See
-  [docs/agents.md](docs/agents.md), and
-  [kb-agent-instructions.md](docs/assets/kb-agent-instructions.md) for a text
-  to give the AI agent.
-- **Token users and their tokens.** `kb admin users create --token
-  [--expires-in-days N]`, `kb admin users token rotate <email> [--grace 24h]
-  [--expires-in-days N]` and `kb admin users token revoke <email>`. A token
-  expires after 1 to 365 days (30 by default); rotation keeps the old token
-  working for the grace period (0 to 168 hours, 24 by default), never past its
-  own expiry; revoke ends every token of the account at once. `kb admin users
-  list` gains a `SIGN-IN` column. API: `token` and `expires_in_days` on
-  `POST /api/v1/admin/users`, `POST` and `DELETE
-  /api/v1/admin/users/{id}/token`, and `sign_in` and the `token_*` fields on
-  `GET /api/v1/admin/users`. See [docs/api.md](docs/api.md#admin--users).
-- **Exit codes and a JSON error for failures kbridge produced**: 10 `usage`,
-  11 `unauthenticated`, 12 `denied`, 13 `refused`, 14 `cluster_unavailable`,
-  15 `timeout`, 16 `unavailable`. `KBRIDGE_ERROR_FORMAT=json` prints the
-  failure as one JSON object on stderr. A command that ran and failed keeps
-  kubectl's or the remote command's own exit code. API error bodies, and the
-  new `X-Kbridge-Error-Kind` stream trailer, carry the same `kind`. See
-  [docs/cli.md](docs/cli.md#exit-codes).
-- **`--cluster` and `KBRIDGE_CLUSTER`** pick the cluster per command or per
-  shell, so parallel runs need no `kb clusters use`.
-- **`KBRIDGE_TIMEOUT`** (`1s` to `5m`) bounds one-shot commands.
-- **`KBRIDGE_CLI_CONFIG`** points `kb` at another config file. It is not
-  `KBRIDGE_CONFIG`, which the control plane and connector read for their own
-  file, so `kb login` never writes a session into a server's config.
-- **`kb whoami`** shows the account, how it signs in, its roles and what they
-  allow, from the new `GET /api/v1/me`.
-- **`-o json`** on `kb clusters list`, `kb status`, `kb whoami`,
-  `kb admin users list` and `create`, `kb admin users token rotate`,
-  `kb admin connector-tokens list`, `kb admin audit` and `kb admin rbac status`.
-
-#### Console
-
-- **The console manages users and tokens.** The Users screen creates a person
-  or an AI agent, rotates and revokes user tokens and deletes users; the
-  Connector Tokens screen creates and revokes connector tokens. A new token is
-  shown once, in a dialog that opens as soon as the token is created and stays
-  until the admin closes it, also when the list fails to reload or the session
-  ends. See [docs/console.md](docs/console.md).
-  - A cluster waiting for its connector, and the token dialog, show the
-    namespace, Secret and `helm install … --set controlPlane.existingSecret`
-    commands to copy; for a cluster that already had a token the dialog shows
-    how to replace it.
-  - A user token expiring within 7 days is flagged, Rotate warns when it ends
-    a token still in its grace, and a token typed as the password is never
-    sent.
-  - A cluster disconnected by a revoked token says `token revoked`, and
-    tables drop columns on narrow windows.
-- **A Roles screen** shows each role in the loaded policy, from the new
-  `GET /api/v1/admin/policy`.
-
-#### Commands and API
-
-- **Binary one-shot output arrives byte for byte.** `kb exec web -- cat
-  file.gz > file.gz` used to come back altered (every byte that is not UTF-8
-  replaced); the response gains an optional `output_bytes` with the raw
-  stdout when it is not UTF-8, which `kb` prints. See
-  [docs/api.md](docs/api.md#post-apiv1clustersnameexec).
-- **One-shot output is capped at 3 MiB, and more is refused at once.** Output
-  over 4 MiB used to be lost: the connector could not send its result, and
-  `kb` waited the whole timeout and exited 15. Now the connector kills a
-  one-shot command at its 3 MiB of stdout and stderr and `kb` exits 13
-  (`refused`): `output is larger than 3 MiB for a one-shot command; narrow the query, or
-  to copy a file run 'kb exec -i POD -- cat FILE > FILE' and check it with 'kb
-  exec POD -- sha256sum FILE'`. The `kb cp` refusal says to copy with
-  `kb exec -i` too. A very large file can stop with `Error:
-  canceled` (exit 16): retry, compress or split it, and compare checksums. See
-  [docs/cli.md](docs/cli.md#running-commands).
-- **`stderr` in the one-shot response.** `POST /api/v1/clusters/{name}/exec`
-  returns kubectl's stderr in a new optional `stderr` field; `output` holds
-  its stdout only. See [docs/api.md](docs/api.md#post-apiv1clustersnameexec).
-- **`kb port-forward --address`** binds the given addresses (IP addresses or
-  `localhost`, comma separated) on your machine. See
-  [docs/cli.md](docs/cli.md#kb-port-forward-pod-localremote-).
-- **Admin actions are logged** by the control plane, with the admin who did
-  them: users created and deleted, user tokens created, rotated and revoked,
-  and connector tokens created and revoked. A token is named only by its
-  prefix. See [docs/security.md](docs/security.md).
+- **[Token users](docs/agents.md) for AI agents and CI**: ordinary users (same
+  roles, checks and audit) that sign in with a `kbu_` token. With
+  `KBRIDGE_URL` and `KBRIDGE_TOKEN` set, `kb` needs no login and writes nothing to disk.
+- **`kb admin users create --token`, `token rotate` and `token revoke`**: a
+  token expires in 1 to 365 days, rotation has a grace period, and user and
+  connector tokens are each refused in the other's place
+  ([security.md](docs/security.md#user-tokens-for-ai-agents-and-ci)).
+- **[Exit codes 10 to 16](docs/cli.md#exit-codes) and
+  `KBRIDGE_ERROR_FORMAT=json`** for failures kbridge produces; API errors and
+  the `X-Kbridge-Error-Kind` stream trailer carry the same `kind`.
+- **`--cluster`, `KBRIDGE_CLUSTER`, `KBRIDGE_TIMEOUT` and `KBRIDGE_CLI_CONFIG`**
+  ([cli.md](docs/cli.md#environment-variables)).
+- **`kb whoami`** (and `GET /api/v1/me`): the account, how it signs in, its
+  roles and what they allow.
+- **`-o json`** on `kb clusters list`, `kb status`, `kb whoami` and the
+  `kb admin` list, create and audit commands.
+- **The [console](docs/console.md) manages users, user tokens and connector
+  tokens**, shows the install commands for a new connector, and has a Roles
+  screen for the loaded policy.
+- **`stderr` and `output_bytes`** in the
+  [one-shot API response](docs/api.md#post-apiv1clustersnameexec).
+- **`kb port-forward --address`** binds the given local addresses.
+- **Admin actions are logged** with the admin who did them; a token only by
+  its prefix.
 
 ### Changed
 
-#### Renamed: agent is now connector
+- **The agent is now the connector**: binary, image, chart, command, API and
+  console screen; new tokens start with `kbc_`, old ones keep working
+  ([every old name](#upgrading-from-031-alpha1)).
+- **Failures kbridge produces no longer exit 1**: 10 local error, 13 refusal
+  (one by the connector too), 14 connector gone, 15 timeout, 16 interactive
+  session cut without a status (it exited 0). A command that ran keeps its code.
+- **kubectl's stderr is on `kb`'s stderr** for one-shot commands; the API's
+  `output` holds stdout only.
+- **One-shot output is capped at 3 MiB** and more is refused (exit 13); over
+  4 MiB used to be lost after the whole timeout
+  ([cli.md](docs/cli.md#ordinary-commands-output-and-limits)).
+- **Four one-shot commands at a time per cluster**, not one; no slot within
+  `KBRIDGE_TIMEOUT` exits 15, and stopping `kb` stops its command (`canceled`).
+- **A command line is read as kubectl v1.31 reads it**: an unknown flag is
+  refused (exit 13) wherever it is written, an unknown command gets a "did you
+  mean", and `-v N` is the log level anywhere ([rbac.md](docs/rbac.md#flags)).
+- **Resource names match by plural**: `deployments` admits `deploy`, and
+  `sv*` no longer matches `svc` ([rbac.md](docs/rbac.md#resource-names)).
+- **[Manifests](docs/rbac.md#manifests--f) are checked object by object**, as
+  each object's kind and namespace, all or nothing; kubectl gets kbridge's copy,
+  and a duplicate key, a YAML tag or UTF-16 is refused with the line to fix.
+- **[Subcommands](docs/rbac.md#verbs-that-act-on-other-objects)** (`rollout
+  status`, `set image`, `drain`, `auth reconcile`) are checked against the
+  objects they act on; `version` and `explain` work for any role on the cluster.
+- **[Refused for everyone](docs/rbac.md#refused-for-everyone)** (exit 13): the
+  connector's namespace, `--raw`, `create token`, raw `edit` and `--edit`,
+  and `port-forward` or `attach` other than `kb port-forward` and `kb attach -i`.
+- **`--cluster` is `kb`'s flag**, not kubectl's; `kb edit` needs a terminal,
+  and `kb exec -it` with no terminal runs as `-i`.
+- **Passwords need at least 12 characters**, emails ignore case, and a `kb login`
+  session is sent only to the control plane that issued it.
+- **The audit log says `refused` and `timeout`**; `denied` now means only the
+  policy said no.
+- **[Config files](docs/configuration.md) are strict**: an unknown key stops
+  the control plane or connector at start; the connector chart needs a token.
+- **The control plane chart allows one replica** (SQLite) and **keeps the data
+  volume on [`helm uninstall`](docs/operations.md#uninstall)**.
 
-- **The in-cluster component is now the connector.** The binary, image and
-  chart are `kbridge-connector`, the command is `kb admin connector-tokens`,
-  the API is `/api/v1/admin/connector-tokens`, and the console screen is
-  Connector Tokens. New connector tokens start with `kbc_`. The control plane
-  renames its token table on first start and keeps every token.
-  [Upgrading](#upgrading-from-031-alpha1) lists every old name.
+### Fixed
 
-#### Exit codes and messages
-
-- **A one-shot command that times out exits 15**, and is audited as
-  `timeout`, whether the connector killed it or never answered. It used to
-  exit 1 and was audited as `failed`. kubectl's output from before the timeout
-  is not returned.
-- **A refusal by the connector's loopback proxy is a refusal.** A one-shot
-  command into a protected namespace, a cluster-wide secrets read, the node
-  proxy or `create token` now prints `Error: <reason>` and exits 13; it used
-  to print kubectl's `Error from server (Forbidden)` and exit 1. Inside a
-  stream it still looks like kubectl's own failure.
-- **A local error in `kb` exits 10**, not 1.
-- **A command whose connector went away mid-command exits 14**
-  (`cluster_unavailable`), with `Error: connector disconnected` or its JSON
-  object: a one-shot command, a stream, an interactive `kb exec` or
-  `kb attach`, and `kb port-forward` alike. An interactive session cut
-  without an exit status exits 16 (`unavailable`); it used to exit 0.
-- **Setup mistakes are not reported as outages.**
-  - The control plane URL (`KBRIDGE_URL`, the config file, the `kb login`
-    prompt) loses trailing slashes. One without `http://` or `https://` is a
-    usage error (exit 10) naming where it came from.
-  - A URL that answers `404 page not found` (a wrong path), or with a web
-    page, is exit 10 saying "the control plane URL ... is probably wrong",
-    where it used to be exit 16 or a false `cluster not found`. `https://` to
-    a control plane that speaks plain http exits 10 and says to use
-    `http://`.
-  - An unknown cluster, in `kb clusters use` too (which used to exit 10), is
-    exit 14 `cluster_unavailable` with `"retryable":false`; a disconnected one
-    stays retryable.
-  - A certificate `kb` does not trust is exit 16 with `"retryable":false`,
-    naming `SSL_CERT_FILE`.
-  - Reaching the control plane gives up after `KBRIDGE_TIMEOUT` (10 s at most)
-    as exit 16, not 15 after 30 s.
-  - A manifest URL `kb apply -f` cannot fetch exits 10 with
-    `reading manifest <url>: ...` instead of blaming the control plane as a
-    retryable 16.
-  - `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE` set but empty is exit 11 naming
-    the variable, and no longer falls back to `kb login` or creates
-    `~/.kbridge`. `kb login` prompts on stderr and creates `~/.kbridge` only
-    when it saves a session, so a login with no terminal and no input leaves
-    nothing.
-- **A refused `KBRIDGE_TOKEN` shows the API's message.** With a token from the
-  environment, a `401` says the token was refused, with the API's reason (a
-  connector token, or an invalid or expired token), and to set a new user
-  token in `KBRIDGE_TOKEN`. It used to say to run `kb login`, which does not
-  apply. Still exit 11, `unauthenticated`.
-- **An unknown command is refused with a "did you mean"**: `kb logn` says
-  `did you mean "kb login" or "kb logs"?` (exit 13). It used to be sent to
-  kubectl and denied with "ask a kbridge admin to extend your role". `kb`
-  refuses locally, before it reads a file or sends anything, what the control
-  plane would refuse.
-- **An unknown flag says what was probably meant and where the flags are
-  listed**: `did you mean --namespace?` for a near miss, and the kubectl
-  reference page of the command, instead of `kubectl get --help`, which an
-  AI agent with only `kb` cannot run. `kb port-forward --help`,
-  `kb attach --help` and `kb exec --help` show kb's own forms, and
-  `kb --help` lists the exit codes and links the agents page.
-- **A manifest error names the file and its real line**
-  (`the manifest in dup.yaml, line 5: …`); it used to say stdin and give a
-  line one too high.
-- **A port-forward kubectl cannot open says why**: a missing pod ends with
-  kubectl's `Error from server (NotFound): pods "nope" not found` after
-  `did not establish all ports`, where it used to give no reason.
-- **Every API error carries `kind`**, the auth endpoints' 400s and 403s, the
-  admin endpoints and `/api/v1/me` included, and a body that cannot be read
-  says what is wrong with it (`invalid request: cluster_name is required`)
-  instead of a bare `invalid request`. `POST /api/v1/admin/users/{id}/token`
-  takes no body for its defaults. See [docs/api.md](docs/api.md).
-- **Clearer refusals**: an admin call by anyone else says
-  `only the kbridge admin account can do this: sign in as it (auth.admin_email) with its password`;
-  a wrong current password on change-password is `401` `unauthenticated`
-  `the current password is wrong: nothing was changed`; `GET
-  /api/v1/admin/clusters` adds `token_revoked`; a 0.3.1 agent that dials the
-  control plane is logged with what to do.
-- **Control characters are escaped** as `\xNN` in every error message `kb`
-  prints and in `kb admin audit` cells (tab and newline too there).
-
-#### How kbridge reads a command
-
-- **kbridge reads a command line as kubectl v1.31 does**, with kubectl's own
-  tables of commands and of each command's flags. A flag kubectl v1.31 does
-  not have for that command is refused (exit 13) wherever it is written,
-  naming the flag. The rule that an unknown flag before the resource needs a
-  `*` role, and its `(write flags as --flag=value or put them after the
-  resource)` advice, are gone; boolean flags before the resource work, and a
-  value flag takes the next word as kubectl does. `-v N` is read as the log
-  level wherever it is written. See [docs/rbac.md](docs/rbac.md#flags).
-- **The policy knows kubectl's resource names.** A role's `resources` and the
-  command's resource are both read by the resource's plural, so a role that
-  lists `deployments` now admits `kb get deploy`, `kb get deployment` and
-  `kb get Deployment`, and one that lists `deploy` or `po` keeps working and
-  admits the other spellings. A `*` pattern is matched against the plural:
-  `deploy*` matches, `sv*` no longer matches `svc`. Custom resources, dotted
-  names such as `deployments.apps`, and `all` still match only as written.
-  `kb get pods,svc` checks pods and services. Denials name the plural. The
-  policy file, `kb whoami` and the console show the rules as written. See
-  [docs/rbac.md](docs/rbac.md#resource-names).
-- **Every object of a manifest is checked as its own kind**: the command's
-  verb, the object's resource and its namespace. A role on deployments can now
-  `kb apply -f deploy.yaml`, which used to need `resources: ["*"]`. If one
-  object is not covered, nothing is applied: one denial (exit 12) names each
-  such object and ends `nothing was applied: remove these objects from the
-  manifest, or ask a kbridge admin to extend your role` (`nothing was
-  deleted` for `delete`, only the advice for a read). A custom kind matches
-  a rule that lists its lower-cased kind or plural, with or without the
-  group; a cluster-scoped kind is checked in the command's namespace, as
-  `get nodes` is. `kb edit` needs `get` and `apply` on the kind. See
-  [docs/rbac.md](docs/rbac.md#manifests--f).
-- **kubectl receives kbridge's copy of a manifest.** A manifest sent with
-  `-f -` (or `kb apply -f file`) reaches kubectl as kbridge's own YAML, one
-  document per object, with each value written as you wrote it. Comments are
-  not forwarded, and a `List` arrives as its items. A manifest with a
-  duplicate key, with an explicit YAML tag (`!!str`, `!!binary`, the bare
-  `!`, a `%TAG` directive), written in UTF-16, or that does not parse to the
-  end, is refused (exit 13) with the line to fix. JSON's `\/` escape is read
-  as `/`.
-- **`-f` is uploaded only where kubectl reads it as `--filename`**, before a
-  real `--`: in `kb exec web -- tail -f app.log` the words reach the
-  container untouched and no local file is read. `-fFILE`, `-f=FILE` and
-  `-Rf DIR` are uploaded. `-h`, `-k` and `-w` after `--` belong to the
-  container command too.
-- **The policy reads past a subcommand**, and the policy verb is still the
-  verb (`rollout`, `set`), not the subcommand. These used to be checked
-  against the subcommand or the name (`status`, `image`, `node-1`), which only
-  `resources: ["*"]` admitted; an unknown subcommand still needs `*`. Now:
-  - `rollout status|restart|undo|history|pause|resume` and
-    `set image|env|resources|selector|serviceaccount|subject` check the
-    resource after the subcommand; `set env --resolve` also checks secrets and
-    configmaps;
-  - `top pod|node` checks pods or nodes, `certificate approve|deny` checks
-    certificatesigningrequests, `cordon` and `uncordon` check nodes, and
-    `drain` checks nodes and pods in every namespace (`*`);
-  - `run` checks pods (and services with `--expose`), `debug` checks pods
-    (and the type of `debug TYPE/NAME`), `expose` also services and
-    `autoscale` also horizontalpodautoscalers;
-  - `auth reconcile` is checked as `apply` on the objects of its manifest.
-
-  See [docs/rbac.md](docs/rbac.md#verbs-that-act-on-other-objects).
-- **Orientation commands work for anyone with a role on the cluster.**
-  `version`, `api-resources`, `api-versions`, `explain`, `auth can-i` and
-  `auth whoami` name no object, so any role with a rule on the cluster admits
-  them in any namespace; the default `viewer` used to be denied all but the
-  `auth` ones. A user with no role on the cluster is told so, not denied
-  `version in namespace "default"`. A denied dotted name
-  (`deployments.apps`) whose plain name is allowed says to try the plain
-  name. See [docs/rbac.md](docs/rbac.md#how-a-kubectl-command-maps-to-a-request).
-- **`kb whoami` and the console show the default `viewer` as `read-only`.**
-  The `auth` verb counts as reading now that `auth reconcile` is checked as
-  `apply`; it used to show every role that lists `auth` as `read-write`.
-- **A reserved namespace is refused for everyone before the policy**: exit 13
-  `namespace "kbridge" is reserved for the kbridge connector`, on one-shot
-  commands, streams, exec and port-forward, a manifest object's namespace
-  included. A non-admin used to get exit 12 and "ask a kbridge admin to
-  extend your role", which no role can do. The connector reports the
-  namespaces at registration; an older connector's own refusal still applies.
-- **The raw `edit` verb, `apply edit-last-applied` and `--edit` are
-  refused** with a pointer to `kb edit`, which is unchanged. `--edit=false`
-  is still accepted.
-
-#### Commands, streams and sessions
-
-- **kubectl's stderr is on `kb`'s stderr** for one-shot commands, so
-  `kb get -o json | jq` parses whatever kubectl warns. `kb edit` keeps
-  warnings out of the editor's buffer. Streams (`logs -f`, `get -w`) still
-  carry both on stdout.
-- **A one-shot command stops when its client goes away, and one user's slow
-  command no longer holds everyone's.**
-  - When `kb` is stopped or killed, the control plane tells the connector (a
-    `CancelStream` naming the command), which kills its kubectl; the attempt
-    is audited as `canceled`. A process the command started in a container
-    still keeps running.
-  - The connector runs up to 4 one-shot commands at once instead of one: a
-    killed `kb exec ... -- tail -f /dev/null` used to hold every user's
-    one-shot commands on that cluster for 5 minutes.
-  - A command waits for a free slot in the control plane, which hands a
-    connector no more than 4 at once. One whose client goes away or whose
-    timeout passes while it waits is dropped and never starts, and a caller
-    that gets no slot within its `KBRIDGE_TIMEOUT` exits 15 with
-    `the cluster is busy: ...` at that timeout. The connector also drops a
-    command it was handed whose cancel or timeout comes before a slot is free.
-  - A connector before v0.4.0 ignores the cancel and still runs one at a
-    time.
-
-  See [docs/cli.md](docs/cli.md#running-commands).
+- **Binary one-shot output arrives byte for byte**; bytes that are not UTF-8
+  used to be replaced.
+- **A one-shot command that never ended** (`kb attach` without `-i`, a killed
+  `kb exec -- tail -f`) held every user's one-shot commands on that cluster for 5 minutes.
 - **A connector told to stop no longer drops a command it was being handed.**
-  A command the connector was fetching as it got SIGTERM (the old pod of a
-  rollout) was already marked running by the control plane but never ran, so
-  its caller waited for the connector to go away; the connector now finishes
-  the fetch and runs the command before it exits.
-- **`port-forward` runs only as `kb port-forward`.** `-n` works before or
-  after the verb in any spelling; any other flag, or a line without a pod and
-  a port, is a usage error (exit 10) with the form it runs. The control plane
-  refuses `port-forward` on `/exec` and `/stream`.
-- **`kb attach` runs only as `kb attach -i POD`** (or `-it`), on the
-  interactive path, with `-n` and `-c` and no command. Without `-i` it went
-  the one-shot path, never ended, and held every user's one-shot commands on
-  that cluster for 5 minutes. The control plane refuses `attach` on `/exec`
-  and `/stream` (exit 13, with `kb logs -f POD` to watch the output), and
-  `/exec/attach` takes `verb=attach`. See
-  [docs/cli.md](docs/cli.md#running-commands).
-- **Interactive `kb exec` reads `-n` and `-c` as kubectl does**, before or
-  after the verb (`kb -n team exec -it web -- sh`, `-itn team`). A flag the
-  interactive path does not carry, or a missing command after `--`, is a
-  usage error (exit 10) with the form it runs, instead of being dropped or
-  sent as a raw 400.
-- **`kb edit` needs a terminal**, and says to use `kb apply -f -` without one.
-  `kb exec -it` with no terminal on stdin runs as `-i` with a warning, and
-  `kb login` with no terminal and no input fails at once.
-
-#### Sign-in, accounts and audit
-
-- **`kb login` stores the control plane URL it signed in to**, and a stored
-  session is sent only to that control plane: with `KBRIDGE_URL` set to
-  another one, `kb` reports not signed in.
-- **`kb logout` revokes the session where it was issued**, the URL in the
-  config file, also when `KBRIDGE_URL` names another control plane. It used
-  to clear the local copy and leave the refresh token valid on the server.
-- **`kb` warns before sending a token or session over plain http** to a host
-  that is not loopback: one `warning:` line on stderr; the command still
-  runs.
-- **The seeded admin and the last active admin cannot be deleted or
-  disabled**: `409` with what to do instead. Either used to lock every admin
-  out.
-- **Emails are stored lower-cased and compared ignoring case**, at sign-in,
-  user creation and in policy `bindings` subjects; a second account that
-  differs only by case is refused. The audit `user` and `namespace` filters
-  ignore case. A malformed email or an all-space password is a `400` with
-  the rule, and a new cluster name must be a DNS label.
-- **Silently ignored admin input is refused**: `--expires-in-days 0` for a
-  user token (it meant 30) and `--expires-in-days` without `--token` (it
-  meant nothing) exit 10; `kb admin audit --limit` below 1 exits 10, and an
-  unknown `--status` (or `status=` on `GET /api/v1/admin/audit`) is a 400
-  naming the valid ones instead of an empty list; an email longer than 254
-  characters is a 400.
-- **A command kbridge refuses for everyone is audited `refused`**, as its
-  `kind` says, instead of `denied`, which now means only the policy said no
-  (and is what the users page counts). `kb admin audit --status refused` and
-  the console's Refused tab filter them. An interactive session's row shows
-  the kubectl line as it ran (`attach -i web -c app`), flags included.
-
-#### Configuration and charts
-
-- **The control plane reads its config file strictly**: an unknown or
-  misspelt key stops it at start, naming the key and its line, instead of
-  being dropped. It also refuses `database.driver` other than `sqlite`, an
-  empty `database.path`, a negative `streams.max_concurrent` or
-  `audit.retention_days`, a non-positive `audit.cleanup_interval`, and an
-  `auth.refresh_token_expiry` shorter than `auth.access_token_expiry`; a
-  database it cannot open names the path. See
-  [docs/configuration.md](docs/configuration.md).
-- **The connector reads its config file strictly too**: an unknown or
-  misspelt key stops it at start, naming the key and its line. It refuses a
-  `control_plane.url` that is not `host:port`, and with no token it names
-  `KBRIDGE_CONNECTOR_TOKEN`, not `CONNECTOR_TOKEN`.
-- **The connector chart requires a token.** `controlPlane.token` defaults to
-  empty instead of `change-me`, and the chart refuses to render without it
-  or `controlPlane.existingSecret`, saying how to create one; an install
-  without a token used to render and then fail registration. The values
-  `cluster.kubernetesVersion`, `nodeCount`, `region` and `provider`, which
-  the connector never read and now would refuse, are gone.
-- **The control plane chart refuses `replicaCount` above 1** (SQLite allows
-  one writer; two replicas split the connectors and failed commands at
-  random), and **keeps the data volume on `helm uninstall`**
-  (`helm.sh/resource-policy: keep`). See
-  [docs/operations.md](docs/operations.md#uninstall).
-- **`/api/v1/clusters/{name}/stream`, `/api/v1/auth/logout` and
-  `/api/v1/auth/change-password` take at most 1 MiB**, as `/exec` does;
-  `/stream` also ignores `stdin`: a stream gives kubectl none.
+- **`kb logout` revokes the session where it was issued**, also with
+  `KBRIDGE_URL` set to another control plane.
+- **A wrong control plane URL says so** (exit 10) instead of a false
+  `cluster not found`; trailing slashes are dropped.
+- **A manifest error names the file and its real line**, not stdin.
+- **A port-forward kubectl cannot open says why** (for example a missing pod).
 
 ### Security
 
-- **User tokens and connector tokens never cross.** The API, by lookup, refuses a
-  connector token as a sign-in, `kb` refuses one in `KBRIDGE_TOKEN` before
-  sending anything, and a connector's registration refuses a user token; each
-  refusal says which kind of token it saw. A token user cannot sign in with a
-  password, refresh a session, change a password, use the console or
-  `/api/v1/admin/*`, or create tokens. Every bad user token gets the same
-  `401`, and only its prefix is logged, and only for a value shaped like a
-  kbridge token: a free-text bootstrap token or a pasted password is logged
-  with no part of it. See
-  [docs/security.md](docs/security.md#user-tokens-for-ai-agents-and-ci).
-- **A password needs at least 12 characters**, enforced by the API wherever
-  it sets one: creating a user, `PUT /api/v1/admin/users/{id}` and
-  change-password. An empty or shorter one is a `400`. The bootstrap
-  `admin_password` still only gets a startup warning below 8 characters.
-- **`POST /api/v1/admin/connector-tokens` refuses a negative `expires_in_days`**,
-  which used to mean a token that never expires, and one above 3650, which
-  could overflow into a token born expired. `kb` now sends any non-zero
-  `--expires-in-days` (connector-token create, user create, token rotate), so a
-  negative value is refused instead of silently meaning "never" or the
-  default.
+v0.3.0-alpha.1 and v0.3.1-alpha.1 let a user get past kbridge's own policy
+check in the ways below. The cluster's own RBAC still applied in every case,
+because every command runs as the user.
 
-#### What v0.3.0-alpha.1 and v0.3.1-alpha.1 were exposed to
+- **The policy check could be given a different namespace or resource than
+  kubectl acted on**: words after `--` (`get pod/a -- secret/db`), flags
+  before the verb, or a stdin manifest kubectl parsed differently.
+- **Manifest objects were not checked by kind**: `resources: ["*"]` could
+  apply a Role, and `auth reconcile` let the default `viewer` write RBAC.
+- **Some commands reached past the namespace check**: `--raw`, `create token`
+  (a service account token) and `cluster-info dump`.
+- **Some commands acted on the connector**: `port-forward --address 0.0.0.0`
+  opened a tunnel on its pod, `--output-directory` wrote files there, raw
+  `edit` started an editor, and a mistyped command could quote its `--token`.
+- **Sessions outlived their account**: a deleted or disabled user kept
+  working for up to an hour.
+- **The [admin account could be locked out](docs/security.md#admin-accounts-cannot-be-locked-out)**
+  by deleting or disabling the seeded or the last active admin.
+- **`kb admin audit` printed control characters raw**, so a command could
+  write to the admin's clipboard or forge a row.
+- **A negative `expires_in_days` made a connector token that never expires.**
+- **Session and token responses could be cached**, and three routes read
+  bodies of any size; now `Cache-Control: no-store` and 1 MiB.
 
-In each case below a user could get past kbridge's own policy check. The
-cluster's own RBAC still applied, because every command runs as the user.
-Each is fixed in this release.
+### Known limits
 
-- **Words after `--`.** kubectl reads them as resources for every verb but
-  `exec`, `attach`, `run` and `debug`, and kbridge did not check them:
-  `get pod/a -- secret/db` printed the secret and `delete pod/a --
-  secret/db` deleted it. They are checked now; no flag after `--` is read.
-- **`--raw` and `create token`.** `get --raw`, any verb's `--raw`, reached any
-  API path whatever the namespace, and `create token` returned a service
-  account token, a cluster credential. Both are refused now, for everyone.
-- **`cluster-info dump`** reads objects and logs across namespaces but was
-  checked against one namespace. It is now checked against every namespace
-  (`*`), so only a role on every namespace and every resource may run it
-  (`admin` in the default policy); anyone else is denied. Plain
-  `cluster-info` is unchanged.
-- **Flags before the verb were not read**: in `kb -n kube-system delete pods
-  x` the policy checked the verb `-n` and not the namespace kubectl ran in.
-  The verb is now the first word that is not a flag, and flags before it
-  count.
-- **A value flag could move the namespace.** A value flag kbridge did not know
-  could take `-n` as its value: `create rolebinding --field-manager -n team-a`
-  was checked in `team-a` while kubectl ran it in the namespace before. It is
-  now checked where kubectl runs it.
-- **`port-forward` on the one-shot path.** `port-forward` with a flag `kb` did
-  not read, `--address 0.0.0.0` among them, fell through to the one-shot
-  path, where kubectl listened on the connector pod until the timeout: a
-  tunnel into the target, made as the user, open to any pod that could reach
-  the connector. The control plane refuses `port-forward` there now, and `kb`
-  never sends one there.
-- **Manifest kinds were not checked.** Manifest objects were checked only for
-  their namespace, against no resource: a role with `resources: ["*"]` in
-  `team-a` could apply a Secret, a Role or a Namespace object there as freely
-  as a Deployment. Each object is now checked as its own kind.
-- **`auth reconcile`** was checked under its subcommand word, so any role with
-  the `auth` verb and `resources: ["*"]` (the default `viewer`) passed
-  kbridge's check for writing RBAC. It is now checked as the verb `apply` on
-  each object of its manifest, so the default `viewer` is denied by kbridge
-  (exit 12), and only a role that may `apply` those kinds (Roles,
-  RoleBindings, …) in their namespaces passes. `auth can-i` and `auth whoami`
-  only ask, and stay under `auth`.
-- **Raw control characters in `kb admin audit`.** It printed other users'
-  command text raw: an escape sequence in a command could write to the
-  admin's clipboard, hide a row, or forge one with a newline. Control
-  characters are now escaped.
-- **Sessions outlived their account.** A session JWT kept passing kbridge's
-  check until it expired: a deleted or disabled user ran commands for up to
-  an hour, and after a database restore an admin token for an account that no
-  longer existed still reached the admin API. Every session request now reads
-  its account, and a refresh for a disabled account is refused. Sessions and
-  streams already open end on their own.
-- **Stdin manifests could move the namespace kubectl acted in.** kubectl
-  received the client's manifest bytes, and kbridge's parser and kubectl's
-  could disagree, so kubectl could act in a namespace that was never checked:
-  through `items` on a non-List kind, a duplicate `namespace` key, a second
-  JSON document, or a tagged key. Only `apply`, `create`, `replace`, `delete`
-  and `patch` had their manifests checked, and stdin sent without `-f -`,
-  which kubectl ignores, moved the check to the manifest's namespace. Now:
-  - manifests on stdin are parsed by kbridge and checked object by object,
-    and kubectl receives kbridge's own serialisation of exactly the objects
-    that were checked, never the bytes the client sent, whenever the command
-    reads stdin with `-f -` (as `kb` sends `-f` files), for every verb;
-  - an object with `items`, whatever its `kind`, stands for its items; each
-    object's namespace is checked, and the flag namespace for an object that
-    names none;
-  - a manifest that two YAML parsers could read differently is refused: one
-    that does not parse to the end (for example JSON documents run together),
-    a duplicate key, a document that is not an object, `kind`, `metadata` or
-    `items` written through a merge key or an alias, a namespace that is not a
-    plain namespace name, or an explicit YAML tag anywhere (`!!binary`,
-    `!!str`, the bare `!`, a `%TAG` directive, …): kubectl decodes a tagged
-    key, so `!!binary bmFtZXNwYWNl` is its `namespace`;
-  - stdin a command does not read no longer affects the check.
+Each is in [security.md](docs/security.md#known-limits), with what to do.
 
-The raw `edit` verb, below, is accepted in those releases too.
-
-#### Also fixed in this release
-
-- **Each `TYPE/NAME` is checked.** `kb get pod/a secret/b` was checked as
-  `pods` only. Now each `TYPE/NAME` argument is checked, and the command is
-  denied naming the first one the role does not allow.
-- **A word an unknown flag may have taken as its value** before the resource
-  was not checked: `get --show-kind secrets.v1. pods db2` printed the secret.
-  kbridge now reads every flag with kubectl v1.31's own tables and refuses
-  any flag not in them.
-- **The object a `--from` value names** (`set env`, `create job`) is checked.
-- **A mistyped command made kubectl look for a plugin**, and its error could
-  quote the connector's own kubectl arguments (`--server`, the per-command
-  `--token`). kbridge refuses the command, and the connector removes those
-  arguments from kubectl's stderr.
-- **`cluster-info dump --output-directory` wrote files on the connector**; the
-  flag is refused, and the dump goes to stdout.
-- **The raw `edit` verb, `apply edit-last-applied`, and `--edit` on `create`
-  and `replace` started an editor process on the connector.** They are
-  refused; `kb edit` edits on your machine and never sends them.
-- **Responses that carry a session or a token could be cached.** Every
-  `/auth/*` and `/api/v1/*` response is now `Cache-Control: no-store`.
-- **`/api/v1/auth/logout`, `/api/v1/auth/change-password` and `/stream` read
-  a request body of any size**; they now take at most 1 MiB, like every other
-  route that reads a JSON body.
+- A file copy through `kb exec -i` can stop from around 5 MB (exit 16).
+- On a stream (`logs -f`, `get -w`), kubectl's stderr arrives on stdout.
+- kbridge reads commands with kubectl v1.31's tables of commands and flags.
+- A role allowed to create Secrets can mint a long-lived credential.
+- Lowering `accessCeiling` does not remove existing bindings.
+- One control plane replica: SQLite allows one writer, so there is no HA.
 
 ### Upgrading from 0.3.1-alpha.1
 
