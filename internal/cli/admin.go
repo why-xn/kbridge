@@ -269,8 +269,8 @@ func runAdminAudit(cmd *cobra.Command, args []string) error {
 		if l.ExitCode != nil {
 			exit = strconv.Itoa(int(*l.ExitCode))
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			l.CreatedAt, l.UserEmail, l.ClusterName, l.Status, exit, l.Command)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", // other users' input: never raw to an admin's terminal
+			safeCell(l.CreatedAt), safeCell(l.UserEmail), safeCell(l.ClusterName), safeCell(l.Status), exit, safeCell(l.Command))
 	}
 	w.Flush()
 	fmt.Printf("\nShowing %d of %d entries.\n", len(logs), total)

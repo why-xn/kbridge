@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/spf13/viper"
 )
@@ -55,7 +57,7 @@ func retryable(kind string) bool {
 // printFailure writes today's "Error: ..." line, or one JSON object for a machine.
 func printFailure(w io.Writer, f *failure, jsonFormat bool) {
 	if !jsonFormat {
-		fmt.Fprintf(w, "Error: %s\n", f.Message)
+		fmt.Fprintf(w, "Error: %s\n", safeText(f.Message))
 		return
 	}
 	type body struct {
@@ -65,7 +67,37 @@ func printFailure(w io.Writer, f *failure, jsonFormat bool) {
 	}
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(map[string]body{"error": {f.Kind, f.Message, retryable(f.Kind)}})
+	_ = enc.Encode(map[string]body{"error": {f.Kind, safeText(f.Message), retryable(f.Kind)}})
+}
+
+// safeText neutralises the terminal control characters in text kb prints that
+// came from the server or other users: the C0 controls but tab and newline,
+// DEL, the C1 controls (U+0080 to U+009F: U+009B is CSI) and any byte that is
+// not UTF-8, such as a lone 0x9b, each written as \xNN. An escape sequence could otherwise
+// write to the clipboard or redraw the screen. kubectl's own output is not
+// passed through it, as kubectl does not filter it either.
+func safeText(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && size == 1: // not UTF-8, such as a lone 0x9b
+			fmt.Fprintf(&b, `\x%02x`, s[i])
+		case r == '\t' || r == '\n':
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			b.WriteString(s[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
+}
+
+// safeCell is safeText for a table cell, which a tab or newline would split.
+func safeCell(s string) string {
+	return strings.NewReplacer("\t", `\t`, "\n", `\n`).Replace(safeText(s))
 }
 
 // report prints err the way the caller asked and returns the process exit code.

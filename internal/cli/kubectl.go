@@ -132,7 +132,7 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 
 	// Print error message if present
 	if resp.Error != "" {
-		fmt.Fprintf(os.Stderr, "Error: %s\n", resp.Error)
+		fmt.Fprintf(os.Stderr, "Error: %s\n", safeText(resp.Error))
 	}
 
 	// Exit with the same code as the remote kubectl

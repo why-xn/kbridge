@@ -131,3 +131,36 @@ func TestStderrStaysOnStderr(t *testing.T) {
 		})
 	}
 }
+
+func TestSafeText(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"plain\ttext\n", "plain\ttext\n"},
+		{"\x1b]52;c;aGk=\a", `\x1b]52;c;aGk=\x07`},
+		{"\r\x1b[2K", `\x0d\x1b[2K`},
+		{"del\x7f", `del\x7f`},
+		{"csi\u009b2J", `csi\x9b2J`},
+		{"raw\x9bbyte", `raw\x9bbyte`},
+		{"ünïcode", "ünïcode"},
+	}
+	for _, tt := range tests {
+		if got := safeText(tt.in); got != tt.want {
+			t.Errorf("safeText(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+// Text from other users and from the server reaches the terminal with its control
+// characters neutralised: an audit row cannot write to an admin's clipboard or
+// redraw their screen, and a cell cannot forge a row.
+func TestServerTextIsNeutralised(t *testing.T) {
+	audit := `{"logs":[{"user_email":"dev@x\u001b[2K","cluster_name":"c","command":"get \u001b]52;c;aGk=\u0007\nFAKE\trow","status":"denied","created_at":"t"}],"total":1}`
+	r := runKB(t, audit, "admin", "audit")
+	if strings.ContainsAny(r.stdout, "\x1b\x07") || strings.Contains(r.stdout, "\nFAKE") || !strings.Contains(r.stdout, `get \x1b]52;c;aGk=\x07\nFAKE\trow`) {
+		t.Errorf("audit printed %q", r.stdout)
+	}
+	refusal := `{"error":"refused \u001b[31mred\u001b[0m","kind":"refused"}`
+	r = runKB(t, refusal, "get", "pods")
+	if strings.Contains(r.stderr, "\x1b") || !strings.Contains(r.stderr, `refused \x1b[31mred`) {
+		t.Errorf("refusal printed %q", r.stderr)
+	}
+}

@@ -223,7 +223,7 @@ func runPortForward(controlPlaneURL, cluster, token string, tgt pfTarget, insecu
 // failure, exit 1. shortcut: the connector sends no kind for it yet, so kb cannot
 // say whether kbridge or kubectl stopped it; give it a kind when the connector does.
 func connectorFailed(msg string) error {
-	fmt.Fprintf(os.Stderr, "Error: %s\n", msg)
+	fmt.Fprintf(os.Stderr, "Error: %s\n", safeText(msg))
 	return exitCode(1)
 }
 
