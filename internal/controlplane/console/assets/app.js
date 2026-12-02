@@ -414,19 +414,29 @@ function dselect(options, selected) {
 
 // tokenDialog shows a new token once. The value lives only in `secret` and
 // the nodes built from it; closing the dialog clears both. Navigation and a
-// session that ends leave it open. note is one line or a list of lines.
-function tokenDialog(title, token, usageLabel, usage, note) {
+// session that ends leave it open. usage(secret) lists [label, command]
+// blocks; note is one line or a list of lines.
+function tokenDialog(title, token, usage, note) {
   let secret = token;
-  const copy = navigator.clipboard ? h('button', { type: 'button', class: 'dbtn', text: 'Copy', 'aria-label': 'Copy the token' }) : null;
-  if (copy) copy.addEventListener('click', () => copyText(copy, secret));
   const done = h('button', { type: 'button', class: 'dbtn primary', text: 'I Have Copied It' });
   const close = openDialog({ title, size: 'wide', keep: true, onClose: () => { secret = ''; } },
     h('div', { class: 'once', text: 'Copy it now. It is shown only this once and cannot be retrieved later.' }),
-    h('div', { class: 'tok-row' }, h('code', { class: 'tok', text: secret }), copy),
-    h('div', { class: 'usage' }, h('div', { class: 'usage-label', text: usageLabel }), h('pre', { class: 'cmd', text: usage(secret) })),
+    h('div', { class: 'tok-row' }, h('code', { class: 'tok', text: secret }), secretCopy(() => secret, 'Copy the token', 'dbtn')),
+    usage(secret).map(([label, text], i) => h('div', { class: 'usage' }, h('div', { class: 'usage-label', text: label }),
+      h('div', { class: 'cmd-row' }, h('pre', { class: 'cmd', text }),
+        text.includes(token) ? secretCopy(() => (secret ? text : ''), 'Copy command ' + (i + 1), 'btn') : copyButton(text, 'Copy command ' + (i + 1))))),
     [].concat(note).map((line) => h('p', { class: 'dnote', text: line })),
     h('div', { class: 'dactions' }, done));
   done.addEventListener('click', close);
+}
+
+// secretCopy copies text that holds a one-time token, only where the
+// clipboard API exists: the fallback would put the token in the page.
+function secretCopy(text, label, cls) {
+  if (!navigator.clipboard) return null;
+  const b = h('button', { type: 'button', class: cls, text: 'Copy', 'aria-label': label });
+  b.addEventListener('click', () => copyText(b, text()));
+  return b;
 }
 
 // inWords is the time until iso: minutes, then hours, then days.
@@ -526,7 +536,7 @@ function syncBadge(c, kind) {
 function clusterRow(c, kind) {
   const connected = kind !== 'disconnected' && kind !== 'waiting';
   const meta = kind === 'waiting' ? 'Waiting for connector · no heartbeat yet'
-    : (connected ? 'Connected' : 'Disconnected') + ' · heartbeat ' + ago(c.last_heartbeat);
+    : (connected ? 'Connected' : c.token_revoked ? 'Disconnected · token revoked' : 'Disconnected') + ' · heartbeat ' + ago(c.last_heartbeat);
   return h('div', { class: 'crow' },
     h('div', { class: 'crow-main' },
       h('div', { class: 'crow-id' },
@@ -539,7 +549,7 @@ function clusterRow(c, kind) {
 
 function clusterIssue(c, kind) {
   if (kind === 'drift') return issueBox(true, driftIssue(c.sync));
-  if (kind === 'disconnected') return issueBox(false, disconnectedIssue());
+  if (kind === 'disconnected') return issueBox(false, c.token_revoked ? revokedIssue(c.name) : disconnectedIssue());
   if (kind === 'waiting') return issueBox(false, waitingIssue(c.name));
   return null;
 }
@@ -570,21 +580,60 @@ function disconnectedIssue() {
   ];
 }
 
-function waitingIssue(name) {
+function revokedIssue(name) {
   return [
-    h('div', { class: 'issue-title', text: 'Waiting for connector' }),
-    h('div', { class: 'issue-text', text: 'A token exists for this cluster, but no connector has connected with it yet.' }),
-    h('ol', { class: 'steps' }, installStep(name), waitStep()),
+    h('div', { class: 'issue-title', text: 'Connector token revoked' }),
+    h('div', { class: 'issue-text', text: 'The token this cluster\'s connector used was revoked, so it was disconnected. Create a new token for ' + name +
+      ' on Connector Tokens; its dialog shows how to give it to the connector.' }),
+    h('div', { class: 'fix-row' }, h('a', { href: '#/tokens', text: 'Connector Tokens ›' })),
   ];
 }
 
+function waitingIssue(name) {
+  return [
+    h('div', { class: 'issue-title', text: 'Waiting for connector' }),
+    h('div', { class: 'issue-text', text: 'A token exists for this cluster, but no connector has connected with it yet. Run these against that cluster.' }),
+    h('ol', { class: 'steps' }, setupSteps(name, 1, TOKEN_PLACEHOLDER), waitStep(4)),
+  ];
+}
+
+const TOKEN_PLACEHOLDER = '<the connector token created for this cluster>';
+const CONNECTOR_SECRET = 'kbridge-connector-secrets';
+const NAMESPACE_COMMANDS = 'kubectl create namespace kbridge\nkubectl label namespace kbridge pod-security.kubernetes.io/enforce=restricted';
+
+// shq quotes a value for a POSIX shell unless it is plainly safe.
+function shq(v) {
+  return /^[A-Za-z0-9._\/:@=-]+$/.test(v) ? v : "'" + v.replace(/'/g, "'\\''") + "'";
+}
+
+// secretCommand stores the token for the chart's controlPlane.existingSecret;
+// replace makes it work when the Secret already exists.
+function secretCommand(token, replace) {
+  const create = 'kubectl -n kbridge create secret generic ' + CONNECTOR_SECRET + ' \\\n  --from-literal=token=' + shq(token);
+  return replace ? create + ' \\\n  --dry-run=client -o yaml | kubectl apply -f -' : create;
+}
+
 // The connector chart version moves with each release (see the release skill).
-function installCommand(name) {
-  return 'helm install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \\\n' +
-    '  -n kbridge --create-namespace --version 0.4.0-alpha.1 \\\n' +
+function installCommand(name, verb = 'install') {
+  return 'helm ' + verb + ' kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \\\n' +
+    '  -n kbridge --version 0.4.0-alpha.1 \\\n' +
     '  --set controlPlane.url=<control-plane-host>:9090 \\\n' +
-    '  --set controlPlane.token=<token from step 1> \\\n' +
-    '  --set cluster.name=' + name;
+    '  --set controlPlane.existingSecret=' + CONNECTOR_SECRET + ' \\\n' +
+    '  --set cluster.name=' + shq(name);
+}
+
+// setupSteps are a new cluster's three steps from n: namespace, Secret, chart.
+function setupSteps(name, n, token) {
+  const lost = token === TOKEN_PLACEHOLDER
+    ? 'It was shown once, when it was created. Lost it? Revoke it on Connector Tokens and create a new one.' : null;
+  return [
+    step(n, 'Create and label the namespace', cmdRow(NAMESPACE_COMMANDS, 'Copy the namespace commands'),
+      h('div', { class: 'step-hint', text: 'Skip this in the cluster the control plane runs in: its namespace is already there.' })),
+    step(n + 1, 'Store the token in a Secret', cmdRow(secretCommand(token), 'Copy the Secret command'),
+      lost ? h('div', { class: 'step-hint', text: lost }) : null),
+    step(n + 2, 'Install the connector', cmdRow(installCommand(name), 'Copy the install command'),
+      h('div', { class: 'step-hint', text: 'Set the control plane\'s gRPC address; in its own cluster that is kbridge-control-plane.kbridge.svc:9090.' })),
+  ];
 }
 
 function step(n, title, ...body) {
@@ -597,18 +646,14 @@ function cmdRow(text, label) {
   return h('div', { class: 'cmd-row' }, h('pre', { class: 'cmd', text }), copyButton(text, label));
 }
 
-function installStep(name) {
-  return step(2, 'Install the connector in that cluster', cmdRow(installCommand(name), 'Copy the install command'),
-    h('div', { class: 'step-hint' }, h('code', { text: 'cluster.name' }), ' must match the name in step 1.'));
-}
-
-function waitStep() {
-  return step(3, 'Wait here', h('div', { class: 'step-text', text: 'The cluster turns connected a few seconds after the connector starts. This page updates on its own.' }));
+function waitStep(n) {
+  return step(n, 'Wait here', h('div', { class: 'step-text', text: 'The cluster turns connected a few seconds after the connector starts. This page updates on its own.' }));
 }
 
 function emptyClusters() {
   const name = 'my-cluster';
   const create = 'kb admin connector-tokens create --cluster ' + name;
+  const store = 'Keep it for step 3. Or create it on Connector Tokens, whose dialog shows the next commands with the token filled in.';
   return h('section', { class: 'empty', 'aria-labelledby': 'empty-title' },
     h('div', { class: 'empty-head' },
       h('div', { class: 'empty-icon' }, icon('clusters', 32, 1.6)),
@@ -616,8 +661,8 @@ function emptyClusters() {
       h('p', { text: 'kbridge reaches a cluster through a connector installed inside it. Run these from a terminal signed in as this admin.' })),
     h('ol', { class: 'steps' },
       step(1, 'Create a token for the cluster', cmdRow(create, 'Copy the token command'),
-        h('div', { class: 'step-hint', text: 'The token is printed once. The cluster appears here right away, waiting for its connector.' })),
-      installStep(name), waitStep()),
+        h('div', { class: 'step-hint', text: 'The token is printed once. ' + store })),
+      setupSteps(name, 2, '<the token from step 1>'), waitStep(5)),
     h('div', { class: 'doc-links' },
       h('a', { href: DOCS + 'installation.md#helm-kubernetes', text: 'Installation Guide ›' }),
       h('a', { href: DOCS + 'production-install.md', text: 'Production Install ›' })));
@@ -697,7 +742,7 @@ function auditLayout(st) {
     h('div', { class: 'filters' }, ui.seg, ui.form), ui.error,
     h('div', { class: 'split' },
       h('section', { class: 'card', 'aria-label': 'Audit entries' },
-        h('div', { class: 'scroll' }, h('table', { class: 'tbl' }, auditHead(), ui.tbody)), ui.empty, ui.pager),
+        h('div', { class: 'scroll' }, h('table', { class: 'tbl audit' }, auditHead(), ui.tbody)), ui.empty, ui.pager),
       ui.insp));
   return ui;
 }
@@ -817,6 +862,8 @@ async function loadAudit(st, poll) {
 function renderAuditRows(st, fresh) {
   st.ui.tbody.replaceChildren(...st.rows.map((r) => auditRow(st, r, fresh.has(r.id))));
   st.ui.empty.classList.toggle('hidden', st.rows.length > 0);
+  const reversed = st.f.from && st.f.to && new Date(st.f.from) > new Date(st.f.to);
+  st.ui.empty.textContent = reversed ? 'No entries: From is after To. Swap the two times.' : 'No entries match these filters.';
 }
 
 function statusCell(status) {
@@ -829,13 +876,13 @@ function auditRow(st, r, isFresh) {
   return h('tr', { class: 'row' + (sel ? ' sel' : '') + (isFresh ? ' fresh' : '') },
     h('td', { class: 'time' }, h('button', { type: 'button', class: 'time-btn', text: auditTime(r.created_at),
       'aria-label': 'Show details for ' + r.command, 'aria-pressed': String(sel), onclick: () => selectRow(st, r.id) })),
-    h('td', { text: r.user_email }),
+    h('td', { title: r.user_email, text: r.user_email }),
     h('td', { text: r.cluster_name }),
     h('td', { text: r.namespace || '–' }),
     h('td', {}, statusCell(r.status)),
     h('td', { class: 'num', text: r.exit_code == null ? '–' : String(r.exit_code) }),
     h('td', { class: 'num', text: duration(r.duration_ms) }),
-    h('td', { class: 'mono cmd-cell', text: r.command }));
+    h('td', { class: 'mono cmd-cell', title: r.command, text: r.command }));
 }
 
 function selectRow(st, id) {
@@ -1008,12 +1055,14 @@ function tokensScreen(params) {
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Show' }, TOKEN_VIEWS.map(([id, label]) =>
     h('button', { type: 'button', text: label, 'aria-pressed': String(id === view), onclick: () => go('tokens', { view: id === 'active' ? '' : id }) })));
   const body = h('div', { class: 'stack' });
-  const add = h('button', { type: 'button', class: 'pbtn', text: 'New Token for a Cluster', onclick: () => createConnectorTokenDialog(load) });
+  let clusters = new Set(); // clusters that already have a token, so a new one replaces it
+  const add = h('button', { type: 'button', class: 'pbtn', text: 'New Token for a Cluster', onclick: () => createConnectorTokenDialog(load, () => clusters) });
   const node = mainArea('', pageHead('Connector Tokens', 'For clusters, not for people. A cluster\'s connector uses one to join kbridge.',
     h('div', { class: 'actions' }, seg, add)), tokensBanner(), body, tokensNote());
   async function load() {
     try {
       const res = await api('/api/v1/admin/connector-tokens');
+      clusters = new Set((res.tokens || []).map((t) => t.cluster_name));
       body.replaceChildren(tokensTable((res.tokens || []).filter((t) => tokenInView(t, view)), load));
     } catch (err) {
       showError(body, err, load);
@@ -1032,29 +1081,41 @@ function tokensBanner() {
 
 const CONNECTOR_EXPIRY = [[0, 'Never'], [90, '90 days'], [365, '365 days']];
 
-function createConnectorTokenDialog(reload) {
-  const cluster = dinput({ type: 'text', required: true });
+function createConnectorTokenDialog(reload, known) {
+  const cluster = dinput({ type: 'text', required: true, maxlength: 63, autocapitalize: 'none', spellcheck: 'false' });
   const desc = dinput({ type: 'text' });
   const days = dselect(CONNECTOR_EXPIRY, 0);
   formDialog({ title: 'New Connector Token for a Cluster', action: 'Create Token' }, [
-    dfield('Cluster', cluster, 'The cluster this token connects. A new name registers a new cluster; users then pick it with kb clusters use.'),
+    dfield('Cluster', cluster, 'The cluster this token connects. A new name registers a new cluster; users then pick it with kb clusters use. ' +
+      'A new name is 1-63 lowercase letters, digits and -, starting and ending with a letter or digit.'),
     dfield('Description', desc),
     dfield('Expires', days, 'When a connector\'s token expires, its cluster goes offline until a new one is deployed.')],
   async (close) => {
     const body = { cluster_name: cluster.value.trim(), description: desc.value.trim(), expires_in_days: Number(days.value) };
     const res = await api('/api/v1/admin/connector-tokens', { method: 'POST', body });
     close();
-    connectorTokenDialog(res.cluster_name, res.token, res.expires_at);
+    connectorTokenDialog(res.cluster_name, res.token, res.expires_at, known().has(res.cluster_name));
     reload().catch(() => {}); // the token is on screen; a failed reload must not hide it
   });
 }
 
-function connectorTokenDialog(cluster, token, expiresAt) {
+// connectorTokenDialog shows the new token with the commands that give it to
+// the connector: a first install, or, when the cluster had a token before,
+// a replacement of the Secret.
+function connectorTokenDialog(cluster, token, expiresAt, replacing) {
   const expiry = expiresAt ? 'It expires on ' + dateUTC(new Date(expiresAt)) + '.' : 'It does not expire.';
-  tokenDialog('Connector token for cluster ' + cluster, token, 'Store it as a Secret in the cluster the connector runs in',
-    (s) => 'kubectl -n kbridge create secret generic kbridge-connector-secrets \\\n  --from-literal=token=' + s,
+  const usage = replacing ? (s) => [
+    ['1. Replace the token in the connector\'s Secret, in the cluster the connector runs in', secretCommand(s, true)],
+    ['2. Restart the connector so it reads the new token', 'kubectl -n kbridge rollout restart deploy/kbridge-connector'],
+    ['If the connector was installed with controlPlane.token, move it to the Secret once instead of step 2', installCommand(cluster, 'upgrade')],
+  ] : (s) => [
+    ['1. Create and label the namespace in the cluster the connector runs in (skip in the control plane\'s own cluster)', NAMESPACE_COMMANDS],
+    ['2. Store the token in a Secret there', secretCommand(s)],
+    ['3. Install the connector, with the control plane\'s gRPC address', installCommand(cluster)],
+  ];
+  tokenDialog('Connector token for cluster ' + cluster, token, usage,
     'This token is for the cluster\'s connector only: it cannot be used to sign in, and kb refuses it. ' + expiry +
-    ' The cluster shows as connected once its connector starts with it.');
+    (replacing ? ' Once the cluster shows connected again, revoke the old token here.' : ' The cluster shows as connected once its connector starts with it.'));
 }
 
 function revokeConnectorTokenDialog(t, reload) {
@@ -1153,7 +1214,7 @@ function renderUsers(st) {
   const users = st.users.filter((u) => !q || u.email.toLowerCase().includes(q) || (u.name || '').toLowerCase().includes(q));
   const cols = [['User'], ['Roles'], ['Sign-in'], ['Cluster Access'], ['Last Command'], ['Denied, 7 Days', 'num'], ['Actions', 'num']];
   st.body.replaceChildren(h('section', { class: 'card', 'aria-label': 'Users' },
-    h('div', { class: 'scroll' }, h('table', { class: 'tbl edged' },
+    h('div', { class: 'scroll' }, h('table', { class: 'tbl edged users' },
       h('thead', {}, h('tr', {}, cols.map(([c, cls]) => h('th', { scope: 'col', class: cls || null, text: c })))),
       h('tbody', {}, users.map((u) => userRow(st, u))))),
     users.length ? null : h('p', { class: 'empty-row', text: q ? 'No users match.' : 'No users yet.' })));
@@ -1269,18 +1330,22 @@ async function createUser(st, ui, close) {
 }
 
 function userTokenDialog(email, token, note) {
-  tokenDialog('Token for ' + email, token, 'Set these two environment variables to use it',
-    (s) => 'export KBRIDGE_URL=' + location.origin + '\nexport KBRIDGE_TOKEN=' + s, note);
+  tokenDialog('Token for ' + email, token,
+    (s) => [['Set these two environment variables to use it', 'export KBRIDGE_URL=' + location.origin + '\nexport KBRIDGE_TOKEN=' + s]], note);
 }
 
 function rotateDialog(st, u) {
-  const grace = dselect(GRACE_HOURS, 24);
+  const live = u.token_prefix && !u.token_revoked && new Date(u.token_expires_at).getTime() > Date.now();
+  const grace = live ? dselect(GRACE_HOURS, 24) : null;
   const days = dselect(TOKEN_DAYS, 30);
   formDialog({ title: 'Rotate token for ' + u.email, action: 'Rotate Token' }, [
-    h('p', { class: 'dtext', text: 'A new token is created now. The old one keeps working for the time you choose, so the AI agent does not stop while you deploy the new one.' }),
-    dfield('Keep the old token working for', grace), dfield('New token expires in', days)],
+    h('p', { class: 'dtext', text: live ? 'A new token is created now. The old one keeps working for the time you choose, so the AI agent does not stop while you deploy the new one.'
+      : 'A new token is created now. ' + (u.token_prefix ? 'The current one no longer works, so there is nothing to keep.' : '') }),
+    u.retiring_token_prefix ? h('p', { class: 'msg warn dtext', text: u.retiring_token_prefix + '…, still in its grace period, stops working now.' }) : null,
+    grace ? dfield('Keep the old token working for', grace) : null, dfield('New token expires in', days)],
   async (close) => {
-    const res = await api(userURL(u) + '/token', { method: 'POST', body: { grace_hours: Number(grace.value), expires_in_days: Number(days.value) } });
+    const body = { grace_hours: grace ? Number(grace.value) : 0, expires_in_days: Number(days.value) };
+    const res = await api(userURL(u) + '/token', { method: 'POST', body });
     close();
     userTokenDialog(u.email, res.token, 'It expires in ' + inWords(res.expires_at) + '.' + oldTokenNote(u, res));
     st.reload().catch(() => {}); // the token is on screen; a failed reload must not hide it
@@ -1555,8 +1620,19 @@ function clearLoginErrors(ui) {
   ui.pw.removeAttribute('aria-invalid');
 }
 
+// TOKEN_AT_SIGN_IN answers a token pasted as a password; it is never sent.
+const TOKEN_AT_SIGN_IN = {
+  kbu_: 'A user token is for kb: set it as KBRIDGE_TOKEN. The console needs an admin\'s email and password.',
+  kbc_: 'A connector token connects a cluster: it goes in the connector\'s Secret. The console needs an admin\'s email and password.',
+};
+
 async function signIn(ui) {
   clearLoginErrors(ui);
+  const pasted = TOKEN_AT_SIGN_IN[ui.pw.value.trim().slice(0, 4)];
+  if (pasted) {
+    ui.pw.value = ''; // the token goes nowhere, not even back into the field
+    return loginBanner(ui, 'warn', 'That is a token, not a password', pasted);
+  }
   ui.submit.disabled = true;
   try {
     const res = await send('/auth/login', { method: 'POST', body: { email: ui.email.value.trim(), password: ui.pw.value } }, null);
