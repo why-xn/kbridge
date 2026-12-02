@@ -2,7 +2,9 @@
 """Renders docs/assets/architecture.gif and architecture-light.gif: how one command
 travels through kbridge.
 
-    python3 docs/assets/architecture.py            # needs Pillow and DejaVu fonts
+    python3 docs/assets/architecture.py            # needs Pillow 12 or newer and DejaVu fonts
+
+An older Pillow renders a GIF of about 9 MB instead of a few hundred KB.
 
 Two commands are shown as they behave in v0.4.0-alpha.1: one allowed and run as
 the user through impersonation, one refused at the control plane and recorded.
