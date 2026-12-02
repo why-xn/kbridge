@@ -576,24 +576,36 @@ Then follow these steps in order.
    `--reuse-values`, which keeps the old chart's defaults, its image tag
    included.
 
-   First, if your values set `bootstrap.agentToken` or
-   `bootstrap.agentCluster`, rename them to `bootstrap.connectorToken` and
-   `bootstrap.connectorCluster`: the new chart ignores the old names. Outside
-   Helm, the config keys `bootstrap.agent_token` and `bootstrap.agent_cluster`
-   are now `bootstrap.connector_token` and `bootstrap.connector_cluster`. Keep
-   `jwt_secret` and `token_pepper` as they were. Then:
+   1. A production install has its values file. For the quick start
+      (installed with `--set` only), save the values you set:
 
-   ```bash
-   # Production install: pass your values file again
-   helm upgrade kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
-     -n kbridge --version 0.4.0-alpha.1 -f values-control-plane.yaml
+      ```bash
+      helm get values kbridge-control-plane -n kbridge -o yaml > cp-values.yaml
+      ```
 
-   # Quick start (installed with --set only): save the values you set, then pass them
-   helm get values kbridge-control-plane -n kbridge -o yaml > cp-values.yaml
-   helm upgrade kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
-     -n kbridge --version 0.4.0-alpha.1 -f cp-values.yaml
-   rm cp-values.yaml   # it holds the JWT secret and admin password
-   ```
+   2. If the values set `bootstrap.agentToken` or `bootstrap.agentCluster`,
+      rename them to `bootstrap.connectorToken` and
+      `bootstrap.connectorCluster`: the new chart ignores the old names.
+      Outside Helm, the config keys `bootstrap.agent_token` and
+      `bootstrap.agent_cluster` are now `bootstrap.connector_token` and
+      `bootstrap.connector_cluster`. Keep `jwt_secret` and `token_pepper` as
+      they were.
+   3. Upgrade with those values:
+
+      ```bash
+      # Production install
+      helm upgrade kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
+        -n kbridge --version 0.4.0-alpha.1 -f values-control-plane.yaml
+
+      # Quick start
+      helm upgrade kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
+        -n kbridge --version 0.4.0-alpha.1 -f cp-values.yaml
+      rm cp-values.yaml   # it holds the JWT secret and admin password
+      ```
+
+   A `kubectl port-forward` to the control plane, as in the quick start,
+   stays attached to the old pod, and `kb` fails with `EOF` through it:
+   restart it once the new pod is ready.
 
 3. **In each cluster, replace the agent with the connector.**
 
