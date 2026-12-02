@@ -17,9 +17,9 @@ whatever the reason.
 **Error kinds.** The auth endpoints, the cluster endpoints below and the
 `admin role required` refusal answer an error with
 `{"error":"<message>","kind":"<kind>"}`. `kind` is one of `usage` (400),
-`unauthenticated` (401), `denied` (a policy refusal, 403), `refused` (an
-argument, a manifest or a protected namespace kbridge refuses for everyone,
-403),
+`unauthenticated` (401), `denied` (a policy refusal, 403), `refused` (a
+command or flag kubectl v1.31 does not have, an argument, a manifest or a
+protected namespace kbridge refuses for everyone, 403),
 `cluster_unavailable` (unknown cluster 404, or no connected connector 503),
 `timeout` (504) and `unavailable` (429, 500). The HTTP status codes are the
 same as before; read `kind` to tell two 403s or two 503s apart. The other
@@ -89,13 +89,23 @@ Runs a kubectl command. Body:
 ```
 
 `stdin` is passed to kubectl. When the command reads it as a manifest
-(`-f -`), the control plane parses it, checks each object's namespace, and
-passes kubectl its own copy of the objects instead; a manifest it cannot read
-one way only is `403` `refused`, with the document and line. Stdin a command
+(`-f -`), the control plane parses it, checks each object as its own kind in
+its own namespace, and passes kubectl its own copy of the objects instead. An
+object the policy does not allow is `403` `denied` for the whole manifest,
+naming every such object; a manifest it cannot read one way only is `403`
+`refused`, with the document and line. Stdin a command
 does not read has no effect on the check. A body over 1 MiB is `400`
 `{"error":"invalid request: http: request body too large","kind":"usage"}`.
 
-Returns `{output, exit_code, error}`; a `200` whose `error` is set also carries
+Returns `{output, stderr, exit_code, error}`: `output` is kubectl's stdout
+and `stderr` its stderr, omitted when empty:
+
+```json
+{"output":"","stderr":"Error from server (NotFound): pods \"nosuch\" not found\n","exit_code":1}
+```
+
+A control plane before v0.4.0 has no `stderr` and puts both in `output`. A
+`200` whose `error` is set also carries
 `kind` (`unavailable`, or `cluster_unavailable` when the connector went away
 during the command). The cluster's connector runs these one-shot
 commands one at a time, so a long command (for example `exec ... -- sleep 60`)
@@ -112,13 +122,18 @@ delayed. Status codes:
 | 504 | The command hit `timeout` and the connector killed it, or the connector did not answer within `timeout` plus 5 s; audited as `timeout`. kubectl's output is not returned |
 
 `timeout` is capped at 300 seconds. A command the connector's loopback proxy
-refused (a protected namespace, cluster-wide secrets, the node proxy,
-`create token`) answers `403` `{"error":"<reason>","kind":"refused"}` and is
+refused (cluster-wide secrets, the node proxy, or a protected namespace
+on a connector before v0.4.0, which does not report them) answers `403` `{"error":"<reason>","kind":"refused"}` and is
 audited as `denied`; kubectl's output is not returned.
 
 Every call is recorded in the audit log.
 
-**Refused arguments.** Connection and file-reading flags, the verbs `cp`,
+**Refused arguments.** A command or flag kubectl v1.31 does not have
+(`{"error":"unknown command \"gte\"; did you mean \"get\"?","kind":"refused"}`),
+`port-forward`, which runs only through
+[`/port-forward`](#post-apiv1clustersnameport-forward)
+(`{"error":"kubectl port-forward runs only as 'kb port-forward POD [LOCAL:]REMOTE...', which listens on your machine","kind":"refused"}`),
+connection and file-reading flags, the verbs `cp`,
 `proxy`, `plugin`, `config`, `kustomize` and `edit`, `--raw`, `--edit`,
 `create token`, `apply edit-last-applied` and
 `cluster-info dump --output-directory` are refused with `403` and
@@ -126,7 +141,10 @@ Every call is recorded in the audit log.
 `{"error": "flag --kubeconfig is not allowed: kbridge manages the cluster connection", "kind": "refused"}`
 or `{"error": "kubectl cp is not supported through kbridge", "kind": "refused"}`.
 The attempt is audited as `denied`. The same check, `/stream`, `/exec/attach`,
-and `/port-forward` included, runs before RBAC. See
+and `/port-forward` included, runs before RBAC, and so does the refusal of a
+namespace the connector reserves
+(`{"error":"namespace \"kbridge\" is reserved for the kbridge connector","kind":"refused"}`),
+which the connector reports when it registers. See
 [rbac.md](rbac.md#refused-for-everyone) for why each is refused.
 
 **Impersonation.** Commands run in the cluster as `kbridge:<email>`. For a
@@ -138,7 +156,7 @@ Streams a follow/watch command (`logs -f`, `get -w`). Same request body as
 `exec`, at most 1 MiB, except that `stdin` is ignored: a stream gives kubectl
 no stdin, so a stream that names `-f -` is checked on its flags alone. RBAC
 is checked before the stream starts (403 on denial). On success
-returns `200` with a chunked response body that streams stdout/stderr until the
+returns `200` with a chunked response body that streams stdout and stderr, mixed, until the
 command ends or the client disconnects (which cancels it). Status codes: `403`
 denied by RBAC or a refused argument (see `/exec`), `404` cluster not found,
 `503` connector disconnected, no open stream, or connector without impersonation
