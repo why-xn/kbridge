@@ -3,6 +3,7 @@ package connector
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -358,6 +359,39 @@ func TestKubernetesConfig_YAMLAndEnv(t *testing.T) {
 	}
 }
 
+// A URL without a port used to fail only later, as "context deadline
+// exceeded", the same line as a firewall or a wrong CA.
+func TestConfig_ValidateControlPlaneAddress(t *testing.T) {
+	tests := []struct {
+		url     string
+		wantErr bool
+	}{
+		{"control-plane.example.com:9090", false},
+		{"10.0.0.1:9090", false},
+		{"[::1]:9090", false},
+		{"dns:///control-plane.example.com:9090", false},
+		{"control-plane.example.com", true},
+		{"https://control-plane.example.com", true},
+		{"control-plane.example.com:", true},
+		{":9090", true},
+		{"control-plane.example.com:http", true},
+		{"control-plane.example.com:99999", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.url, func(t *testing.T) {
+			c := &Config{ControlPlane: ControlPlaneConfig{URL: tt.url, Token: "t"}, Cluster: ClusterConfig{Name: "c"},
+				Kubernetes: KubernetesConfig{Kubeconfig: "/kc"}, Sync: SyncConfig{Interval: time.Second}}
+			err := c.Validate()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Validate() = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), "host:port, such as control-plane.example.com:9090") {
+				t.Errorf("message does not show the expected form: %v", err)
+			}
+		})
+	}
+}
+
 func TestKubernetesConfig_Validate(t *testing.T) {
 	tests := []struct {
 		name string
@@ -369,7 +403,7 @@ func TestKubernetesConfig_Validate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &Config{ControlPlane: ControlPlaneConfig{URL: "u", Token: "t"}, Cluster: ClusterConfig{Name: "c"}, Kubernetes: tt.k}
+			cfg := &Config{ControlPlane: ControlPlaneConfig{URL: "u:9090", Token: "t"}, Cluster: ClusterConfig{Name: "c"}, Kubernetes: tt.k}
 			if err := cfg.Validate(); err == nil || err.Error() != tt.want {
 				t.Fatalf("got %v, want %q", err, tt.want)
 			}

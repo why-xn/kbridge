@@ -3,7 +3,10 @@
 package controlplane
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"strconv"
@@ -77,7 +80,7 @@ type ServerConfig struct {
 
 // DatabaseConfig holds the database connection configuration.
 type DatabaseConfig struct {
-	Driver string `yaml:"driver"` // "sqlite" or "postgres"
+	Driver string `yaml:"driver"` // "sqlite", the only one
 	Path   string `yaml:"path"`   // SQLite file path
 }
 
@@ -151,8 +154,11 @@ func LoadConfig(path string) (*Config, error) {
 	}
 
 	cfg := DefaultConfig()
-	if err := yaml.Unmarshal(data, cfg); err != nil {
-		return nil, fmt.Errorf("parsing config file: %w", err)
+	// Strict: a misspelt key would otherwise leave its default applied unseen.
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(cfg); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("parsing config file %s: %w (correct or remove the key; docs/configuration.md lists every key)", path, err)
 	}
 
 	if err := cfg.parseDurations(); err != nil {
@@ -205,7 +211,24 @@ func (c *Config) Validate() error {
 	if c.UI.envErr != nil {
 		return c.UI.envErr
 	}
+	if err := c.validateLimits(); err != nil {
+		return err
+	}
 	return c.validateTLS()
+}
+
+// validateLimits refuses stream and audit values that would be ignored or
+// misread rather than applied.
+func (c *Config) validateLimits() error {
+	switch {
+	case c.Streams.MaxConcurrent < 0:
+		return fmt.Errorf("streams.max_concurrent must be 0 or more (0 uses the default, 50), got %d", c.Streams.MaxConcurrent)
+	case c.Audit.RetentionDays < 0:
+		return fmt.Errorf("audit.retention_days must be 0 or more (0 keeps entries forever), got %d", c.Audit.RetentionDays)
+	case c.Audit.CleanupInterval <= 0:
+		return fmt.Errorf("audit.cleanup_interval must be a positive duration such as 24h, got %s", c.Audit.CleanupInterval)
+	}
+	return nil
 }
 
 // applyUIEnv lets KBRIDGE_UI_ENABLED override the file; a bad value fails Validate.
@@ -246,8 +269,11 @@ func (c *Config) validateServer() error {
 }
 
 func (c *Config) validateDatabase() error {
-	if c.Database.Driver != "sqlite" && c.Database.Driver != "postgres" {
-		return fmt.Errorf("invalid database driver %q: must be sqlite or postgres", c.Database.Driver)
+	if c.Database.Driver != "sqlite" {
+		return fmt.Errorf("database.driver must be sqlite, the only database kbridge supports, got %q", c.Database.Driver)
+	}
+	if c.Database.Path == "" {
+		return fmt.Errorf("database.path must be set to the SQLite file, in a directory the control plane can write, such as /data/kbridge.db")
 	}
 	return nil
 }
@@ -261,6 +287,9 @@ func (c *Config) validateAuth() error {
 	}
 	if c.Auth.RefreshTokenExpiry <= 0 {
 		return fmt.Errorf("refresh_token_expiry must be greater than zero")
+	}
+	if c.Auth.RefreshTokenExpiry < c.Auth.AccessTokenExpiry {
+		return fmt.Errorf("auth.refresh_token_expiry (%s) must be at least auth.access_token_expiry (%s): a session cannot be refreshed after its access token", c.Auth.RefreshTokenExpiry, c.Auth.AccessTokenExpiry)
 	}
 	return nil
 }

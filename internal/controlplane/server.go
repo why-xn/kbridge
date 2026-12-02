@@ -57,7 +57,7 @@ func NewServer(cfg *Config) (*Server, error) {
 	// Open SQLite store
 	dbStore, err := NewSQLiteStore(cfg.Database.Path)
 	if err != nil {
-		return nil, fmt.Errorf("opening database: %w", err)
+		return nil, fmt.Errorf("opening database %q: %w (check that its directory exists and the control plane can write it, or set database.path)", cfg.Database.Path, err)
 	}
 
 	// Run migrations

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -221,8 +222,8 @@ func applyKubernetesEnv(cfg *Config) {
 
 // Validate checks if the configuration is valid.
 func (c *Config) Validate() error {
-	if c.ControlPlane.URL == "" {
-		return fmt.Errorf("control_plane.url is required")
+	if err := checkControlPlaneAddress(c.ControlPlane.URL); err != nil {
+		return err
 	}
 	if c.ControlPlane.Token == "" {
 		return fmt.Errorf("control_plane.token is required (set via config or CONNECTOR_TOKEN env var)")
@@ -235,6 +236,21 @@ func (c *Config) Validate() error {
 	}
 	if c.Sync.Interval <= 0 {
 		return fmt.Errorf("sync.interval must be a positive duration such as 60s")
+	}
+	return nil
+}
+
+// checkControlPlaneAddress requires the gRPC target as host:port; a gRPC
+// scheme prefix such as dns:/// is allowed.
+func checkControlPlaneAddress(url string) error {
+	addr := url
+	if i := strings.Index(addr, ":///"); i > 0 {
+		addr = addr[i+4:]
+	}
+	host, port, err := net.SplitHostPort(addr)
+	n, perr := strconv.Atoi(port)
+	if url == "" || err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("control_plane.url must be host:port, such as control-plane.example.com:9090 (the gRPC port, no https://), got %q", url)
 	}
 	return nil
 }
