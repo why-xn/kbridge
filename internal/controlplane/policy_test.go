@@ -264,6 +264,7 @@ func TestRolesFor(t *testing.T) {
 		isDefault bool
 	}{
 		{"bound", withDefault, "x@dev.corp.com", []string{"developer"}, false},
+		{"bound, email in another case", withDefault, "X@Dev.Corp.COM", []string{"developer"}, false},
 		{"unbound with default", withDefault, "stranger@x.com", []string{"viewer"}, true},
 		{"unbound no default", noDefault, "stranger@x.com", nil, false},
 		{"nil engine", nil, "a@x.com", nil, false},

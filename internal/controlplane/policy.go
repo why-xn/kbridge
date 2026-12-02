@@ -65,7 +65,7 @@ func (p *Policy) rolesFor(subject string) []string {
 	var roles []string
 	matched := false
 	for _, b := range p.Bindings {
-		if matchPattern(b.Subject, subject) {
+		if subjectMatches(b.Subject, subject) {
 			roles = append(roles, b.Roles...)
 			matched = true
 		}
@@ -74,6 +74,13 @@ func (p *Policy) rolesFor(subject string) []string {
 		roles = append(roles, p.Default)
 	}
 	return roles
+}
+
+// subjectMatches compares a binding subject with a user's email ignoring
+// case: an email names one account whatever its case. Only the match ignores
+// case; the email is used as stored everywhere else.
+func subjectMatches(pattern, email string) bool {
+	return matchPattern(strings.ToLower(pattern), strings.ToLower(email))
 }
 
 // allows reports whether subject may perform req under this policy.
@@ -321,7 +328,7 @@ func (e *PolicyEngine) RolesFor(subject string) (roles []string, isDefault bool)
 	if len(roles) == 1 && p.Default == roles[0] {
 		isDefault = true
 		for _, b := range p.Bindings {
-			if matchPattern(b.Subject, subject) {
+			if subjectMatches(b.Subject, subject) {
 				isDefault = false
 			}
 		}
