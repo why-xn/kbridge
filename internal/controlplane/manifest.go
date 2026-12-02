@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -38,7 +39,11 @@ func forwardManifest(req *ExecRequest) error {
 // kind), its items, recursively. Empty documents are skipped. It refuses what
 // another YAML parser could read differently.
 func manifestObjects(stdin []byte) ([]*yaml.Node, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(stdin))
+	if loc := tagDirective.FindIndex(stdin); loc != nil {
+		line := bytes.Count(stdin[:loc[0]], []byte("\n")) + 1
+		return nil, fmt.Errorf("the manifest on stdin, line %d: a %%TAG directive; write plain values, without YAML tags", line)
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(jsonSlashes(stdin)))
 	var objs []*yaml.Node
 	for doc := 1; ; doc++ {
 		var n yaml.Node
@@ -47,7 +52,7 @@ func manifestObjects(stdin []byte) ([]*yaml.Node, error) {
 			return objs, nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("the manifest on stdin cannot be read (document %d: %v); send one object per YAML or JSON document, separated by ---", doc, err)
+			return nil, fmt.Errorf("the manifest on stdin cannot be read (document %d: %v); send one object per YAML or JSON document, separated by ---%s", doc, err, slashHint(stdin))
 		}
 		if len(n.Content) == 0 || n.Content[0].Tag == "!!null" {
 			continue
@@ -82,9 +87,17 @@ func nodeErr(n *yaml.Node, format string, a ...any) error {
 	return fmt.Errorf("line %d: %s", n.Line, fmt.Sprintf(format, a...))
 }
 
-// checkKeys refuses a mapping key that is not a plain value, or that appears
-// twice: YAML forbids it, and parsers keep different copies.
+// tagDirective is a %TAG directive line.
+var tagDirective = regexp.MustCompile(`(?m)^%TAG[ \t]`)
+
+// checkKeys refuses an explicit tag on any key or value (kubectl's parser
+// decodes a tagged key, so !!binary bmFtZXNwYWNl is its namespace key), and a
+// mapping key that is not a plain value or appears twice: YAML forbids it, and
+// parsers keep different copies.
 func checkKeys(n *yaml.Node) error {
+	if n.Style&yaml.TaggedStyle != 0 {
+		return nodeErr(n, "an explicit tag (%s); write the plain value, without a YAML tag", n.Tag)
+	}
 	if n.Kind == yaml.AliasNode {
 		return nil // its anchor is checked where it is written
 	}
@@ -257,6 +270,53 @@ func encodeObjects(objs []*yaml.Node) (string, error) {
 		return "", fmt.Errorf("writing the manifest for kubectl: %w", err)
 	}
 	return b.String(), nil
+}
+
+// jsonSlashes rewrites JSON's \/ escape, which yaml.v3 does not know, as /,
+// when stdin is a stream of JSON values, so every " delimits a JSON string.
+func jsonSlashes(in []byte) []byte {
+	if !bytes.Contains(in, []byte(`\/`)) || !jsonStream(in) {
+		return in
+	}
+	out := make([]byte, 0, len(in))
+	inString := false
+	for i := 0; i < len(in); i++ {
+		c := in[i]
+		if inString && c == '\\' && i+1 < len(in) {
+			if in[i+1] == '/' {
+				out = append(out, '/')
+			} else {
+				out = append(out, c, in[i+1])
+			}
+			i++
+			continue
+		}
+		if c == '"' {
+			inString = !inString
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// slashHint explains a \/ escape the parser refused (in YAML, or in JSON that
+// jsonSlashes could not rewrite).
+func slashHint(stdin []byte) string {
+	if bytes.Contains(stdin, []byte(`\/`)) {
+		return `; write the escape \/ as /`
+	}
+	return ""
+}
+
+// jsonStream reports whether in is one or more JSON values and nothing else.
+func jsonStream(in []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(in))
+	for n := 0; ; n++ {
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return errors.Is(err, io.EOF) && n > 0
+		}
+	}
 }
 
 // tidy drops comments and writes merge keys as a plain <<.

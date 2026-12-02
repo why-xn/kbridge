@@ -20,6 +20,7 @@ func TestManifestObjects_Refuses(t *testing.T) {
 		{"duplicate key in JSON", `{"kind":"Secret","metadata":{"name":"s","namespace":"dev","namespace":"prod"}}`, `key "namespace" twice`},
 		{"duplicate key in spec", "kind: X\nspec: {a: 1, a: 2}\n", `key "a" twice`},
 		{"concatenated JSON", `{"kind":"Secret","metadata":{"namespace":"dev"}}{"kind":"Secret","metadata":{"namespace":"prod"}}`, "cannot be read"},
+		{"escaped slash in YAML", "kind: Pod\nmetadata: {name: \"a\\/b\"}\n", `write the escape \/ as /`},
 		{"bad YAML after a good document", "kind: A\n---\nkind: [\n", "cannot be read"},
 		{"JSON array", `[{"kind":"Secret","metadata":{"namespace":"prod"}}]`, "is not an object"},
 		{"scalar root", "hello\n", "is not an object"},
@@ -29,7 +30,17 @@ func TestManifestObjects_Refuses(t *testing.T) {
 		{"namespace alias", "x: &n prod\nkind: Secret\nmetadata: {namespace: *n}\n", "alias"},
 		{"items alias", "x: &i [{kind: Secret}]\nkind: List\nitems: *i\n", "alias"},
 		{"kind alias", "x: &k Secret\nkind: *k\n", "alias"},
-		{"tagged namespace", "kind: Secret\nmetadata: {namespace: !!str prod}\n", "namespace"},
+		{"tagged namespace", "kind: Secret\nmetadata: {namespace: !!str prod}\n", "explicit tag"},
+		// a tagged key is decoded by kubectl's parser, so it could hide namespace, metadata or items
+		{"binary namespace key", "kind: Secret\nmetadata: {name: prodsec, !!binary bmFtZXNwYWNl: prod}\n", "line 2: an explicit tag"},
+		{"binary metadata key", "kind: Secret\n!!binary bWV0YWRhdGE=: {name: prodsec, namespace: prod}\n", "line 2: an explicit tag"},
+		{"binary namespace key beside a plain one", "kind: Secret\nmetadata: {name: prodsec, namespace: dev, !!binary bmFtZXNwYWNl: prod}\n", "explicit tag"},
+		{"binary items key", "kind: Secret\nmetadata: {name: x, namespace: dev}\n!!binary aXRlbXM=:\n- {kind: Secret, metadata: {name: p, namespace: prod}}\n", "line 3: an explicit tag"},
+		{"tagged value in spec", "kind: Widget\nmetadata: {name: w}\nspec:\n  a: 1\n  b: !!int 2\n", "line 5: an explicit tag"},
+		{"local tag", "kind: Widget\nspec: !thing {a: 1}\n", "explicit tag"},
+		{"verbatim tag", "kind: Widget\nspec: {a: !<tag:yaml.org,2002:str> x}\n", "explicit tag"},
+		{"tagged sequence", "kind: Widget\nspec: !!seq [a]\n", "explicit tag"},
+		{"TAG directive", "%TAG !e! tag:example.com,2000:\n---\nkind: Widget\nmetadata: {name: w}\n", "%TAG"},
 		{"number namespace", "kind: Secret\nmetadata: {namespace: 123}\n", "namespace"},
 		{"YAML 1.1 bool namespace", "kind: Secret\nmetadata: {namespace: yes}\n", "namespace"},
 		{"not a namespace name", "kind: Secret\nmetadata: {namespace: \"Prod/x\"}\n", "namespace"},
@@ -67,6 +78,8 @@ func TestManifestObjects_Objects(t *testing.T) {
 		{"JSON object", `{"kind":"Secret","metadata":{"name":"s","namespace":"prod"}}`, []string{"prod"}},
 		{"quoted namespace", "kind: Secret\nmetadata: {namespace: \"yes\"}\n", []string{"yes"}},
 		{"empty namespace", "kind: Secret\nmetadata: {namespace: \"\"}\n", []string{""}},
+		{"untagged plain scalars", "kind: Widget\nmetadata: {namespace: dev}\nspec: {a: 1, b: yes, c: 010, d: \"x\", e: ~, f: 2001-12-14}\n", []string{"dev"}},
+		{"JSON with an escaped slash", `{"kind":"Pod","metadata":{"name":"a","namespace":"dev"},"spec":{"image":"repo\/app:1"}}`, []string{"dev"}},
 		{"anchors inside spec", "kind: Deployment\nmetadata: {namespace: dev}\nspec:\n  a: &x {k: v}\n  b: *x\n  c: {<<: *x, z: 1}\n", []string{"dev"}},
 	}
 	for _, tt := range tests {
@@ -245,5 +258,37 @@ func TestForwardManifest_Large(t *testing.T) {
 	}
 	if took := time.Since(start); took > 5*time.Second {
 		t.Errorf("parsing took %s", took)
+	}
+}
+
+// JSON's \/ escape (which yaml.v3 does not know) means /; an escaped backslash
+// before a slash stays a backslash.
+func TestForwardManifest_JSONEscapedSlash(t *testing.T) {
+	in := `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"a","namespace":"dev"},"data":{"image":"repo\/app:1","path":"c:\\\/x","n":"\\"}}`
+	req := ExecRequest{Command: []string{"apply", "-f", "-"}, Stdin: in}
+	if err := forwardManifest(&req); err != nil {
+		t.Fatalf("forwardManifest: %v", err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal([]byte(in), &want); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := yaml.Unmarshal([]byte(req.Stdin), &got); err != nil {
+		t.Fatalf("forwarded manifest: %v\n%s", err, req.Stdin)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v\nforwarded:\n%s", got, want, req.Stdin)
+	}
+}
+
+func TestManifestObjects_TaggedFlag(t *testing.T) {
+	var n yaml.Node
+	if err := yaml.Unmarshal([]byte("a: 1\nb: !!int 1\n"), &n); err != nil {
+		t.Fatal(err)
+	}
+	m := n.Content[0]
+	if m.Content[1].Style&yaml.TaggedStyle != 0 || m.Content[3].Style&yaml.TaggedStyle == 0 {
+		t.Errorf("TaggedStyle: plain %v, tagged %v", m.Content[1].Style, m.Content[3].Style)
 	}
 }
