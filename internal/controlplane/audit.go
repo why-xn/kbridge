@@ -8,10 +8,10 @@ import (
 
 // Audit status values for a recorded command.
 const (
-	AuditStatusSuccess = "success"
-	AuditStatusFailed  = "failed"
-	AuditStatusDenied  = "denied"
-	AuditStatusTimeout = "timeout"
+	AuditStatusSuccess  = "success"
+	AuditStatusFailed   = "failed"
+	AuditStatusDenied   = "denied"
+	AuditStatusTimeout  = "timeout"
 	AuditStatusCanceled = "canceled"
 )
 
