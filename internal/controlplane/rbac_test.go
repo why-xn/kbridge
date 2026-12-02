@@ -72,6 +72,9 @@ func TestParseAccessRequest(t *testing.T) {
 		{"logs is pod-scoped", []string{"logs", "web-1"}, "", "logs", "pods", "default"},
 		{"exec is pod-scoped", []string{"exec", "web-1", "--", "sh"}, "", "exec", "pods", "default"},
 		{"empty command", []string{}, "", "", "", "default"},
+		{"flags before the verb", []string{"-n", "kube-system", "delete", "pods", "x"}, "", "delete", "pods", "kube-system"},
+		{"cluster-info dump is everywhere", []string{"cluster-info", "-n", "dev", "dump"}, "", "cluster-info", "", "*"},
+		{"plain cluster-info", []string{"cluster-info", "-n", "dev"}, "", "cluster-info", "", "dev"},
 		{"-A wins over a later -n", []string{"get", "secrets", "-A", "-n", "team-a"}, "", "get", "secrets", "*"},
 		{"-n value is not the resource", []string{"get", "-n", "team-a", "secrets"}, "", "get", "secrets", "team-a"},
 		// kubectl reads the tokens after a real "--" as arguments, never as its own flags

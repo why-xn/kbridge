@@ -108,28 +108,32 @@ func verbOf(args []string) (string, int, error) {
 	return "", len(args), nil
 }
 
-// refusedSubcommands act past kbridge's policy: create token returns a cluster credential, and
-// cluster-info dump reads objects and logs across namespaces.
+// refusedSubcommands act past kbridge's policy: create token returns a cluster credential.
 var refusedSubcommands = map[string]map[string]string{
 	"create": {"token": "it returns a service account token, a cluster credential, and kbridge never hands a user one"},
-	"cluster-info": {"dump": "it reads objects and logs across namespaces, past kbridge's policy; " +
-		"use kb get, kb describe or kb logs on what you need"},
+}
+
+// VerbAt returns the verb of args and its index, skipping flags before it as cobra does; "" and
+// len(args) when there is none.
+func VerbAt(args []string) (string, int) {
+	verb, at, _ := verbOf(args)
+	return verb, at
 }
 
 // checkSubcommand refuses a refused subcommand of verb wherever cobra could find it in rest.
 func checkSubcommand(verb string, rest []string) error {
 	for sub, why := range refusedSubcommands[verb] {
-		if maySubcommand(rest, sub) {
+		if MaySubcommand(rest, sub) {
 			return fmt.Errorf("kubectl %s %s is not supported through kbridge: %s", verb, sub, why)
 		}
 	}
 	return nil
 }
 
-// maySubcommand reports whether sub may be the subcommand in rest: the first word that is not a
+// MaySubcommand reports whether sub may be the subcommand in rest: the first word that is not a
 // flag's value. Any word right after a flag written without "=" may be its value, so the search
 // goes on past it: this fails closed.
-func maySubcommand(rest []string, sub string) bool {
+func MaySubcommand(rest []string, sub string) bool {
 	maybeValue := false
 	for _, tok := range rest {
 		switch {

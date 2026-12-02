@@ -20,7 +20,6 @@ const (
 	leadMsg = "flag %s must come after the command or be written as %s=<value>"
 	rawMsg  = "flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'"
 	tokMsg  = "kubectl create token is not supported through kbridge: it returns a service account token, a cluster credential, and kbridge never hands a user one"
-	dumpMsg = "kubectl cluster-info dump is not supported through kbridge: it reads objects and logs across namespaces, past kbridge's policy; use kb get, kb describe or kb logs on what you need"
 )
 
 func sprintf(f string, a ...any) string { return fmt.Sprintf(f, a...) }
@@ -88,9 +87,6 @@ func TestCheck(t *testing.T) {
 		{"create -n dev token default", tokMsg},
 		{"create --field-manager x token default", tokMsg},
 		{"create --dry-run=client token default", tokMsg},
-		{"cluster-info dump", dumpMsg},
-		{"cluster-info dump --namespaces prod", dumpMsg},
-		{"-n dev cluster-info dump", dumpMsg},
 	}
 	for _, tc := range refused {
 		err := Check(strings.Fields(tc.args))
@@ -111,7 +107,8 @@ func TestCheck(t *testing.T) {
 		"get pods -- name",
 		"get pods -n team-a -- -n kube-system", "create job j --image=busybox -- date",
 		"--namespace dev get pods", "--warnings-as-errors get pods", "get pods --retries 5",
-		"cluster-info", "create secret generic token --from-literal=a=b", "create sa token",
+		"cluster-info", "cluster-info dump", "-n dev cluster-info dump", // the policy checks dump in every namespace
+		"create secret generic token --from-literal=a=b", "create sa token",
 		"get secret token", "create configmap dump",
 	}
 	allowed = append(allowed, "", "-n dev") // no verb at all
@@ -347,6 +344,27 @@ func TestStdinManifest(t *testing.T) {
 	for _, tt := range tests {
 		if got := StdinManifest(strings.Fields(tt.args)); got != tt.want {
 			t.Errorf("StdinManifest(%q) = %v, want %v", tt.args, got, tt.want)
+		}
+	}
+}
+
+func TestMaySubcommand(t *testing.T) {
+	tests := []struct {
+		rest string
+		want bool
+	}{
+		{"dump", true},
+		{"-n dev dump", true},
+		{"--request-timeout 5s dump", true},
+		{"--namespaces=prod dump", true},
+		{"--frob x dump", true}, // x may be --frob's value
+		{"--all dump", true},    // --all takes no value
+		{"x dump", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		if got := MaySubcommand(strings.Fields(tt.rest), "dump"); got != tt.want {
+			t.Errorf("MaySubcommand(%q) = %v, want %v", tt.rest, got, tt.want)
 		}
 	}
 }

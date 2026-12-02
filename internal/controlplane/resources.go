@@ -121,6 +121,8 @@ func commandResources(verb string, w argWords) []string {
 	switch {
 	case verb == "auth":
 		return []string{firstType(w.positional)}
+	case verb == "cluster-info": // its words are subcommands; dump is checked in every namespace
+		return []string{""}
 	case podScopedVerbs[verb] || verb == "run":
 		res = []string{"pods"}
 	case verb == "drain": // evicts the node's pods

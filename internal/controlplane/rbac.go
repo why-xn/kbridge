@@ -90,7 +90,7 @@ func parseAccessRequest(cluster string, command []string, fallbackNamespace stri
 
 // parseAccessRequests derives one AccessRequest per distinct resource a kubectl
 // command (the args after "kubectl") names; see commandResources. The verb is
-// the first token. The namespace comes from the last -n/--namespace, "*" for
+// the first word that is not a flag or a flag's value, as kubeargs reads it. The namespace comes from the last -n/--namespace, "*" for
 // --all-namespaces/-A, else fallbackNamespace, else "default". No flag after a
 // real "--" is read, so the namespace checked is the one kubectl runs in; the
 // words after it are resources, except for a container verb's command.
@@ -102,9 +102,10 @@ func parseAccessRequests(cluster string, command []string, fallbackNamespace str
 	if len(command) == 0 {
 		return []AccessRequest{req}
 	}
-	req.Verb = command[0]
-	words, all := scanArgs(&req, command[1:])
-	if all || req.Verb == "drain" { // kubectl's -A wins over any -n; drain evicts pods everywhere
+	verb, at := kubeargs.VerbAt(command)
+	req.Verb = verb
+	words, all := scanArgs(&req, withoutVerb(command, at))
+	if all || everyNamespace(verb, command, at) { // kubectl's -A wins over any -n
 		req.Namespace = "*"
 	}
 	var out []AccessRequest
@@ -114,6 +115,22 @@ func parseAccessRequests(cluster string, command []string, fallbackNamespace str
 		out = append(out, r)
 	}
 	return out
+}
+
+// withoutVerb is command less the verb at index at, so flags written before
+// the verb are read too.
+func withoutVerb(command []string, at int) []string {
+	if at >= len(command) {
+		return command
+	}
+	return append(append([]string{}, command[:at]...), command[at+1:]...)
+}
+
+// everyNamespace reports a command that acts in every namespace whatever its
+// flags: drain evicts pods anywhere, and cluster-info dump reads objects and
+// logs across namespaces, so only a role on every namespace may run them.
+func everyNamespace(verb string, command []string, at int) bool {
+	return verb == "drain" || (verb == "cluster-info" && kubeargs.MaySubcommand(command[at+1:], "dump"))
 }
 
 // argWords are the words of a command that may name objects: its positional

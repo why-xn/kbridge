@@ -157,3 +157,41 @@ func TestPolicy_AllowsByResourceName(t *testing.T) {
 		})
 	}
 }
+
+func TestPolicy_ClusterInfoDumpNeedsEverything(t *testing.T) {
+	role := func(namespaces string) *Policy {
+		return mustParse(t, "default: r\nroles:\n  - name: r\n    rules:\n      - clusters: [\"*\"]\n        namespaces: "+
+			namespaces+"\n        resources: [\"*\"]\n        verbs: [\"cluster-info\", \"delete\"]\n")
+	}
+	everything, dev := role(`["*"]`), role(`["dev"]`)
+	for _, command := range [][]string{
+		{"cluster-info", "dump"},
+		{"cluster-info", "dump", "--namespaces", "prod"},
+		{"cluster-info", "-n", "dev", "dump"},
+		{"-n", "dev", "cluster-info", "dump"},
+		{"cluster-info", "--request-timeout", "5s", "dump"},
+		{"cluster-info", "-n", "dev", "dump", "--namespaces", "dev"},
+	} {
+		if !allowsAll(everything, command) {
+			t.Errorf("%v: refused for a role on every namespace", command)
+		}
+		if allowsAll(dev, command) {
+			t.Errorf("%v: allowed for a role on namespace dev only", command)
+		}
+	}
+	if !allowsAll(dev, []string{"cluster-info", "-n", "dev"}) {
+		t.Error("plain cluster-info refused in dev")
+	}
+	if allowsAll(dev, []string{"-n", "kube-system", "delete", "pods", "x"}) {
+		t.Error("a -n before the verb is not the checked namespace")
+	}
+}
+
+func allowsAll(p *Policy, command []string) bool {
+	for _, r := range parseAccessRequests("c1", command, "") {
+		if !p.allows("dev@x.com", r) {
+			return false
+		}
+	}
+	return true
+}
