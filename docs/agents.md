@@ -54,7 +54,11 @@ before you close it.
 Until a binding names it, the account holds the policy's `default` role
 (`viewer` in the default policy: read-only). Give it the roles it needs the
 same way as for a person; see [Onboard a user](admin.md#onboard-a-user),
-step 2. Give it only what its task needs.
+step 2. Give it only what its task needs. A role may list resources by any of
+kubectl's names (`deploy`, `deployments`), and the AI agent may type any of
+them; see [Resource names](rbac.md#resource-names). A role that lists
+resources does not cover `kb auth can-i`: bind `viewer` too, or add a rule
+for the `auth` verb with `resources: ["*"]`.
 
 **Access starts within a minute.** The connector binds a new user, and
 applies a policy change, on its next sync (`sync.interval` in the cluster
@@ -169,10 +173,10 @@ remote command's under `kb exec`.
 
 | Exit | `kind` | What happened | What the AI agent should do |
 |---|---|---|---|
-| 10 | `usage` | `kb` itself was called wrong, a setting is missing or invalid, or a step on its own machine failed (an editor that fails, a manifest file that does not parse) | fix the command or the setting; do not retry it unchanged |
+| 10 | `usage` | `kb` itself was called wrong, a setting is missing or invalid, or a step on its own machine failed (an editor that fails, a manifest file that cannot be read) | fix the command or the setting; do not retry it unchanged |
 | 11 | `unauthenticated` | no token, or the token is wrong, expired or revoked | stop; a person must give it a new token |
-| 12 | `denied` | the kbridge policy does not allow it | do not retry; report the message to a person |
-| 13 | `refused` | a rule kbridge applies to everyone (protected namespace, blocked flag or verb) | do not retry; no role change unblocks it |
+| 12 | `denied` | the kbridge policy does not allow a resource or namespace the command names | do not retry; report the message to a person |
+| 13 | `refused` | a rule kbridge applies to everyone: a protected namespace, a blocked flag or verb, a manifest kbridge cannot read one way only | do not retry; no role change unblocks it. Fix what the message names (a manifest line, a flag) or report it |
 | 14 | `cluster_unavailable` | the cluster is unknown, or its connector is not connected | retry later, or check the cluster name |
 | 15 | `timeout` | the command ran out of time | retry, or raise `KBRIDGE_TIMEOUT` |
 | 16 | `unavailable` | the control plane cannot be reached or failed | retry later |
@@ -183,7 +187,7 @@ without a terminal, an unreadable config file) may come before it:
 
 ```bash
 KBRIDGE_ERROR_FORMAT=json kb delete pod x -n default
-# {"error":{"kind":"denied","message":"permission denied: delete pod in namespace \"default\" on cluster \"staging\" is not allowed for deploy-bot@example.com; ask a kbridge admin to extend your role","retryable":false}}
+# {"error":{"kind":"denied","message":"permission denied: delete pods in namespace \"default\" on cluster \"staging\" is not allowed for deploy-bot@example.com; ask a kbridge admin to extend your role","retryable":false}}
 echo $?
 # 12
 ```
@@ -202,11 +206,21 @@ Without the variable the same failure is one `Error: <message>` line; the exit
 codes are the same either way. Read `kind`, never the message text: the
 messages are written for people and may change.
 
+Three things an AI agent tends to type are refused for everyone, whatever
+its role: `--raw` (name the object with a kubectl command instead),
+`create token` (kbridge never hands out a cluster credential), and the
+`edit` verb, `apply edit-last-applied` and `--edit` (use `kb apply -f -`).
+Write `-n` before `--`, since after it nothing is a flag, and write a flag
+kbridge does not know as `--flag=value`. [rbac.md](rbac.md#refused-for-everyone)
+has the full list.
+
 Other messages you will see:
 
 ```text
 {"error":{"kind":"refused","message":"namespace \"kbridge\" is reserved for the kbridge connector","retryable":false}}
 {"error":{"kind":"refused","message":"flag --kubeconfig is not allowed: kbridge manages the cluster connection","retryable":false}}
+{"error":{"kind":"refused","message":"flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'","retryable":false}}
+{"error":{"kind":"refused","message":"the manifest on stdin, document 1: line 7: the key \"namespace\" twice in one mapping; YAML forbids duplicate keys, remove one","retryable":false}}
 {"error":{"kind":"cluster_unavailable","message":"cluster \"nope\" not found","retryable":true}}
 {"error":{"kind":"timeout","message":"command execution timed out","retryable":true}}
 {"error":{"kind":"unauthenticated","message":"the token from the environment was refused: invalid or expired token; set a new user token in KBRIDGE_TOKEN","retryable":false}}
@@ -277,7 +291,9 @@ password, or create tokens.
 - Ask for a kubeconfig, or use any cluster credential other than its token.
   kbridge exists so that it never holds one.
 - Retry a `denied` or `refused` command, or try variations of it to get
-  around the refusal. Report the message to a person instead.
+  around the refusal. Report the message to a person instead. Doing what the
+  message itself says (write the flag as `--flag=value`, fix the manifest at
+  the line it names) is a correction, not a retry.
 - Loop on `unauthenticated`: a person must act.
 - Put its token on a command line, in a file others can read, or in its
   output.
