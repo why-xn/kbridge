@@ -254,3 +254,31 @@ func TestParseAccessRequests_EveryResource(t *testing.T) {
 		})
 	}
 }
+
+func TestAccessRequests_StdinManifests(t *testing.T) {
+	const prod = "metadata:\n  name: x\n  namespace: prod\n"
+	tests := []struct {
+		name    string
+		command []string
+		stdin   string
+		want    []string
+	}{
+		{"apply", []string{"apply", "-f", "-"}, prod, []string{"prod"}},
+		{"get reads the manifest's namespace", []string{"get", "-f", "-"}, prod, []string{"prod"}},
+		{"label", []string{"label", "-f", "-", "x=y"}, prod, []string{"prod"}},
+		{"diff", []string{"diff", "-f", "-"}, prod, []string{"prod"}},
+		{"unnamed keeps the flag namespace", []string{"describe", "-f", "-", "-n", "dev"}, "metadata: {name: x}\n", []string{"dev"}},
+		{"no stdin", []string{"get", "pods", "-n", "dev"}, "", []string{"dev"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			for _, r := range accessRequests("c1", ExecRequest{Command: tt.command, Stdin: tt.stdin}) {
+				got = append(got, r.Namespace)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("namespaces = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

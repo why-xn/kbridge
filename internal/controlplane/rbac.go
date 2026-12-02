@@ -215,18 +215,14 @@ func shortFlag(tok, next, verb string) (ns string, all, takesNext bool) {
 	return "", all, false
 }
 
-// manifestVerbs take objects from stdin manifests, which name their own
-// namespaces.
-var manifestVerbs = map[string]bool{
-	"apply": true, "create": true, "replace": true, "delete": true, "patch": true,
-}
-
 // accessRequests lists every check a command needs: each resource it names in
-// the flag namespace, plus in each namespace its stdin manifests write to. The flag namespace is skipped
-// only when every manifest names its own, since kubectl then never uses it.
+// the flag namespace, plus in each namespace its stdin manifests name, whatever
+// the verb (kb sends -f content as stdin, and get, label or diff -f - act in
+// the manifest's namespace too). The flag namespace is skipped only when every
+// manifest names its own, since kubectl then never uses it.
 func accessRequests(cluster string, req ExecRequest) []AccessRequest {
 	base := parseAccessRequests(cluster, req.Command, req.Namespace)
-	if !manifestVerbs[base[0].Verb] || req.Stdin == "" {
+	if req.Stdin == "" {
 		return base
 	}
 	namespaces, unnamed := manifestNamespaces([]byte(req.Stdin))
