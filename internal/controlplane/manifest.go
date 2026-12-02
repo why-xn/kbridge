@@ -1,0 +1,274 @@
+package controlplane
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+
+	"github.com/why-xn/kbridge/internal/kubeargs"
+	"gopkg.in/yaml.v3"
+)
+
+// forwardManifest replaces a manifest kubectl reads from stdin with kbridge's
+// own serialisation of the objects it parsed, one YAML document per object, so
+// kubectl acts on exactly the objects the policy checks: two parsers reading
+// the same bytes could disagree about which objects and namespaces they hold.
+// Stdin kubectl does not read is left alone (exec -i passes it to a container).
+func forwardManifest(req *ExecRequest) error {
+	if req.Stdin == "" || kubeargs.StdinManifest(req.Command) == kubeargs.StdinUnread {
+		return nil
+	}
+	objs, err := manifestObjects([]byte(req.Stdin))
+	if err != nil {
+		return err
+	}
+	out, err := encodeObjects(objs)
+	if err != nil {
+		return err
+	}
+	req.Stdin = out
+	return nil
+}
+
+// manifestObjects parses stdin strictly into the objects kubectl acts on: each
+// document's object, or, for an object with an items field (whatever its
+// kind), its items, recursively. Empty documents are skipped. It refuses what
+// another YAML parser could read differently.
+func manifestObjects(stdin []byte) ([]*yaml.Node, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(stdin))
+	var objs []*yaml.Node
+	for doc := 1; ; doc++ {
+		var n yaml.Node
+		err := dec.Decode(&n)
+		if errors.Is(err, io.EOF) {
+			return objs, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("the manifest on stdin cannot be read (document %d: %v); send one object per YAML or JSON document, separated by ---", doc, err)
+		}
+		if len(n.Content) == 0 || n.Content[0].Tag == "!!null" {
+			continue
+		}
+		found, err := documentObjects(n.Content[0])
+		if err != nil {
+			return nil, fmt.Errorf("the manifest on stdin, document %d: %w", doc, err)
+		}
+		objs = append(objs, found...)
+	}
+}
+
+// documentObjects checks one document's keys, then lists its objects, each of
+// which must not alias an anchor outside itself, since it is sent on its own.
+func documentObjects(root *yaml.Node) ([]*yaml.Node, error) {
+	if err := checkKeys(root); err != nil {
+		return nil, err
+	}
+	objs, err := objectsOf(root)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range objs {
+		if err := checkAliasesInside(o); err != nil {
+			return nil, err
+		}
+	}
+	return objs, nil
+}
+
+func nodeErr(n *yaml.Node, format string, a ...any) error {
+	return fmt.Errorf("line %d: %s", n.Line, fmt.Sprintf(format, a...))
+}
+
+// checkKeys refuses a mapping key that is not a plain value, or that appears
+// twice: YAML forbids it, and parsers keep different copies.
+func checkKeys(n *yaml.Node) error {
+	if n.Kind == yaml.AliasNode {
+		return nil // its anchor is checked where it is written
+	}
+	seen := map[string]bool{}
+	for i, c := range n.Content {
+		if n.Kind == yaml.MappingNode && i%2 == 0 {
+			if c.Kind != yaml.ScalarNode {
+				return nodeErr(c, "a mapping key is not a plain value")
+			}
+			if seen[c.Value] {
+				return nodeErr(c, "the key %q twice in one mapping; YAML forbids duplicate keys, remove one", c.Value)
+			}
+			seen[c.Value] = true
+		}
+		if err := checkKeys(c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// objectsOf returns the objects n stands for: n itself, or its items.
+func objectsOf(n *yaml.Node) ([]*yaml.Node, error) {
+	if n.Kind != yaml.MappingNode {
+		return nil, nodeErr(n, "a document or list item is not an object")
+	}
+	if err := checkObjectFields(n); err != nil {
+		return nil, err
+	}
+	items := field(n, "items")
+	switch {
+	case items == nil:
+		return []*yaml.Node{n}, nil
+	case items.Tag == "!!null":
+		return nil, nil
+	case items.Kind != yaml.SequenceNode:
+		return nil, nodeErr(items, "items is not a list")
+	}
+	var out []*yaml.Node
+	for _, item := range items.Content {
+		objs, err := objectsOf(item)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, objs...)
+	}
+	return out, nil
+}
+
+// checkObjectFields refuses kind, metadata, its name and namespace, and items
+// written through a merge key or an alias, and a namespace not written as a
+// plain namespace name: those are where two parsers could disagree.
+func checkObjectFields(n *yaml.Node) error {
+	if err := plainFields(n, "kind", "metadata", "items"); err != nil {
+		return err
+	}
+	meta := field(n, "metadata")
+	if meta == nil || meta.Tag == "!!null" {
+		return nil
+	}
+	if meta.Kind != yaml.MappingNode {
+		return nodeErr(meta, "metadata is not a mapping")
+	}
+	if err := plainFields(meta, "name", "namespace"); err != nil {
+		return err
+	}
+	return checkNamespace(field(meta, "namespace"))
+}
+
+// plainFields refuses a merge key in n and an alias as the value of keys.
+func plainFields(n *yaml.Node, keys ...string) error {
+	if field(n, "<<") != nil {
+		return nodeErr(n, "a merge key (<<) where kind, metadata or items could come from; write them out")
+	}
+	for _, k := range keys {
+		if v := field(n, k); v != nil && v.Kind == yaml.AliasNode {
+			return nodeErr(v, "%s is an alias; write it out", k)
+		}
+	}
+	return nil
+}
+
+// namespaceName is a Kubernetes namespace name (a DNS-1123 label).
+var namespaceName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+
+// yaml11Words are plain words that YAML 1.1 parsers, kubectl's among them,
+// read as booleans although YAML 1.2 reads them as strings.
+var yaml11Words = map[string]bool{"y": true, "n": true, "yes": true, "no": true, "on": true, "off": true}
+
+// checkNamespace accepts a namespace both parsers read as the same string:
+// null or "" (none), or a namespace name, quoted if it is a YAML 1.1 word.
+func checkNamespace(ns *yaml.Node) error {
+	if ns == nil || ns.Tag == "!!null" {
+		return nil
+	}
+	quoted := ns.Style&(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) != 0
+	ok := ns.Kind == yaml.ScalarNode && ns.Tag == "!!str" && ns.Style&yaml.TaggedStyle == 0 &&
+		((quoted && ns.Value == "") || (namespaceName.MatchString(ns.Value) && (quoted || !yaml11Words[ns.Value])))
+	if !ok {
+		return nodeErr(ns, "metadata.namespace must be a namespace name written as plain text or in quotes")
+	}
+	return nil
+}
+
+// field returns the value of key in mapping n, or nil.
+func field(n *yaml.Node, key string) *yaml.Node {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// checkAliasesInside refuses an alias in o whose anchor is outside o.
+func checkAliasesInside(o *yaml.Node) error {
+	inside := map[*yaml.Node]bool{}
+	var aliases []*yaml.Node
+	var walk func(n *yaml.Node)
+	walk = func(n *yaml.Node) {
+		inside[n] = true
+		if n.Kind == yaml.AliasNode {
+			aliases = append(aliases, n)
+			return
+		}
+		for _, c := range n.Content {
+			walk(c)
+		}
+	}
+	walk(o)
+	for _, a := range aliases {
+		if !inside[a.Alias] {
+			return nodeErr(a, "an alias refers to an anchor outside its object; each object is sent on its own")
+		}
+	}
+	return nil
+}
+
+// objectNamespace is the namespace an object names, "" for none. The object
+// came from manifestObjects, so the field is a checked string or absent.
+func objectNamespace(o *yaml.Node) string {
+	if ns := field(field(o, "metadata"), "namespace"); ns != nil && ns.Tag == "!!str" {
+		return ns.Value
+	}
+	return ""
+}
+
+// encodeObjects writes each object as its own block-style YAML document,
+// keeping every scalar's text and style. Comments are dropped, a merge key is
+// written as a plain <<, and the root is never a flow mapping, which kubectl
+// would take for JSON.
+func encodeObjects(objs []*yaml.Node) (string, error) {
+	if len(objs) == 0 {
+		return "", nil // kubectl reports that no objects were passed
+	}
+	var b strings.Builder
+	enc := yaml.NewEncoder(&b)
+	enc.SetIndent(2)
+	for _, o := range objs {
+		tidy(o)
+		o.Style &^= yaml.FlowStyle
+		if err := enc.Encode(o); err != nil {
+			return "", fmt.Errorf("writing the manifest for kubectl: %w", err)
+		}
+	}
+	if err := enc.Close(); err != nil {
+		return "", fmt.Errorf("writing the manifest for kubectl: %w", err)
+	}
+	return b.String(), nil
+}
+
+// tidy drops comments and writes merge keys as a plain <<.
+func tidy(n *yaml.Node) {
+	n.HeadComment, n.LineComment, n.FootComment = "", "", ""
+	if n.Kind == yaml.ScalarNode && n.Tag == "!!merge" {
+		n.Tag = ""
+	}
+	if n.Kind == yaml.AliasNode {
+		return
+	}
+	for _, c := range n.Content {
+		tidy(c)
+	}
+}

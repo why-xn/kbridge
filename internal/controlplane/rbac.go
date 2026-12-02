@@ -1,14 +1,10 @@
 package controlplane
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/why-xn/kbridge/internal/kubeargs"
-	"gopkg.in/yaml.v3"
 )
 
 // AccessRequest describes a single kubectl action a user wants to perform.
@@ -261,48 +257,23 @@ func accessRequests(cluster string, req ExecRequest) []AccessRequest {
 	return out
 }
 
-// manifestNamespaces returns the distinct metadata.namespace values of the
-// objects in stdin's YAML documents, a List's items included, and whether any
-// object lacks one or none was found. A document that does not decode is
-// counted as lacking one; at a syntax error it stops: kubectl rejects bad YAML.
+// manifestNamespaces returns the distinct namespaces the objects in a stdin
+// manifest name, and whether any object names none or there is none. A manifest
+// manifestObjects refuses checks namespace "*": authorizeExec refuses it first.
 func manifestNamespaces(stdin []byte) (namespaces []string, unnamed bool) {
-	dec := yaml.NewDecoder(bytes.NewReader(stdin))
+	objs, err := manifestObjects(stdin)
+	if err != nil {
+		return []string{"*"}, true
+	}
 	seen := map[string]bool{}
-	add := func(ns string) {
-		if !seen[ns] {
+	for _, o := range objs {
+		ns := objectNamespace(o)
+		if ns == "" {
+			unnamed = true
+		} else if !seen[ns] {
 			seen[ns] = true
 			namespaces = append(namespaces, ns)
 		}
 	}
-	for {
-		var doc manifestDoc
-		err := dec.Decode(&doc)
-		var typeErr *yaml.TypeError
-		if err != nil && !errors.As(err, &typeErr) {
-			return namespaces, unnamed || len(namespaces) == 0 || !errors.Is(err, io.EOF)
-		}
-		unnamed = doc.namespaces(add) || unnamed || err != nil
-	}
-}
-
-// manifestDoc is one object of a manifest; a kind ending in List holds items.
-type manifestDoc struct {
-	Kind     string
-	Metadata struct{ Namespace string }
-	Items    []manifestDoc
-}
-
-// namespaces adds the namespaces d's objects name and reports whether one
-// names none. A List's own namespace is added too, though kubectl ignores it.
-func (d manifestDoc) namespaces(add func(string)) (unnamed bool) {
-	if d.Metadata.Namespace != "" {
-		add(d.Metadata.Namespace)
-	}
-	if !strings.HasSuffix(d.Kind, "List") {
-		return d.Metadata.Namespace == ""
-	}
-	for _, item := range d.Items {
-		unnamed = item.namespaces(add) || unnamed
-	}
-	return unnamed
+	return namespaces, unnamed || len(objs) == 0
 }

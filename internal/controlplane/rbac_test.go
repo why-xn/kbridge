@@ -154,12 +154,12 @@ func TestManifestNamespaces(t *testing.T) {
 	}{
 		{"one namespaced, one not", "metadata:\n  namespace: team-a\n---\nmetadata:\n  name: x\n", []string{"team-a"}, true},
 		{"duplicates collapse", "metadata: {namespace: a}\n---\nmetadata: {namespace: b}\n---\nmetadata: {namespace: a}\n", []string{"a", "b"}, false},
-		{"invalid yaml", "metadata: [\n", nil, true},
+		{"invalid yaml checks every namespace", "metadata: [\n", []string{"*"}, true},
 		{"empty", "", nil, true},
 		{"List items", "kind: List\nitems:\n- metadata: {namespace: a}\n- metadata: {name: x}\n", []string{"a"}, true},
 		{"nested List", "kind: List\nitems:\n- kind: PodList\n  items:\n  - metadata: {namespace: b}\n", []string{"b"}, false},
 		{"empty List names nothing", "kind: List\nitems: []\n", nil, true},
-		{"items on a non-List are not objects", "kind: Widget\nmetadata: {namespace: a}\nitems:\n- metadata: {namespace: b}\n", []string{"a"}, false},
+		{"items on any kind are the objects", "kind: Widget\nmetadata: {namespace: a}\nitems:\n- metadata: {namespace: b}\n", []string{"b"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -297,6 +297,10 @@ func TestAccessRequests_StdinManifests(t *testing.T) {
 		// a List's items name their namespaces
 		{"get a List", []string{"get", "-f", "-"}, list, []string{"prod"}},
 		{"apply a List", []string{"apply", "-f", "-"}, list, []string{"prod"}},
+		// the second review's three cases, with no request namespace
+		{"items on a Secret", []string{"delete", "-f", "-"}, "kind: Secret\nmetadata: {name: x, namespace: dev}\nitems:\n- {kind: Secret, metadata: {name: prodsec, namespace: prod}}\n", []string{"prod"}},
+		{"duplicate namespace key", []string{"delete", "-f", "-"}, "kind: Secret\nmetadata: {name: s, namespace: dev, namespace: prod}\n", []string{"default", "*"}},
+		{"concatenated JSON", []string{"delete", "-f", "-"}, `{"kind":"Secret","metadata":{"namespace":"dev"}}{"kind":"Secret","metadata":{"namespace":"prod"}}`, []string{"default", "*"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

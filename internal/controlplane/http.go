@@ -420,13 +420,23 @@ func (s *HTTPServer) respondUnfinished(c *gin.Context, cluster string, req ExecR
 	return true
 }
 
+// checkCommand refuses arguments the connector must not run, and replaces a
+// stdin manifest with the objects kbridge read from it, so the policy below
+// checks exactly what kubectl receives.
+func checkCommand(req *ExecRequest) error {
+	if err := kubeargs.Check(req.Command); err != nil {
+		return err
+	}
+	return forwardManifest(req)
+}
+
 // authorizeExec checks the requesting user's RBAC permissions for the command.
 // It writes the appropriate error response and returns false when the request
 // must be rejected. When no authorizer is configured it allows the request.
 // On success it sets req.User from the verified claims, so the connector runs the
 // command as that user.
 func (s *HTTPServer) authorizeExec(c *gin.Context, clusterName string, req *ExecRequest) bool {
-	if err := kubeargs.Check(req.Command); err != nil {
+	if err := checkCommand(req); err != nil {
 		s.recordExecAudit(c, clusterName, *req, AuditStatusDenied, nil, nil, err.Error())
 		respondError(c, http.StatusForbidden, KindRefused, err.Error())
 		return false
