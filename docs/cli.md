@@ -53,12 +53,18 @@ kb whoami
 # dev@example.com (Dev)
 # Signs in with: password
 # Roles: viewer (default role)
-# Access: cluster *, namespaces *, read-write
+# Access: cluster *, namespaces *, read-only
 ```
 
-A role that lists the `auth` verb shows as `read-write`, because
-`kubectl auth reconcile` writes RBAC; the default `viewer` lists it for
-`kb auth whoami`. `kb auth whoami` shows the name the cluster sees instead.
+There is one `Access:` line per cluster and level. `read-only` means every
+verb the roles grant there only reads (`auth` included: `auth reconcile` is
+checked as `apply`); `read-write` means at least one rule may write, not that
+every resource may be written: the console's Roles screen and
+`GET /api/v1/admin/policy` show the rules. `kb whoami` shows kbridge's policy
+only. `kb auth can-i` and `kb auth whoami` ask the cluster, which checks its
+own RBAC for the name it sees (`kbridge:<email>`). A command must pass both:
+kbridge's policy first (exit 12 when it refuses), then the cluster's
+(`Error from server (Forbidden)`, exit 1).
 
 ### Change your password
 There is no `kb` command for it yet; call the API with the access token

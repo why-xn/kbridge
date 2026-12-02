@@ -263,8 +263,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `set`), not the subcommand. These used to be checked against the
   subcommand or the name (`status`, `image`, `node-1`), which only
   `resources: ["*"]` admitted; an unknown subcommand still needs `*`.
-  `auth reconcile` is checked as the objects of its manifest. See
+  `auth reconcile` is checked as `apply` on the objects of its manifest. See
   [docs/rbac.md](docs/rbac.md#verbs-that-act-on-other-objects).
+- **Orientation commands work for anyone with a role on the cluster.**
+  `version`, `api-resources`, `api-versions`, `explain`, `auth can-i` and
+  `auth whoami` name no object, so any role with a rule on the cluster admits
+  them in any namespace; the default `viewer` used to be denied all but the
+  `auth` ones. A user with no role on the cluster is told so, not denied
+  `version in namespace "default"`. A denied dotted name
+  (`deployments.apps`) whose plain name is allowed says to try the plain
+  name. See [docs/rbac.md](docs/rbac.md#how-a-kubectl-command-maps-to-a-request).
+- **`kb whoami` and the console show the default `viewer` as `read-only`.**
+  The `auth` verb counts as reading now that `auth reconcile` is checked as
+  `apply`; it used to show every role that lists `auth` as `read-write`.
 
 ### Security
 
@@ -317,8 +328,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     Each object is now checked as its own kind.
   - `auth reconcile` was checked under its subcommand word, so any role with
     the `auth` verb and `resources: ["*"]` (the default `viewer`) passed
-    kbridge's check for writing RBAC. It is now checked as its manifest's
-    objects.
+    kbridge's check for writing RBAC. It is now checked as the verb `apply`
+    on each object of its manifest, so the default `viewer` is denied by
+    kbridge (exit 12), and only a role that may `apply` those kinds (Roles,
+    RoleBindings, …) in their namespaces passes. `auth can-i` and
+    `auth whoami` only ask, and stay under `auth`.
   - `kb admin audit` printed other users' command text raw: an escape
     sequence in a command could write to the admin's clipboard, hide a row,
     or forge one with a newline. Control characters are now escaped.

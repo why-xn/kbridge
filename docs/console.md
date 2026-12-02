@@ -65,10 +65,8 @@ default). The console then asks you to sign in again.
   **Revoke** ends a token at once: a connector connected with it is disconnected.
 - **Users**: each account with its policy roles, how it signs in, the clusters
   and namespaces those roles allow, its last command, and its denied commands
-  in the last seven days. A role that lists the `auth` verb shows as
-  `read-write`, because `kubectl auth reconcile` writes RBAC. The default
-  `viewer` lists `auth` for `kb auth whoami`, so it shows `read-write`
-  although the cluster's `view` role refuses every write.
+  in the last seven days. A role whose verbs only read, `auth` included,
+  shows as `read-only`; the default `viewer` does.
   - The **Sign-in** column says `Password` or `Token`. For a token user it
     shows the token's prefix, when it expires and was last used, and a badge
     when it is revoked, expired, expiring within 7 days, or rotating (with

@@ -26,6 +26,10 @@ type AccessRequest struct {
 // DenialMessage tells email what was refused and who can unblock it. It names
 // only the verb, resource, namespace and cluster, never the whole command.
 func (a AccessRequest) DenialMessage(email string) string {
+	if a.orientation() {
+		return fmt.Sprintf("permission denied: %s needs a role on cluster %q, and %s has no access to cluster %q; ask a kbridge admin for one",
+			a.what(), a.Cluster, email, a.Cluster)
+	}
 	what := a.Verb
 	if a.Resource != "" {
 		what += " " + a.Resource
@@ -36,6 +40,23 @@ func (a AccessRequest) DenialMessage(email string) string {
 	}
 	return fmt.Sprintf("permission denied: %s %s on cluster %q is not allowed for %s; ask a kbridge admin to extend your role",
 		what, where, a.Cluster, email)
+}
+
+// orientationVerbs name no object and reveal nothing a role protects: the
+// cluster's version and API, and what the cluster lets the caller do.
+var orientationVerbs = map[string]bool{"version": true, "api-resources": true, "api-versions": true, "explain": true}
+
+// orientation reports a command any role on the cluster admits, in any namespace.
+func (a AccessRequest) orientation() bool {
+	return !a.FromManifest && (orientationVerbs[a.Verb] || (a.Verb == "auth" && (a.Resource == "can-i" || a.Resource == "whoami")))
+}
+
+// what is the command as a denial names it.
+func (a AccessRequest) what() string {
+	if a.Verb == "auth" {
+		return "auth " + a.Resource
+	}
+	return a.Verb
 }
 
 // matchPattern reports whether value matches pattern, where '*' is a wildcard
@@ -105,8 +126,12 @@ func parseAccessRequests(cluster string, command []string, fallbackNamespace str
 	if all || everyNamespace(line.Path) { // kubectl's -A wins over any -n
 		req.Namespace = "*"
 	}
+	resources := commandResources(req.Verb, words)
+	if slices.Equal(line.Path, []string{"auth", "reconcile"}) {
+		req.Verb = "apply" // it writes the RBAC objects of its manifest
+	}
 	var out []AccessRequest
-	for _, res := range commandResources(req.Verb, words) {
+	for _, res := range resources {
 		r := req
 		r.Resource = res
 		out = append(out, r)

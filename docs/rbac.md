@@ -103,6 +103,13 @@ manifest, a `rollout` or `set` subcommand kbridge does not map) is admitted
 only by `resources: ["*"]`, and its denial names only the verb and namespace:
 `permission denied: cluster-info in namespace "default" …`.
 
+`version`, `api-resources`, `api-versions`, `explain`, `auth can-i` and
+`auth whoami` name no object and show nothing a role protects: the cluster's
+version and API, and what the cluster lets the caller do. Any role with a rule
+on the cluster admits them, in any namespace, whatever its verbs and
+resources. A user with no rule on the cluster is denied with
+`permission denied: version needs a role on cluster "prod-us-east", and dev@example.com has no access to cluster "prod-us-east"; ask a kbridge admin for one`.
+
 #### Resource names
 
 A built-in resource is one resource under each of kubectl's names for it: the
@@ -112,8 +119,9 @@ plural, the singular, the short name and the kind. `resources: ["deployments"]`,
 pattern is matched against the plural: `deploy*` matches deployments, and
 `sv*` does not match `svc`. Any other word, such as a custom resource
 (`widgets`), a dotted name (`deployments.apps`) or `all`, matches only as
-written. `kb whoami`, the console and the policy file show the rules as
-written.
+written; when the plain name of a denied dotted name is allowed, the denial
+ends `(a rule matches a resource name as written: try "deployments")`.
+`kb whoami`, the console and the policy file show the rules as written.
 
 Every resource a command names is checked, and every one must be allowed:
 
@@ -139,8 +147,8 @@ Every resource a command names is checked, and every one must be allowed:
 | `run` | pods; with `--expose` also services |
 | `expose TYPE NAME` | TYPE and services |
 | `autoscale TYPE NAME` | TYPE and horizontalpodautoscalers |
-| `auth can-i …`, `auth whoami` | the subcommand as written (`can-i`, `whoami`): a role that lists resources needs `auth` with `resources: ["*"]`, as `viewer` has, for `kb auth can-i` to work |
-| `auth reconcile -f FILE` | each object of the manifest, as the verb `auth` ([Manifests](#manifests--f)); without a manifest, no resource |
+| `auth can-i …`, `auth whoami` | admitted by any role on the cluster (see above) |
+| `auth reconcile -f FILE` | each object of the manifest, as the verb `apply` ([Manifests](#manifests--f)): it writes them, so the `auth` verb does not admit it; without a manifest, `apply` with no resource |
 | `cluster-info` | no resource; `cluster-info dump` in all namespaces, so only a role with `resources: ["*"]` and `namespaces: ["*"]` may run it (`admin` in the default policy) |
 | any command with `-f` | each object of the manifest as its own kind, in its own namespace ([Manifests](#manifests--f)), and any resource the command line names too (`expose -f svc.yaml` also needs services) |
 | `rollout` or `set` with another subcommand | no resource |

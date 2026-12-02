@@ -94,7 +94,7 @@ func (p *Policy) allows(subject string, req AccessRequest) bool {
 			continue
 		}
 		for _, rule := range role.Rules {
-			if rule.allows(req) {
+			if rule.allows(req) || (req.orientation() && len(ruleClusters(rule, []string{req.Cluster})) > 0) {
 				return true
 			}
 		}
@@ -343,8 +343,10 @@ type AccessSummary struct {
 	Level      string   `json:"level"`      // "read-only" | "read-write"
 }
 
+// readOnlyVerbs change nothing in the cluster. auth is one: its can-i and
+// whoami ask, and reconcile, which writes, is checked as apply.
 var readOnlyVerbs = map[string]bool{"get": true, "list": true, "watch": true, "describe": true,
-	"logs": true, "top": true, "explain": true, "version": true, "api-resources": true}
+	"logs": true, "top": true, "explain": true, "version": true, "api-resources": true, "api-versions": true, "auth": true}
 
 func ruleLevel(r PolicyRule) string {
 	for _, v := range r.Verbs {

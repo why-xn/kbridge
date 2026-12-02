@@ -515,7 +515,7 @@ func (s *HTTPServer) denial(email string, checks []AccessRequest) string {
 		log.Printf("RBAC denied: user=%s cluster=%s verb=%s resource=%s namespace=%s",
 			email, access.Cluster, access.Verb, access.Resource, access.Namespace)
 		if !access.FromManifest {
-			return access.DenialMessage(email)
+			return access.DenialMessage(email) + s.plainNameHint(email, access)
 		}
 		objects = append(objects, access)
 	}
@@ -523,6 +523,20 @@ func (s *HTTPServer) denial(email string, checks []AccessRequest) string {
 		return manifestDenial(objects, email)
 	}
 	return ""
+}
+
+// plainNameHint points a denied group-qualified name (deployments.apps) at the
+// built-in plain name the role allows: rules match a name as written.
+func (s *HTTPServer) plainNameHint(email string, access AccessRequest) string {
+	short, _, dotted := strings.Cut(access.Resource, ".")
+	plain, builtin := resourceNames[strings.ToLower(short)]
+	if !dotted || !builtin {
+		return ""
+	}
+	if access.Resource = plain; !s.policy.Allows(email, access) {
+		return ""
+	}
+	return fmt.Sprintf(" (a rule matches a resource name as written: try %q)", plain)
 }
 
 // recordExecAudit writes an audit entry for an exec attempt, attributing it to

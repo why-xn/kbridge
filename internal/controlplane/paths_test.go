@@ -327,3 +327,80 @@ func TestOneShot_ClientGoneCancelsOnConnector(t *testing.T) {
 	}
 	t.Errorf("sent %v, want a cancel for command %s", sender.sentMessages(), id)
 }
+
+const otherClusterOnly = `
+default: dev
+roles:
+  - name: dev
+    rules:
+      - clusters: ["staging"]
+        namespaces: ["*"]
+        resources: ["*"]
+        verbs: ["*"]
+`
+
+const viewerOnly = `
+default: viewer
+roles:
+  - name: viewer
+    rules:
+      - clusters: ["*"]
+        namespaces: ["*"]
+        resources: ["*"]
+        verbs: ["get", "list", "watch", "describe", "logs", "auth"]
+  - name: rbac-writer
+    rules:
+      - clusters: ["*"]
+        namespaces: ["team-a"]
+        resources: ["roles"]
+        verbs: ["apply"]
+bindings:
+  - subject: writer@x
+    roles: ["rbac-writer"]
+`
+
+// Orientation commands name no object and reveal nothing a role protects: any
+// access to the cluster admits them, in any namespace; none does not.
+func TestOrientationCommands(t *testing.T) {
+	commands := [][]string{{"version"}, {"api-resources"}, {"api-versions"}, {"explain", "deploy.spec"},
+		{"auth", "can-i", "get", "pods"}, {"auth", "whoami"}, {"version", "-n", "kube-system"}}
+	for _, cmd := range commands {
+		t.Run(strings.Join(cmd, " "), func(t *testing.T) {
+			if w := newRouteFixture(t, teamAPods).runOneShot(t, CommandResult{}, execBody("", cmd...)); w.Code != http.StatusOK {
+				t.Errorf("role on team-a only: got %d %s, want it run", w.Code, w.Body.String())
+			}
+			w := newRouteFixture(t, otherClusterOnly).runOneShot(t, CommandResult{}, execBody("", cmd...))
+			if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "in namespace") || !strings.Contains(w.Body.String(), `no access to cluster \"prod\"`) {
+				t.Errorf("no role on prod: got %d %s, want 403 saying there is no access to the cluster", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+// auth reconcile writes RBAC: it is checked as apply on its manifest's objects,
+// so the default viewer's auth verb does not admit it.
+func TestAuthReconcileIsApply(t *testing.T) {
+	role := "kind: Role\napiVersion: rbac.authorization.k8s.io/v1\nmetadata: {name: r, namespace: team-a}\n"
+	f := newRouteFixture(t, viewerOnly)
+	w := f.runOneShot(t, CommandResult{}, execBody(role, "auth", "reconcile", "-f", "-"))
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `apply roles in namespace \"team-a\"`) {
+		t.Errorf("viewer: got %d %s, want 403 naming apply roles", w.Code, w.Body.String())
+	}
+	writer := newRouteFixture(t, strings.ReplaceAll(viewerOnly, "writer@x", "dev@x"))
+	if w := writer.runOneShot(t, CommandResult{}, execBody(role, "auth", "reconcile", "-f", "-")); w.Code != http.StatusOK {
+		t.Errorf("role that may apply roles: got %d %s, want it run", w.Code, w.Body.String())
+	}
+}
+
+// A group-qualified name the role does not list as written points at the plain
+// name the role allows.
+func TestDottedNameDenialHintsPlainName(t *testing.T) {
+	w := newRouteFixture(t, teamAPods).runOneShot(t, CommandResult{}, execBody("", "get", "pods.v1.", "-n", "team-a"))
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `try \"pods\"`) {
+		t.Errorf("got %d %s, want 403 suggesting pods", w.Code, w.Body.String())
+	}
+	w = newRouteFixture(t, teamAPods).runOneShot(t, CommandResult{}, execBody("", "get", "deployments.apps", "-n", "team-a"))
+	if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "try") {
+		t.Errorf("got %d %s, want 403 with no hint: the plain name is not allowed either", w.Code, w.Body.String())
+	}
+}

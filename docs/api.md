@@ -291,7 +291,7 @@ Lists users (password hashes are never serialized). Each user also carries:
   `{"cluster","namespaces","level"}`, where `cluster` `*` means every cluster, `["*"]` means
   all namespaces, and `level` is `read-only` or `read-write`. A rule is `read-only` only when
   every verb is one of `get`, `list`, `watch`, `describe`, `logs`, `top`, `explain`, `version`,
-  `api-resources` (`auth` counts as `read-write`: `kubectl auth reconcile` writes RBAC). Rules
+  `api-resources`, `api-versions`, `auth` (`auth reconcile` is checked as `apply`). Rules
   that allow nothing (an empty `namespaces`, `resources` or `verbs`) are left out. Both are
   omitted when RBAC is off.
 - `default_role`: true when `roles` came from the policy `default`, not a binding.

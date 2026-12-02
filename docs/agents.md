@@ -83,7 +83,8 @@ kb whoami
 # deploy-bot@example.com (Deploy bot)
 # Signs in with: token (expires 2026-12-31 21:18 UTC)
 # Roles: viewer, developer
-# Access: cluster *, namespaces *, read-write
+# Access: cluster prod-us-east, namespaces team-a, read-write
+# Access: cluster *, namespaces *, read-only
 ```
 
 Install `kb` where the AI agent runs as for anyone else; see
@@ -138,21 +139,30 @@ kb whoami -o json
   "default_role": false,
   "access": [
     {
+      "cluster": "prod-us-east",
+      "namespaces": [
+        "team-a"
+      ],
+      "level": "read-write"
+    },
+    {
       "cluster": "*",
       "namespaces": [
         "*"
       ],
-      "level": "read-write"
+      "level": "read-only"
     }
   ],
   "token_expires_at": "2026-12-31T21:18:51Z"
 }
 ```
 
-`access` is a summary of the kbridge policy. It is coarse: a role that lists
-the `auth` verb counts as `read-write` (the default `viewer` does, for
-`kb auth whoami`), and the namespaces of several roles on one cluster are
-merged. For an exact answer, ask the cluster:
+`access` is a summary of the kbridge policy: `read-write` means some rule
+there may write, not that every resource may be written, and the namespaces
+of several roles on one cluster are merged. `kb auth can-i` answers for the
+cluster's own RBAC only, and kbridge can still refuse the command (exit 12).
+A command must pass both. When in doubt, run it once: a refusal changes
+nothing and is recorded. To ask the cluster:
 
 ```bash
 kb auth can-i delete pods -n team-a --cluster staging
