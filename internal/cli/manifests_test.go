@@ -95,7 +95,8 @@ func TestLocalManifests(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			args, body, ok, err := localManifests(tt.args, strings.NewReader(tt.stdin))
+			args, body, parts, err := localManifests(tt.args, strings.NewReader(tt.stdin))
+			ok := parts != nil
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("err = %v, want %q", err, tt.wantErr)
@@ -170,5 +171,39 @@ func TestErrNoControlPlaneURL_NamesConfigFile(t *testing.T) {
 	}
 	if strings.Contains(msg, "kb config set") {
 		t.Errorf("message %q points to a command that does not exist", msg)
+	}
+}
+
+// The documents keep their own line numbers: the first source is sent as it is,
+// and an error's line is mapped back to the source and its line.
+func TestManifestParts(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.yaml"), filepath.Join(dir, "b.yaml")
+	writeFile(t, a, "kind: A\nmetadata:\n  name: a\n")
+	writeFile(t, b, "kind: B\nmetadata:\n  name: b\n  namespace: x\n  namespace: y\n")
+	_, body, parts, err := localManifests([]string{"apply", "-f", a, "-f", b}, strings.NewReader(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(body), "kind: A\n") {
+		t.Fatalf("body = %q, want the first file first, unchanged", body)
+	}
+	line := strings.Count(string(body[:strings.Index(string(body), "  namespace: y")]), "\n") + 1
+	tests := []struct{ msg, want string }{
+		{fmt.Sprintf(`the manifest on stdin, document 2: line %d: the key "namespace" twice`, line),
+			fmt.Sprintf(`the manifest in %s, line 5: the key "namespace" twice`, b)},
+		{"the manifest on stdin, document 1: line 2: metadata is not a mapping", fmt.Sprintf("the manifest in %s, line 2: metadata is not a mapping", a)},
+		{"the manifest on stdin is UTF-16; write it as UTF-8", "the manifest on stdin is UTF-16; write it as UTF-8"},
+		{"permission denied: get pods", "permission denied: get pods"},
+	}
+	for _, tt := range tests {
+		err := parts.locate(&failure{kindRefused, tt.msg})
+		if err.Error() != tt.want || kindOf(err) != kindRefused {
+			t.Errorf("locate(%q) = %q (%s), want %q", tt.msg, err, kindOf(err), tt.want)
+		}
+	}
+	one := manifestParts{{"dup.yaml", 1}}
+	if got := one.locate(&failure{kindRefused, "the manifest on stdin is UTF-16; write it as UTF-8"}).Error(); got != "the manifest in dup.yaml is UTF-16; write it as UTF-8" {
+		t.Errorf("one source: %q", got)
 	}
 }

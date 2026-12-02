@@ -2,12 +2,14 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -67,40 +69,97 @@ func filenameFlags(args []string, line kubeargs.Line) (rest []string, sources []
 // runs on the connector, which cannot see the user's files or terminal. Every local
 // file, directory and "-" is read here and sent as stdin behind a single
 // "-f -"; http(s) URLs are fetched here too, since the connector fetches nothing.
-// It returns ok=false when there is nothing to send.
-func localManifests(args []string, stdin io.Reader) (newArgs []string, body []byte, ok bool, err error) {
+// parts says where each source starts in the body; it is nil when there is
+// nothing to send.
+func localManifests(args []string, stdin io.Reader) (newArgs []string, body []byte, parts manifestParts, err error) {
 	line, err := kubeargs.Parse(args)
 	if err != nil {
-		return nil, nil, false, lineRefusal(err)
+		return nil, nil, nil, lineRefusal(err)
 	}
 	if err := rejectKustomize(line); err != nil {
-		return nil, nil, false, err
+		return nil, nil, nil, err
 	}
 	rest, sources := filenameFlags(args, line)
 	recursive := flagSet(line, "--recursive")
-	var buf bytes.Buffer
+	var m manifestBody
 	for _, src := range sources {
-		if err := appendManifest(&buf, src, recursive, stdin); err != nil {
-			return nil, nil, false, err
+		if err := m.add(src, recursive, stdin); err != nil {
+			return nil, nil, nil, err
 		}
-		ok = true
 	}
-	if !ok {
-		return args, nil, false, nil
+	if m.parts == nil {
+		return args, nil, nil, nil
 	}
-	return rest, buf.Bytes(), true, nil
+	return rest, m.buf.Bytes(), m.parts, nil
 }
 
-// appendManifest adds one source's documents to buf, each behind a "---"
-// separator so multiple files (YAML or JSON) form one valid YAML stream.
-func appendManifest(buf *bytes.Buffer, src manifestSource, recursive bool, stdin io.Reader) error {
+// manifestBody is the stdin kb sends for -f: every source's documents, and
+// where each source starts.
+type manifestBody struct {
+	buf   bytes.Buffer
+	parts manifestParts
+}
+
+// manifestPart is one file, URL or stdin in the body, and its first line there.
+type manifestPart struct {
+	name string
+	line int
+}
+
+type manifestParts []manifestPart
+
+// manifestAt matches the control plane's "the manifest on stdin, document N: line L".
+var manifestAt = regexp.MustCompile(`^the manifest on stdin(?:, document \d+)?: line (\d+)`)
+
+// locate rewrites a refusal of the body to name the source and its own line:
+// the control plane sees only stdin, kb knows the files.
+func (p manifestParts) locate(err error) error {
+	var f *failure
+	if !errors.As(err, &f) || !strings.HasPrefix(f.Message, "the manifest on stdin") {
+		return err
+	}
+	msg := f.Message
+	if m := manifestAt.FindStringSubmatch(msg); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		part := p.at(n)
+		msg = fmt.Sprintf("the manifest %s, line %d", part.where(), n-part.line+1) + msg[len(m[0]):]
+	} else if len(p) == 1 {
+		msg = "the manifest " + p[0].where() + strings.TrimPrefix(msg, "the manifest on stdin")
+	}
+	return &failure{f.Kind, msg}
+}
+
+// at is the part that holds line n of the body.
+func (p manifestParts) at(n int) manifestPart {
+	found := p[0]
+	for _, part := range p {
+		if part.line <= n {
+			found = part
+		}
+	}
+	return found
+}
+
+func (m manifestPart) where() string {
+	switch {
+	case m.name == "-":
+		return "on stdin"
+	case strings.HasPrefix(m.name, "http://") || strings.HasPrefix(m.name, "https://"):
+		return "from " + m.name
+	}
+	return "in " + m.name
+}
+
+// add appends one source's documents, each file behind a "---" separator so
+// multiple files (YAML or JSON) form one valid YAML stream.
+func (m *manifestBody) add(src manifestSource, recursive bool, stdin io.Reader) error {
 	value := src.value
 	if src.isURL() {
 		data, err := fetchManifest(value)
 		if err != nil {
 			return err
 		}
-		writeDoc(buf, data)
+		m.write(value, data)
 		return nil
 	}
 	if value == "" {
@@ -111,7 +170,7 @@ func appendManifest(buf *bytes.Buffer, src manifestSource, recursive bool, stdin
 		if err != nil {
 			return fmt.Errorf("reading manifests from stdin: %w", err)
 		}
-		writeDoc(buf, data)
+		m.write(value, data)
 		return nil
 	}
 	files, err := manifestFiles(value, recursive)
@@ -123,15 +182,20 @@ func appendManifest(buf *bytes.Buffer, src manifestSource, recursive bool, stdin
 		if err != nil {
 			return fmt.Errorf("reading manifest %s: %w", f, err)
 		}
-		writeDoc(buf, data)
+		m.write(f, data)
 	}
 	return nil
 }
 
-func writeDoc(buf *bytes.Buffer, data []byte) {
-	buf.WriteString("---\n")
-	buf.Write(data)
-	buf.WriteString("\n")
+// write adds one source. The first goes in unchanged, so the control plane's
+// line numbers are its own; the others start after a "---" line.
+func (m *manifestBody) write(name string, data []byte) {
+	if m.buf.Len() > 0 {
+		m.buf.WriteString("---\n")
+	}
+	m.parts = append(m.parts, manifestPart{name, bytes.Count(m.buf.Bytes(), []byte("\n")) + 1})
+	m.buf.Write(data)
+	m.buf.WriteString("\n")
 }
 
 // manifestFiles expands a path the way kubectl does: a file is itself; a

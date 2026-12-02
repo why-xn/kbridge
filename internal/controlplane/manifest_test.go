@@ -19,6 +19,8 @@ func TestManifestObjects_Refuses(t *testing.T) {
 		{"duplicate namespace key", "kind: Secret\nmetadata: {name: s, namespace: dev, namespace: prod}\n", `key "namespace" twice`},
 		{"duplicate key in JSON", `{"kind":"Secret","metadata":{"name":"s","namespace":"dev","namespace":"prod"}}`, `key "namespace" twice`},
 		{"duplicate key in spec", "kind: X\nspec: {a: 1, a: 2}\n", `key "a" twice`},
+		{"duplicate key on line 5", "kind: Secret\nmetadata:\n  name: s\n  namespace: a\n  namespace: b\n", `document 1: line 5: the key "namespace" twice`},
+		{"line in the second document", "kind: A\n---\nkind: Secret\nmetadata:\n  namespace: a\n  namespace: b\n", `document 2: line 6: the key`},
 		{"concatenated JSON", `{"kind":"Secret","metadata":{"namespace":"dev"}}{"kind":"Secret","metadata":{"namespace":"prod"}}`, "cannot be read"},
 		{"escaped slash in YAML", "kind: Pod\nmetadata: {name: \"a\\/b\"}\n", `write the escape \/ as /`},
 		{"bad YAML after a good document", "kind: A\n---\nkind: [\n", "cannot be read"},

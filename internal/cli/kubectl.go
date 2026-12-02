@@ -111,7 +111,7 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 	}
 
 	// Local manifests (-f file/dir/-) are read here and sent as stdin.
-	args, manifests, hasManifests, err := localManifests(args, os.Stdin)
+	args, manifests, parts, err := localManifests(args, os.Stdin)
 	if err != nil {
 		return err
 	}
@@ -122,8 +122,9 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 	// Execute the command
 	timeout := int(commandTimeout().Seconds())
 	var resp *ExecResponse
-	if hasManifests {
+	if parts != nil {
 		resp, err = client.ExecCommandWithStdin(selected, args, namespace, timeout, string(manifests))
+		err = parts.locate(err)
 	} else {
 		resp, err = client.ExecCommand(selected, args, namespace, timeout)
 	}
