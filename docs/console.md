@@ -48,8 +48,9 @@ message shown to the user on a denial.
 - **Time:** it opens on the Last 24 Hours; pick Any Time, Last Hour, Last 7
   Days or a custom range for more.
 - **Filters:** user, cluster, namespace (user and namespace ignore case),
-  time, command text, and status with the tabs All, Success, Denied, Refused,
-  Failed and Canceled. Entries with status `timeout` appear only under All.
+  time, command text, and status with the tabs All, Success, Denied, Blocked
+  (next release), Refused, Failed and Canceled. Entries with status `timeout`,
+  and the grant events (next release), appear only under All.
 - **Live:** the log follows new entries while you view the first page.
 - **Export:** the filtered rows as CSV, up to the first 10,000.
 - **Long values:** a long command or user is cut with `…` and shown whole on

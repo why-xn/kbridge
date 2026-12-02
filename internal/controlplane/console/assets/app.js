@@ -671,8 +671,9 @@ function emptyClusters() {
 /* ---------- Audit Log ---------- */
 
 const AUDIT_KEYS = ['user', 'cluster', 'namespace', 'status', 'from', 'to', 'command'];
-const STATUS_TABS = [['', 'All'], ['success', 'Success'], ['denied', 'Denied'], ['refused', 'Refused'], ['failed', 'Failed'], ['canceled', 'Canceled']];
-const STATUS_COLOR = { success: 'green', denied: 'orange', refused: 'orange', failed: 'red', timeout: 'red', canceled: 'gray' };
+const STATUS_TABS = [['', 'All'], ['success', 'Success'], ['denied', 'Denied'], ['blocked', 'Blocked'], ['refused', 'Refused'], ['failed', 'Failed'], ['canceled', 'Canceled']];
+const STATUS_COLOR = { success: 'green', denied: 'orange', blocked: 'orange', refused: 'orange', failed: 'red', timeout: 'red', canceled: 'gray',
+  'grant-requested': 'gray', 'grant-approved': 'green', 'grant-denied': 'orange', 'grant-revoked': 'gray' };
 const PAGE_SIZES = [25, 50, 100, 200];
 const RANGES = [['', 'Any Time'], ['1h', 'Last Hour', 3600e3], ['24h', 'Last 24 Hours', 86400e3], ['7d', 'Last 7 Days', 7 * 86400e3], ['custom', 'Custom Range…']];
 const EXPORT_CAP = 10000;
@@ -906,7 +907,7 @@ function renderInspector(st) {
 
 function inspectorMessage(r) {
   if (!r.error_message) return null;
-  const denied = r.status === 'denied' || r.status === 'refused';
+  const denied = r.status === 'denied' || r.status === 'blocked' || r.status === 'refused';
   return h('div', { class: 'msg' + (denied ? ' warn' : '') },
     h('div', { class: 'msg-label', text: denied ? 'Shown to the user' : 'Error' }),
     h('div', { class: 'msg-text', text: r.error_message }));
