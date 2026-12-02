@@ -130,8 +130,8 @@ func (s *HTTPServer) setupRoutes() {
 
 		// Auth routes that require authentication
 		if s.authHandlers != nil {
-			api.POST("/auth/logout", s.authHandlers.HandleLogout)
-			api.POST("/auth/change-password", s.authHandlers.HandleChangePassword)
+			api.POST("/auth/logout", bodyLimitMiddleware(1<<20), s.authHandlers.HandleLogout)
+			api.POST("/auth/change-password", bodyLimitMiddleware(1<<20), s.authHandlers.HandleChangePassword)
 		}
 		if s.adminHandlers != nil {
 			api.GET("/me", s.adminHandlers.HandleMe)
