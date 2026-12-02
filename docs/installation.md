@@ -2,8 +2,46 @@
 
 kbridge has three components: the **control plane** service, the cluster **connector**,
 and the **CLI** (`kb`). The control plane and connector are long-running; the CLI runs
-on user machines. The quick start below puts the control plane and one connector on
-one cluster; [Other ways to install](#other-ways-to-install) covers the rest.
+on user machines. [Try it on your machine](#try-it-on-your-machine) builds a
+two-cluster demo with one command; the quick start below puts the control plane
+and one connector on one cluster; [Other ways to install](#other-ways-to-install)
+covers the rest.
+
+## Try it on your machine
+
+To see kbridge work before installing it anywhere, one command builds a demo
+with two kind clusters, with no prompts:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/why-xn/kbridge/v0.4.0-alpha.1/scripts/try.sh | sh
+```
+
+It needs Docker (running), [kind](https://kind.sigs.k8s.io/), Helm 3.8+,
+`kubectl`, `curl` and `tar`, and checks for all of them first. It:
+
+- creates the kind clusters `kbridge-demo-staging`, with the control plane and
+  a connector registered as `staging`, and `kbridge-demo-prod`, with a
+  connector registered as `prod` that reaches the control plane over the
+  `kind` docker network;
+- loads a policy in which `dev@example.com` may change workloads in the
+  namespace `demo` on `staging` and only read it (no Secrets) on `prod`;
+- generates the admin password, the JWT secret and the connector tokens, and
+  keeps them in `~/kbridge-demo/secrets.env` (mode 600);
+- downloads `kb` into `~/kbridge-demo/bin` and signs it in as the developer;
+- serves the console on the first free local port from 18080, through the
+  kind node, so nothing keeps running in the background;
+- ends by printing five commands to try, the console address, the admin
+  password, and how to remove it.
+
+It touches nothing else: not your kubeconfig or its current context, not
+`~/.kbridge`, and no other cluster. Set `KBRIDGE_DEMO_DIR` to use another
+directory than `~/kbridge-demo`. Running it again prints the summary again,
+and continues a run that was stopped. `sh ~/kbridge-demo/try.sh status` shows
+what is running, and `sh ~/kbridge-demo/try.sh down` deletes the two clusters
+and the directory, the script's copy with it.
+
+The quick start below does the same by hand, on one cluster, so you see each
+part.
 
 <a id="helm-kubernetes"></a>
 
@@ -212,11 +250,9 @@ curl -fsSL https://raw.githubusercontent.com/why-xn/kbridge/master/install.sh \
 ```
 
 The installer downloads `kb_<version>_<os>_<arch>.tar.gz` and a `checksums.txt`
-file from the GitHub release, verifies the SHA-256 checksum with `sha256sum`
-before extracting, and places the `kb` binary in the install directory.
-macOS has no `sha256sum` by default, so the installer stops with `checksum
-verification failed`; install GNU coreutils first (`brew install coreutils`),
-or use the [manual download](#manual-download) with `shasum`.
+file from the GitHub release, verifies the SHA-256 checksum before extracting
+(with `sha256sum`, or `shasum` on macOS), and places the `kb` binary in the
+install directory.
 
 #### Manual download
 

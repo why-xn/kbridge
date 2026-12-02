@@ -15,6 +15,29 @@ A lightweight access gateway that lets you manage multiple Kubernetes clusters f
   <img src="docs/assets/demo-light.gif" alt="A developer logs in, sees two clusters, lists and scales pods in team-a, is refused secrets in kube-system and told who can help; the admin sees both clusters in sync, reads the same secrets, and audits every attempt">
 </picture>
 
+## Try it
+
+One command sets up a demo on your machine, with no prompts:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/why-xn/kbridge/v0.4.0-alpha.1/scripts/try.sh | sh
+```
+
+- **It needs** Docker (running), [kind](https://kind.sigs.k8s.io/), Helm 3.8+,
+  `kubectl`, `curl` and `tar`, and installs nothing else outside its directory.
+- **It creates** two kind clusters, `kbridge-demo-staging` (the control plane
+  and a connector) and `kbridge-demo-prod` (a second connector), and puts
+  everything else in `~/kbridge-demo`: `kb`, its sign-in, the generated
+  passwords. Your own kubeconfig and `~/.kbridge` are not touched.
+- **It ends** with `kb` signed in as a developer who may change `staging` and
+  only read `prod`, and prints the line that puts `kb` on your `PATH`, five
+  commands to try, and the admin console's address and password.
+- **Remove it** with `sh ~/kbridge-demo/try.sh down`, which deletes the
+  script's copy too.
+
+To see each part instead, follow the
+[step-by-step quick start](docs/installation.md#quick-start-helm-one-cluster).
+
 > **Status: alpha** (`v0.4.0-alpha.1`). Config keys, the RBAC policy schema,
 > and REST API paths may change between releases, and it is not yet recommended
 > for unattended production use.

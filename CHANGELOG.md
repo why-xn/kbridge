@@ -20,6 +20,9 @@ does and checks a manifest object by object.
 
 ### Added
 
+- **[`scripts/try.sh`](docs/installation.md#try-it-on-your-machine)**: one
+  command builds a two-cluster kind demo with `kb` signed in as a developer;
+  `down` removes it.
 - **[Token users](docs/agents.md) for AI agents and CI**: ordinary users (same
   roles, checks and audit) that sign in with a `kbu_` token. With
   `KBRIDGE_URL` and `KBRIDGE_TOKEN` set, `kb` needs no login and writes nothing to disk.
@@ -98,6 +101,8 @@ does and checks a manifest object by object.
   `cluster not found`; trailing slashes are dropped.
 - **A manifest error names the file and its real line**, not stdin.
 - **A port-forward kubectl cannot open says why** (for example a missing pod).
+- **`install.sh` verifies the checksum on macOS** with `shasum` when
+  `sha256sum` is missing.
 
 ### Security
 
