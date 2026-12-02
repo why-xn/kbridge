@@ -13,25 +13,6 @@ import (
 	"testing"
 )
 
-func TestKubectlVerb(t *testing.T) {
-	tests := []struct {
-		args []string
-		want string
-	}{
-		{[]string{"apply", "-f", "x.yaml"}, "apply"},
-		{[]string{"-n", "prod", "logs", "-f", "web"}, "logs"},
-		{[]string{"--context=x", "get", "pods"}, "get"},
-		{[]string{"--namespace", "prod", "get", "pods"}, "get"},
-		{[]string{"-f", "x.yaml"}, "x.yaml"}, // no verb: first positional
-		{nil, ""},
-	}
-	for _, tt := range tests {
-		if got := kubectlVerb(tt.args); got != tt.want {
-			t.Errorf("kubectlVerb(%v) = %q, want %q", tt.args, got, tt.want)
-		}
-	}
-}
-
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -80,7 +61,7 @@ func TestLocalManifests(t *testing.T) {
 		{name: "url 404", args: []string{"apply", "-f", srv.URL + "/nope"}, wantErr: "/nope: status 404"},
 		{name: "url over 10 MiB", args: []string{"apply", "-f", srv.URL + "/big.yaml"}, wantErr: "larger than 10 MiB"},
 		{name: "local file", args: []string{"apply", "-f", cm, "-n", "demo"},
-			wantArgs: []string{"apply", "-n", "demo", "-f", "-"}, wantBody: []string{"kind: ConfigMap"}, wantOK: true},
+			wantArgs: []string{"apply", "-f", "-", "-n", "demo"}, wantBody: []string{"kind: ConfigMap"}, wantOK: true},
 		{name: "--filename= form", args: []string{"delete", "--filename=" + cm},
 			wantArgs: []string{"delete", "-f", "-"}, wantBody: []string{"kind: ConfigMap"}, wantOK: true},
 		{name: "stdin", args: []string{"apply", "-f", "-"}, stdin: "kind: FromStdin",
@@ -91,6 +72,21 @@ func TestLocalManifests(t *testing.T) {
 			wantArgs: []string{"apply", "-R", "-f", "-"}, wantBody: []string{"kind: A", `{"kind":"B"}`, "kind: C"}, wantOK: true},
 		{name: "local and url mixed", args: []string{"apply", "-f", cm, "-f", url},
 			wantArgs: []string{"apply", "-f", "-"}, wantBody: []string{"kind: ConfigMap", "kind: Remote"}, wantOK: true},
+		// the words after "--" are a container's command, and -f is not --filename for every verb
+		{name: "exec command's -f", args: []string{"exec", "web", "--", "tail", "-f", cm},
+			wantArgs: []string{"exec", "web", "--", "tail", "-f", cm}},
+		{name: "exec command's -k and -h", args: []string{"exec", "web", "--", "grep", "-k", "-h", app},
+			wantArgs: []string{"exec", "web", "--", "grep", "-k", "-h", app}},
+		{name: "logs after a value flag", args: []string{"-v", "6", "logs", "-f", cm}, wantArgs: []string{"-v", "6", "logs", "-f", cm}},
+		{name: "-f before -- is uploaded in place", args: []string{"exec", "-f", cm, "--", "ls"},
+			wantArgs: []string{"exec", "-f", "-", "--", "ls"}, wantBody: []string{"kind: ConfigMap"}, wantOK: true},
+		{name: "-fFILE", args: []string{"apply", "-f" + cm}, wantArgs: []string{"apply", "-f", "-"}, wantBody: []string{"kind: ConfigMap"}, wantOK: true},
+		{name: "-f=FILE", args: []string{"apply", "-f=" + cm}, wantArgs: []string{"apply", "-f", "-"}, wantBody: []string{"kind: ConfigMap"}, wantOK: true},
+		{name: "-Rf dir", args: []string{"apply", "-Rf", app},
+			wantArgs: []string{"apply", "-R", "-f", "-"}, wantBody: []string{"kind: A", `{"kind":"B"}`, "kind: C"}, wantOK: true},
+		{name: "--recursive=false", args: []string{"apply", "--recursive=false", "-f", app},
+			wantArgs: []string{"apply", "--recursive=false", "-f", "-"}, wantBody: []string{"kind: A", `{"kind":"B"}`}, wantOK: true},
+		{name: "empty --filename=", args: []string{"apply", "--filename="}, wantErr: "-f needs a file, a directory, a URL or -"},
 		{name: "missing file", args: []string{"apply", "-f", filepath.Join(dir, "nope.yaml")}, wantErr: "reading manifest"},
 		{name: "local kustomize dir", args: []string{"apply", "-k", app},
 			wantErr: "-k is not supported: run 'kubectl kustomize " + app + " | kb apply -f -'"},

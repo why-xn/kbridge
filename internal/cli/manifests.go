@@ -9,32 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/why-xn/kbridge/internal/kubeargs"
 )
 
 const maxManifestBytes = 10 << 20
-
-// valueFlags are kubectl global flags that may precede the subcommand and take
-// a separate value, so kubectlVerb must skip that value too.
-var valueFlags = map[string]bool{
-	"-n": true, "--namespace": true, "--context": true, "--cluster": true,
-	"--user": true, "-s": true, "--server": true, "--kubeconfig": true, "--as": true,
-}
-
-// kubectlVerb returns the kubectl subcommand: the first positional argument.
-func kubectlVerb(args []string) string {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if !strings.HasPrefix(a, "-") {
-			return a
-		}
-		if valueFlags[a] {
-			i++
-		}
-	}
-	return ""
-}
 
 // manifestSource is one -f value: a local path, "-" for stdin, or a URL.
 type manifestSource struct {
@@ -45,24 +27,37 @@ func (m manifestSource) isURL() bool {
 	return strings.HasPrefix(m.value, "http://") || strings.HasPrefix(m.value, "https://")
 }
 
-// splitFilenameFlags separates -f/--filename values from the other arguments.
-// "logs -f" means follow, not a filename, so logs is left untouched.
-func splitFilenameFlags(args []string) (rest []string, sources []manifestSource) {
-	if kubectlVerb(args) == "logs" {
-		return args, nil
+// filenameFlags returns the -f/--filename values of a line kubectl reads, and
+// args with those flags taken out and one "-f -" where the first one was.
+// Only a flag kubectl reads as --filename counts: none after a real "--" (a
+// container's command), and not logs -f, which is --follow.
+func filenameFlags(args []string, line kubeargs.Line) (rest []string, sources []manifestSource) {
+	drop := map[int]string{} // word index -> what is left of it
+	at := -1
+	for _, f := range line.Flags {
+		if f.Name != "--filename" {
+			continue
+		}
+		sources = append(sources, manifestSource{f.Value})
+		drop[f.At] = strings.TrimSuffix(args[f.At][:f.Off], "-") // -Rf keeps -R; -f, -fX, --filename go
+		if f.Next {
+			drop[f.At+1] = ""
+		}
+		if at < 0 {
+			at = f.At
+		}
 	}
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case (a == "-f" || a == "--filename") && i+1 < len(args):
-			sources = append(sources, manifestSource{args[i+1]})
-			i++
-		case strings.HasPrefix(a, "--filename="):
-			sources = append(sources, manifestSource{strings.TrimPrefix(a, "--filename=")})
-		case strings.HasPrefix(a, "-f="):
-			sources = append(sources, manifestSource{strings.TrimPrefix(a, "-f=")})
-		default:
+	for i, a := range args {
+		left, dropped := drop[i]
+		if !dropped {
 			rest = append(rest, a)
+			continue
+		}
+		if left != "" {
+			rest = append(rest, left)
+		}
+		if i == at {
+			rest = append(rest, "-f", "-")
 		}
 	}
 	return rest, sources
@@ -74,11 +69,15 @@ func splitFilenameFlags(args []string) (rest []string, sources []manifestSource)
 // "-f -"; http(s) URLs are fetched here too, since the connector fetches nothing.
 // It returns ok=false when there is nothing to send.
 func localManifests(args []string, stdin io.Reader) (newArgs []string, body []byte, ok bool, err error) {
-	if err := rejectKustomize(args); err != nil {
+	line, err := kubeargs.Parse(args)
+	if err != nil {
+		return nil, nil, false, lineRefusal(err)
+	}
+	if err := rejectKustomize(line); err != nil {
 		return nil, nil, false, err
 	}
-	rest, sources := splitFilenameFlags(args)
-	recursive := hasFlag(args, "-R", "--recursive")
+	rest, sources := filenameFlags(args, line)
+	recursive := flagSet(line, "--recursive")
 	var buf bytes.Buffer
 	for _, src := range sources {
 		if err := appendManifest(&buf, src, recursive, stdin); err != nil {
@@ -89,7 +88,7 @@ func localManifests(args []string, stdin io.Reader) (newArgs []string, body []by
 	if !ok {
 		return args, nil, false, nil
 	}
-	return append(rest, "-f", "-"), buf.Bytes(), true, nil
+	return rest, buf.Bytes(), true, nil
 }
 
 // appendManifest adds one source's documents to buf, each behind a "---"
@@ -103,6 +102,9 @@ func appendManifest(buf *bytes.Buffer, src manifestSource, recursive bool, stdin
 		}
 		writeDoc(buf, data)
 		return nil
+	}
+	if value == "" {
+		return fmt.Errorf("-f needs a file, a directory, a URL or -")
 	}
 	if value == "-" {
 		data, err := io.ReadAll(stdin)
@@ -199,28 +201,20 @@ func fetchManifest(url string) ([]byte, error) {
 
 // rejectKustomize fails fast for any -k: kustomize would run on the connector,
 // which can neither see local directories nor fetch remote bases.
-func rejectKustomize(args []string) error {
-	for i, a := range args {
-		dir := ""
-		switch {
-		case (a == "-k" || a == "--kustomize") && i+1 < len(args):
-			dir = args[i+1]
-		case strings.HasPrefix(a, "--kustomize="):
-			dir = strings.TrimPrefix(a, "--kustomize=")
-		}
-		if dir != "" {
-			return fmt.Errorf("-k is not supported: run 'kubectl kustomize %s | kb %s -f -'", dir, kubectlVerb(args))
+func rejectKustomize(line kubeargs.Line) error {
+	for _, f := range line.Flags {
+		if f.Name == "--kustomize" {
+			return fmt.Errorf("-k is not supported: run 'kubectl kustomize %s | kb %s -f -'", f.Value, line.Verb())
 		}
 	}
 	return nil
 }
 
-func hasFlag(args []string, names ...string) bool {
-	for _, a := range args {
-		for _, n := range names {
-			if a == n || a == n+"=true" {
-				return true
-			}
+// flagSet reports whether line gives the boolean flag name as anything but false.
+func flagSet(line kubeargs.Line, name string) bool {
+	for _, f := range line.Flags {
+		if b, err := strconv.ParseBool(f.Value); f.Name == name && (!f.HasValue || err != nil || b) {
+			return true
 		}
 	}
 	return false

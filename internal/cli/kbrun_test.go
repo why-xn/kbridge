@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -77,5 +78,21 @@ func TestRefusesUnknownFlagLocally(t *testing.T) {
 	r := runKB(t, okReply, "get", "pods", "--frob")
 	if r.code != 13 || !strings.Contains(r.stderr, "unknown flag --frob for kubectl get") || len(r.sent) != 0 {
 		t.Errorf("exit %d stderr %q sent %v", r.code, r.stderr, r.sent)
+	}
+}
+
+// A container command's words are its own: kb reads no local file for them and
+// sends them untouched.
+func TestContainerCommandIsSentUntouched(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writeFile(t, filepath.Join(dir, "app.log"), "local-secret-line")
+	for _, args := range []string{"exec web -- tail -f app.log", "exec web -- ls -h", "exec web -- grep -k x", "logs -f app.log"} {
+		t.Run(args, func(t *testing.T) {
+			r := runKB(t, okReply, strings.Fields(args)...)
+			if r.code != 0 || len(r.sent) != 1 || strings.Join(r.sent[0].Command, " ") != args || r.sent[0].Stdin != "" {
+				t.Errorf("exit %d sent %+v stdout %q, want %q sent untouched with no stdin", r.code, r.sent, r.stdout, args)
+			}
+		})
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -53,8 +52,12 @@ func init() {
 }
 
 func runKubectl(cmd *cobra.Command, args []string) error {
-	// Handle help flag manually since flag parsing is disabled
+	// Handle help flag manually since flag parsing is disabled; after "--" it is a
+	// container command's (kb exec web -- ls -h).
 	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
 		if arg == "-h" || arg == "--help" {
 			return cmd.Help()
 		}
@@ -67,7 +70,8 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 
 	// What the control plane would refuse as kubectl cannot read it is refused here,
 	// before any local file is read.
-	if _, err := kubeargs.Parse(args); err != nil {
+	line, err := kubeargs.Parse(args)
+	if err != nil {
 		return lineRefusal(err)
 	}
 
@@ -96,11 +100,11 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 		return errNoCluster()
 	}
 
-	namespace := flagNamespace(args)
+	namespace := flagNamespace(line)
 
 	// Stream long-lived follow/watch commands via chunked HTTP.
-	if isStreamingCommand(args) {
-		return runStreamingKubectl(controlPlaneURL, selected, args, namespace)
+	if isStreamingCommand(line) {
+		return runStreamingKubectl(controlPlaneURL, selected, args, line, namespace)
 	}
 
 	// Local manifests (-f file/dir/-) are read here and sent as stdin.
@@ -144,8 +148,8 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 
 // runStreamingKubectl streams a follow/watch command and exits with the remote
 // kubectl's exit code, so failures are not reported as success.
-func runStreamingKubectl(controlPlaneURL, cluster string, args []string, namespace string) error {
-	if _, sources := splitFilenameFlags(args); len(sources) > 0 {
+func runStreamingKubectl(controlPlaneURL, cluster string, args []string, line kubeargs.Line, namespace string) error {
+	if _, sources := filenameFlags(args, line); len(sources) > 0 {
 		return fmt.Errorf("watching resources given with -f is not supported; name the resources instead")
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -169,22 +173,11 @@ func exitStatus(code int) int {
 	return code
 }
 
-// isStreamingCommand reports whether args use a follow/watch flag and should be
-// streamed rather than run one-shot. -f means --follow only for logs; for every
-// other verb it is --filename.
-func isStreamingCommand(args []string) bool {
-	follow := kubectlVerb(args) == "logs"
-	for _, a := range args {
-		switch a {
-		case "-w", "--watch", "--watch=true", "--watch-only", "--watch-only=true":
-			return true
-		case "-f", "--follow", "--follow=true":
-			if follow {
-				return true
-			}
-		}
-	}
-	return false
+// isStreamingCommand reports whether a line uses a follow/watch flag and should be
+// streamed rather than run one-shot: --watch, --watch-only, or logs --follow.
+// logs -f is --follow; for every other verb it is --filename.
+func isStreamingCommand(line kubeargs.Line) bool {
+	return flagSet(line, "--watch") || flagSet(line, "--watch-only") || (line.Verb() == "logs" && flagSet(line, "--follow"))
 }
 
 // runKubectlEdit handles the kubectl edit command using a local editor workflow.
@@ -201,24 +194,13 @@ func runKubectlEdit(args []string) error {
 	return nil
 }
 
-// flagNamespace returns the namespace kubectl's own -n/--namespace sets, last one winning.
-// Arguments after "--" belong to a container command; the control plane refuses a "--" a
-// flag could take as its value, so the first "--" of a command that runs is a real one.
-func flagNamespace(args []string) string {
+// flagNamespace returns the namespace kubectl's own -n/--namespace sets, last one winning:
+// none after a real "--", which belongs to a container command or names resources.
+func flagNamespace(line kubeargs.Line) string {
 	ns := ""
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "--":
-			return ns
-		case a == "-n" || a == "--namespace":
-			if i+1 < len(args) {
-				ns = args[i+1]
-				i++
-			}
-		case strings.HasPrefix(a, "--namespace="):
-			ns = strings.TrimPrefix(a, "--namespace=")
-		case strings.HasPrefix(a, "-n"):
-			ns = strings.TrimPrefix(a[2:], "=")
+	for _, f := range line.Flags {
+		if f.Name == "--namespace" {
+			ns = f.Value
 		}
 	}
 	return ns
