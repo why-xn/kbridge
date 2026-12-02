@@ -61,7 +61,8 @@ bindings:
     roles: ["<role-name>", ...]
 ```
 
-A command makes one request for each resource it names (see
+A command makes one request for each resource it names and for each object
+of a manifest it sends (see
 [below](#how-a-kubectl-command-maps-to-a-request)), and runs only if **every
 request is allowed by some rule of the user's roles**. A rule matches a
 request when the request's cluster, namespace, and resource each match at
@@ -79,13 +80,15 @@ and `["pod"]` are the same rule; see [Resource names](#resource-names).
 
 ### How a kubectl command maps to a request
 
-kbridge reads the command the way kubectl will run it:
+kbridge reads the command the way kubectl v1.31, the connector's kubectl,
+will run it, with kubectl's own list of commands and of each command's flags
+([Flags](#flags)):
 
 | Part | Derived from |
 |------|--------------|
 | cluster | `--cluster`, else `KBRIDGE_CLUSTER`, else the cluster `kb clusters use` picked |
-| verb | the first word that is not a flag (`get`, `delete`, `rollout`, …). Flags written before it count too: `kb -n team-a get pods` is checked in `team-a` |
-| resources | every resource the command names, and every one it makes kubectl create or read; see the next sections |
+| verb | the first word of the kubectl command (`get`, `delete`, `rollout`, …). Flags written before it count too: `kb -n team-a get pods` is checked in `team-a` |
+| resources | every resource the command names, every one it makes kubectl create or read, and the kind of each object of its manifest; see the next sections |
 | namespace | the last `-n`/`--namespace` before a real `--`; `*` for `-A`/`--all-namespaces`; else `default`. A manifest's objects are each checked in their own namespace ([Manifests](#manifests--f)) |
 
 The denial names the first request that is not allowed, by the resource's
@@ -95,9 +98,10 @@ plural:
 Error: permission denied: get secrets in namespace "team-a" on cluster "prod-us-east" is not allowed for dev@example.com; ask a kbridge admin to extend your role
 ```
 
-A request with no resource (a command with `-f`, `cluster-info`, an unknown
-subcommand) is admitted only by `resources: ["*"]`, and its denial names only
-the verb and namespace: `permission denied: apply in namespace "team-a" …`.
+A request with no resource (`cluster-info`, `auth reconcile` without a
+manifest, a `rollout` or `set` subcommand kbridge does not map) is admitted
+only by `resources: ["*"]`, and its denial names only the verb and namespace:
+`permission denied: cluster-info in namespace "default" …`.
 
 #### Resource names
 
@@ -136,37 +140,72 @@ Every resource a command names is checked, and every one must be allowed:
 | `expose TYPE NAME` | TYPE and services |
 | `autoscale TYPE NAME` | TYPE and horizontalpodautoscalers |
 | `auth can-i …`, `auth whoami` | the subcommand as written (`can-i`, `whoami`): a role that lists resources needs `auth` with `resources: ["*"]`, as `viewer` has, for `kb auth can-i` to work |
+| `auth reconcile -f FILE` | each object of the manifest, as the verb `auth` ([Manifests](#manifests--f)); without a manifest, no resource |
 | `cluster-info` | no resource; `cluster-info dump` in all namespaces, so only a role with `resources: ["*"]` and `namespaces: ["*"]` may run it (`admin` in the default policy) |
-| any command with `-f` | no resource, in each object's namespace |
+| any command with `-f` | each object of the manifest as its own kind, in its own namespace ([Manifests](#manifests--f)), and any resource the command line names too (`expose -f svc.yaml` also needs services) |
 | `rollout` or `set` with another subcommand | no resource |
 
 #### Flags
 
+kbridge reads flags with kubectl v1.31's own tables: the global options and
+each command's own flags, under every spelling kubectl takes (`-n x`, `-nx`,
+`-n=x`, `--namespace=x`, clusters such as `-it`). So a flag works in any
+position kubectl takes it, before or after the verb or the resource, written
+`--flag value` or `--flag=value`.
+
+- **A flag kubectl v1.31 does not have for that command is refused**, for
+  everyone (exit 13), wherever it is written:
+  `unknown flag --frob for kubectl get: kbridge passes on only the flags kubectl v1.31 has; check the spelling with 'kubectl get --help'`.
+  So is a value flag with no value after it (`flag -n needs a value`).
+- **A value flag takes the next word, whatever it is**, as in kubectl:
+  `kb create rolebinding x --clusterrole=view --field-manager -n team-a` gives
+  `--field-manager` the value `-n` and is checked in `default`, the namespace
+  kubectl would use, not in `team-a`.
 - **After a real `--` nothing is a flag**, as in kubectl. Put `-n` before
   `--`: `kb get pod/x -- secret/y -n team-a` is checked, and run, in
-  `default`. A `--` that the flag just before it could take as its value is
-  refused (`flag --sort-by must be written as --sort-by=<value> before --`).
-- **A flag kbridge does not know, before the resource.** kbridge knows
-  kubectl's global options and its common flags (`-o`, `-l`, `-c`, `-v`,
-  `--timeout`, `--sort-by`, `--field-selector`, `--for`, `--replicas`,
-  `--grace-period`, `--all`, `--no-headers`, `--show-labels`, `--watch`,
-  `--force`, and others). A long flag it does not know, written
-  `--flag value` before the resource, may have taken the resource as its
-  value, so the command also needs `resources: ["*"]`. The denial ends
-  `(write flags as --flag=value or put them after the resource)`; do that.
-  Before the verb, such a flag is refused outright:
-  `flag --frob must come after the command or be written as --frob=<value>`.
+  `default`. A `--` that the flag just before it would take as its value is
+  refused (`flag --sort-by must be written as --sort-by=<value> before --`),
+  and so is a `--` before the command
+  (`the command must come before "--": kubectl reads no command after it`).
 
 #### Manifests (`-f`)
 
 `kb` reads `-f` files, directories and URLs on your machine and sends their
-content as `-f -`. When a command reads `-f -`, whatever its verb, kbridge
-parses the manifest and checks every object in it: the objects in a `List`
-and in any object with `items` count one by one, each in its own namespace,
-and an object that names none in the command's namespace. kubectl then
-receives kbridge's own copy of exactly those objects, one YAML document each.
-Comments are not forwarded. A manifest kbridge cannot read one way only is
-refused for everyone (exit 13), with the document and line to fix:
+content as `-f -` (only where kubectl reads `-f` as `--filename`, and never
+the words after `--`; see [cli.md](cli.md#running-commands)). When a command
+reads `-f -`, whatever its verb, kbridge parses the manifest and checks every
+object in it: the objects in a `List` and in any object with `items` count
+one by one. Each object is one request: the command's verb, the object's kind
+as a resource, and its namespace, or the command's namespace when it names
+none. So a role on deployments can `kb apply -f deploy.yaml`, and
+`kb delete -f app.yaml` needs `delete` on every kind in the file.
+
+- **A built-in kind** is the built-in resource, under any of its names:
+  `kind: Deployment` is checked as deployments.
+- **Any other kind** matches a rule that lists its lower-cased kind or that
+  word's plural, alone or with the `apiVersion`'s group: `kind: Widget` of
+  `example.com/v1` is admitted by `widgets`, `widget`, `widgets.example.com`
+  or a pattern such as `widget*`, and not by `widgets.other.io`.
+- **A cluster-scoped built-in kind** (Namespace, ClusterRole, Node, …) is
+  checked in the command's namespace, as `kb get nodes` is, whatever
+  `metadata.namespace` it claims: kubectl ignores it.
+- **An object with no `kind`** is admitted only by `resources: ["*"]`.
+
+kbridge sends all of a manifest or none of it. When the role does not cover
+some objects, nothing is sent, and one denial (exit 12) lists each of them:
+
+```text
+Error: permission denied: the manifest has objects the role of deploy-bot@example.com does not cover on cluster "prod-us-east": apply secrets in namespace "team-a", apply roles in namespace "team-a"; nothing was applied: remove these objects from the manifest, or ask a kbridge admin to extend your role
+```
+
+A resource the command line itself names keeps its own check, and is
+reported first. `kb edit` needs `get` and `apply` on the object's kind.
+
+kubectl then receives kbridge's own copy of exactly the objects that were
+checked, one YAML document each. Comments are not forwarded. A manifest
+kbridge cannot read one way only is refused for everyone (exit 13), with the
+file and line to fix
+(`the manifest in dup.yaml, line 5: the key "name" twice in one mapping; YAML forbids duplicate keys, remove one`):
 
 - content that does not parse to the end, such as JSON documents run together
   without `---`, a document that is not an object, or UTF-16 text;
@@ -190,12 +229,15 @@ No role unblocks these:
 
 | Refused | Why | Instead |
 |---|---|---|
+| a command or flag kubectl v1.31 does not have (`kb gte pods`, `--frob`) | kbridge checks a command only as kubectl reads it, and kubectl would look for a plugin or guess | the spelling the message suggests (`unknown command "gte": did you mean "kb get"?`), or `kubectl <command> --help` |
+| `port-forward` other than through `kb port-forward` | on the one-shot or stream path kubectl would listen on the connector pod | `kb port-forward`, which listens on your machine ([cli.md](cli.md#kb-port-forward-pod-localremote-)) |
 | `--raw`, on any verb | it sends a request to any API path, past the policy | the kubectl command for the object, such as `kb get pods -n <ns>` |
 | `create token` | it returns a service account token, a cluster credential | none: kbridge never hands a user one |
 | the `edit` verb, `apply edit-last-applied`, `--edit` | they start an editor on the connector | `kb edit`, which edits on your machine |
 | `cluster-info dump --output-directory` | it writes files on the connector | leave it out: the dump goes to stdout |
 | connection and file flags (`--kubeconfig`, `--server`, `--from-file`, `-k`, …), `-f` other than `-` on the API, the verbs `cp`, `proxy`, `plugin`, `config`, `kustomize` | they change the connection or read files on the connector | see [security.md](security.md#layer-2--the-connector-what-kubectl-can-actually-do) |
-| anything in a protected namespace, the cluster-wide secrets list, the node proxy | the connector refuses them | see [security.md](security.md#layer-2--the-connector-what-kubectl-can-actually-do) |
+| anything in a protected namespace, a manifest object in one included | the connector reserves it; the control plane refuses it before the policy, so no role is asked about it (`namespace "kbridge" is reserved for the kbridge connector`) | see [security.md](security.md#layer-2--the-connector-what-kubectl-can-actually-do) |
+| the cluster-wide secrets list, the node proxy | the connector refuses them | see [security.md](security.md#layer-2--the-connector-what-kubectl-can-actually-do) |
 
 What this checking does not cover is in
 [security.md](security.md#known-limits).
