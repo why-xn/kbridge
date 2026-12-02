@@ -214,7 +214,8 @@ the cluster's connector is disconnected is recorded as `failed` with the error
 code `-1`), or that the connector did not answer within its timeout plus 5 s,
 is `timeout`. A command
 refused by a rule kbridge applies to everyone (a protected namespace, a
-blocked flag) is `denied`. The CLI table shows time, user, cluster, status, exit code
+blocked flag, a manifest kbridge cannot read one way only) is `denied`, with
+the reason in the error message. The CLI table shows time, user, cluster, status, exit code
 and command; the namespace, duration, client IP and error message are in the
 API response only.
 
