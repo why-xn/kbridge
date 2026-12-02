@@ -169,6 +169,13 @@ const (
 // its namespace; one object the role does not cover refuses the whole manifest.
 func TestManifest_EveryObjectIsChecked(t *testing.T) {
 	const nothing = "nothing was applied: remove these objects from the manifest, or ask a kbridge admin to extend your role"
+	// The refusal says what did not happen in the verb's own words; a read changes nothing.
+	tails := map[string]string{
+		"apply":  nothing,
+		"delete": "; nothing was deleted: remove these objects from the manifest, or ask a kbridge admin to extend your role",
+		"get":    `in namespace "team-a"; remove these objects from the manifest, or ask a kbridge admin to extend your role`,
+		"diff":   `in namespace "team-a"; remove these objects from the manifest, or ask a kbridge admin to extend your role`,
+	}
 	tests := []struct {
 		name, policy, stdin string
 		cmd                 []string
@@ -208,7 +215,7 @@ func TestManifest_EveryObjectIsChecked(t *testing.T) {
 			var got struct{ Error, Kind string }
 			_ = json.Unmarshal(w.Body.Bytes(), &got)
 			if w.Code != http.StatusForbidden || got.Kind != "denied" || !strings.Contains(got.Error, tt.denied) ||
-				!strings.HasSuffix(got.Error, nothing) || f.routed() {
+				!strings.HasSuffix(got.Error, tails[tt.cmd[0]]) || f.routed() {
 				t.Errorf("got %d %s, want 403 denied naming %q and nothing queued", w.Code, w.Body.String(), tt.denied)
 			}
 		})

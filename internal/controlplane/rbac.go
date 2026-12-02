@@ -234,6 +234,18 @@ func manifestDenial(denied []AccessRequest, email string) string {
 		parts = append(parts, fmt.Sprintf("%s %s %s", a.Verb, what, where))
 	}
 	return fmt.Sprintf("permission denied: the manifest has objects the role of %s does not cover on cluster %q: %s; "+
-		"nothing was applied: remove these objects from the manifest, or ask a kbridge admin to extend your role",
-		email, denied[0].Cluster, strings.Join(parts, ", "))
+		"%sremove these objects from the manifest, or ask a kbridge admin to extend your role",
+		email, denied[0].Cluster, strings.Join(parts, ", "), nothingDone(denied[0].Verb))
+}
+
+// nothingDone says, in the verb's words, what the refusal kept from the
+// cluster; a read changed nothing, so it says nothing.
+func nothingDone(verb string) string {
+	switch {
+	case verb == "delete":
+		return "nothing was deleted: "
+	case readOnlyVerbs[verb] || verb == "diff":
+		return ""
+	}
+	return "nothing was applied: "
 }
