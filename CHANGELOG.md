@@ -252,6 +252,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (and is what the users page counts). `kb admin audit --status refused` and
   the console's Refused tab filter them. An interactive session's row shows
   the kubectl line as it ran (`attach -i web -c app`), flags included.
+- **Setup mistakes that are not outages.** A manifest URL `kb apply -f` cannot
+  fetch exits 10 with `reading manifest <url>: ...` instead of blaming the
+  control plane as a retryable 16; `https://` to a control plane that speaks
+  plain http exits 10 and says to use `http://`; a URL that answers with a web
+  page exits 10 with "the control plane URL ... is probably wrong", as a 404
+  does. `kb login` prompts on stderr and creates `~/.kbridge` only when it
+  saves a session, so a login with no terminal and no input leaves nothing.
 - **`-f` is uploaded only where kubectl reads it as `--filename`**, before a
   real `--`: in `kb exec web -- tail -f app.log` the words reach the
   container untouched and no local file is read. `-fFILE`, `-f=FILE` and

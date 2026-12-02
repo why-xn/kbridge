@@ -12,11 +12,17 @@ func TestSaveConfigPermissions(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	initConfig()
-	if err := os.WriteFile(configFile(), []byte("token: x\n"), 0644); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(configDir()); !os.IsNotExist(err) {
+		t.Fatalf("starting kb created %s (%v): only saving a session may", configDir(), err)
 	}
 	viper.Set(ConfigKeyToken, "secret")
 	if err := saveConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(configFile(), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveConfig(); err != nil { // an existing file is fixed too
 		t.Fatal(err)
 	}
 	for path, want := range map[string]os.FileMode{configDir(): 0700, configFile(): 0600} {

@@ -36,6 +36,13 @@ func TestSetupErrorsAreNotRetryable(t *testing.T) {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/wrong/"):
 			http.NotFound(w, r) // what gin answers for a path no route has
+		case strings.HasPrefix(r.URL.Path, "/proxy/"):
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, "<html><body>502 Bad Gateway</body></html>")
+		case strings.HasPrefix(r.URL.Path, "/html/"):
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, "<!doctype html><title>Some site</title>")
 		case strings.HasPrefix(r.URL.Path, "/api/v1/clusters/nope/"):
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"error":"cluster not found","kind":"cluster_unavailable"}`)
@@ -61,6 +68,14 @@ func TestSetupErrorsAreNotRetryable(t *testing.T) {
 			jsonFailure{Kind: "cluster_unavailable"}, `cluster "nope" not found`},
 		{"wrong base path", srv.URL + "/wrong", []string{"get", "pods", "--cluster", "c"}, 10,
 			jsonFailure{Kind: "usage"}, "probably wrong"},
+		{"a web page, not the API", srv.URL + "/html", []string{"get", "pods", "--cluster", "c"}, 10,
+			jsonFailure{Kind: "usage"}, "probably wrong"},
+		{"a proxy's error page is an outage, not a wrong URL", srv.URL + "/proxy", []string{"get", "pods", "--cluster", "c"}, 16,
+			jsonFailure{Kind: "unavailable", Retryable: true}, "502"},
+		{"https to a plain http server", "https://" + strings.TrimPrefix(srv.URL, "http://"), []string{"get", "pods", "--cluster", "c"}, 10,
+			jsonFailure{Kind: "usage"}, "use http://"},
+		{"manifest URL that cannot be fetched", srv.URL, []string{"apply", "-f", "http://127.0.0.1:1/x.yaml", "--cluster", "c"}, 10,
+			jsonFailure{Kind: "usage"}, "reading manifest http://127.0.0.1:1/x.yaml"},
 		{"no scheme", strings.TrimPrefix(srv.URL, "http://"), []string{"get", "pods", "--cluster", "c"}, 10,
 			jsonFailure{Kind: "usage"}, "KBRIDGE_URL"},
 		{"untrusted certificate", tlsSrv.URL, []string{"get", "pods", "--cluster", "c"}, 16,

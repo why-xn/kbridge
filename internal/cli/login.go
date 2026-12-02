@@ -39,7 +39,7 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		return err // a stored URL kb cannot call
 	}
 	if controlPlaneURL == "" {
-		if controlPlaneURL, err = promptControlPlaneURL(reader, os.Stdout); errors.Is(err, io.EOF) {
+		if controlPlaneURL, err = promptControlPlaneURL(reader, os.Stderr); errors.Is(err, io.EOF) {
 			if !stdinIsTerminal() {
 				return errLoginNoTerminal()
 			}
@@ -50,7 +50,7 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		viper.Set(ConfigKeyControlPlaneURL, controlPlaneURL)
 	}
 
-	fmt.Print("Email: ")
+	fmt.Fprint(os.Stderr, "Email: ") // prompts go to stderr, so stdout carries only results
 	email, err := reader.ReadString('\n')
 	if errors.Is(err, io.EOF) && email == "" && !stdinIsTerminal() {
 		return errLoginNoTerminal()
@@ -60,9 +60,9 @@ func runLogin(cmd *cobra.Command, args []string) error {
 	}
 	email = strings.TrimSpace(email)
 
-	fmt.Print("Password: ")
+	fmt.Fprint(os.Stderr, "Password: ")
 	password, err := readPassword(reader, int(os.Stdin.Fd()))
-	fmt.Println()
+	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return fmt.Errorf("reading password: %w", err)
 	}

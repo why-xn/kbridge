@@ -246,8 +246,8 @@ func isManifestFile(p string) bool {
 func fetchManifest(url string) ([]byte, error) {
 	client := http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Get(url)
-	if err != nil {
-		return nil, fmt.Errorf("fetching %s: %w", url, err)
+	if err != nil { // the manifest's server, not the control plane: kb says which
+		return nil, final{&failure{kindUsage, fmt.Sprintf("reading manifest %s: %v", url, errors.Unwrap(err))}}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -255,7 +255,7 @@ func fetchManifest(url string) ([]byte, error) {
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("fetching %s: %w", url, err)
+		return nil, final{&failure{kindUsage, fmt.Sprintf("reading manifest %s: %v", url, err)}}
 	}
 	if len(data) > maxManifestBytes {
 		return nil, fmt.Errorf("fetching %s: larger than 10 MiB", url)

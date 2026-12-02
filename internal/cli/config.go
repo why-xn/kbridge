@@ -56,11 +56,6 @@ func initConfig() {
 	viper.SetConfigFile(configFile())
 	viper.SetConfigType("yaml")
 
-	// Create config directory if it doesn't exist
-	if err := os.MkdirAll(filepath.Dir(configFile()), 0700); err != nil {
-		fmt.Fprintln(os.Stderr, "Error: unable to create config directory:", err)
-	}
-
 	// Read config file if it exists
 	if err := viper.ReadInConfig(); err != nil {
 		// It's okay if the config file doesn't exist yet
@@ -86,6 +81,10 @@ func errNoControlPlaneURL() error {
 func saveConfig() error {
 	if active.FromEnvToken {
 		return errors.New("kb writes no config while the token comes from the environment: pass --cluster <name> or set KBRIDGE_CLUSTER instead")
+	}
+	// Created only here: a kb that saves nothing, as a failed login, leaves no trace.
+	if err := os.MkdirAll(filepath.Dir(configFile()), 0700); err != nil {
+		return fmt.Errorf("creating config directory: %w", err)
 	}
 	if err := viper.WriteConfigAs(configFile()); err != nil {
 		return err

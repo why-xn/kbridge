@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/viper"
@@ -118,16 +119,25 @@ func (c *ControlPlaneClient) send(req *http.Request) (*http.Response, error) {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	resp, err := c.httpClient.Do(req)
+	if err != nil && strings.Contains(err.Error(), "server gave HTTP response to HTTPS client") {
+		return nil, final{&failure{kindUsage, fmt.Sprintf("the control plane at %s answers plain http, not https: use http://%s",
+			currentURL(), strings.TrimPrefix(currentURL(), "https://"))}}
+	}
 	if err != nil {
 		return nil, err
 	}
 	return resp, wrongURL(resp)
 }
 
-// wrongURL is the error for a 404 no kbridge route answered (gin's plain
-// "404 page not found", not a JSON error): the URL's path is not the control
-// plane's. Any other response is left as it was, its body readable again.
+// wrongURL is the error for a web page served as a success, or a 404 no
+// kbridge route answered (gin's plain "404 page not found", not a JSON error):
+// the URL is not the control plane's. A proxy's error page is an outage, left
+// as it was like any other response, its body readable again.
 func wrongURL(resp *http.Response) error {
+	if resp.StatusCode < 300 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		resp.Body.Close()
+		return errWrongURL("it answered with a web page")
+	}
 	if resp.StatusCode != http.StatusNotFound {
 		return nil
 	}
@@ -137,19 +147,19 @@ func wrongURL(resp *http.Response) error {
 	if json.Valid(b) {
 		return nil
 	}
-	return errWrongURL()
+	return errWrongURL("404 page not found")
 }
 
-func errWrongURL() error {
-	return final{&failure{kindUsage, fmt.Sprintf("the control plane URL %s is probably wrong: no kbridge API answered at it (404 page not found); "+
-		"set KBRIDGE_URL or control_plane_url to the control plane's base URL, as in https://kbridge.example.com", currentURL())}}
+func errWrongURL(answer string) error {
+	return final{&failure{kindUsage, fmt.Sprintf("the control plane URL %s is probably wrong: no kbridge API answered at it (%s); "+
+		"set KBRIDGE_URL or control_plane_url to the control plane's base URL, as in https://kbridge.example.com", currentURL(), answer)}}
 }
 
 // clusterNotFound is the control plane's answer for a cluster nobody knows: a
 // mistyped name, so not retryable; 'kb clusters list' shows the names.
 func clusterNotFound(status int, body []byte, cluster string) error {
 	if !json.Valid(body) {
-		return errWrongURL()
+		return errWrongURL("404 page not found")
 	}
 	return final{httpFailure(status, body, fmt.Sprintf("cluster %q not found: run 'kb clusters list' to see the clusters", cluster))}
 }
@@ -496,7 +506,7 @@ var errAdminRequired = &failure{kindDenied, "only the kbridge admin account can 
 // own message when the body has one, else the status and the raw body.
 func serverError(status int, body []byte) error {
 	if status == http.StatusNotFound && !json.Valid(body) {
-		return errWrongURL()
+		return errWrongURL("404 page not found")
 	}
 	var e struct {
 		Error string `json:"error"`
