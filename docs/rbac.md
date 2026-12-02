@@ -243,7 +243,7 @@ No role unblocks these:
 |---|---|---|
 | a command or flag kubectl v1.31 does not have (`kb gte pods`, `--frob`) | kbridge checks a command only as kubectl reads it, and kubectl would look for a plugin or guess | the spelling the message suggests (`unknown command "gte": did you mean "kb get"?`), or `kubectl <command> --help` |
 | `port-forward` other than through `kb port-forward` | on the one-shot or stream path kubectl would listen on the connector pod | `kb port-forward`, which listens on your machine ([cli.md](cli.md#kb-port-forward-pod-localremote-)) |
-| `attach` other than through `kb attach -i` | on the one-shot path it never ends, and every other one-shot command on the cluster waits behind it | `kb attach -i POD`, or `kb logs -f POD` to watch the output ([cli.md](cli.md#kb-args-explicit-kb-kubectl--kb-k-)) |
+| `attach` other than through `kb attach -i` | on the one-shot path it never ends, and every other one-shot command on the cluster waits behind it | `kb attach -i POD`, or `kb logs -f POD` to watch the output ([cli.md](cli.md#running-commands)) |
 | `--raw`, on any verb | it sends a request to any API path, past the policy | the kubectl command for the object, such as `kb get pods -n <ns>` |
 | `create token` | it returns a service account token, a cluster credential | none: kbridge never hands a user one |
 | the `edit` verb, `apply edit-last-applied`, `--edit` | they start an editor on the connector | `kb edit`, which edits on your machine |

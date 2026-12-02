@@ -192,7 +192,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   commands on that cluster for 5 minutes. A process the command started in a
   container still keeps running. A connector before v0.4.0 ignores the cancel
   and still runs one at a time. See
-  [docs/cli.md](docs/cli.md#kb-args-explicit-kb-kubectl--kb-k-).
+  [docs/cli.md](docs/cli.md#running-commands).
 - **Setup mistakes are not reported as outages.** The control plane URL
   (`KBRIDGE_URL`, the config file, the `kb login` prompt) loses trailing
   slashes, and one without `http://` or `https://` is a usage error (exit 10)
@@ -227,7 +227,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that cluster for 5 minutes. The control plane refuses `attach` on `/exec`
   and `/stream` (exit 13, with `kb logs -f POD` to watch the output), and
   `/exec/attach` takes `verb=attach`. See
-  [docs/cli.md](docs/cli.md#kb-args-explicit-kb-kubectl--kb-k-).
+  [docs/cli.md](docs/cli.md#running-commands).
 - **`-f` is uploaded only where kubectl reads it as `--filename`**, before a
   real `--`: in `kb exec web -- tail -f app.log` the words reach the
   container untouched and no local file is read. `-fFILE`, `-f=FILE` and

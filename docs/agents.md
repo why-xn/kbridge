@@ -283,7 +283,7 @@ Other messages you will see:
   with `kb exec -i`. Killing `kb` stops its command on the connector, but not
   a process that command started in a container: `kb exec web -- sleep 600`
   leaves `sleep` running after a timeout or a kill. See
-  [cli.md](cli.md#kb-args-explicit-kb-kubectl--kb-k-).
+  [cli.md](cli.md#running-commands).
 
 ### No terminal
 
