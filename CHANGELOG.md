@@ -52,7 +52,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Tokens screen creates and revokes connector tokens. A new token is shown once.
   The token dialog opens as soon as the token is created and stays until the
   admin closes it, also when the list fails to reload or the session ends. A
-  user token expiring within 7 days is flagged.
+  user token expiring within 7 days is flagged. A cluster waiting for its
+  connector, and the token dialog, show the namespace, Secret and
+  `helm install … --set controlPlane.existingSecret` commands to copy; for a
+  cluster that already had a token the dialog shows how to replace it. A
+  cluster disconnected by a revoked token says `token revoked`. Tables drop
+  columns on narrow windows, Rotate warns when it ends a token still in its
+  grace, and a token typed as the password is never sent.
   A new **Roles** screen shows each role in the loaded policy, from the new
   `GET /api/v1/admin/policy`. See [docs/console.md](docs/console.md).
 - **`stderr` in the one-shot response.** `POST /api/v1/clusters/{name}/exec`
@@ -140,7 +146,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `kb apply -f deploy.yaml`, which used to need `resources: ["*"]`. If one
   object is not covered, nothing is applied: one denial (exit 12) names each
   such object and ends `nothing was applied: remove these objects from the
-  manifest, or ask a kbridge admin to extend your role`. A custom kind matches
+  manifest, or ask a kbridge admin to extend your role` (`nothing was
+  deleted` for `delete`, only the advice for a read). A custom kind matches
   a rule that lists its lower-cased kind or plural, with or without the
   group; a cluster-scoped kind is checked in the command's namespace, as
   `get nodes` is. `kb edit` needs `get` and `apply` on the kind. See
@@ -169,10 +176,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   container command too.
 - **Interactive `kb exec` reads `-n` and `-c` as kubectl does**, before or
   after the verb (`kb -n team exec -it web -- sh`, `-itn team`). A flag the
-  interactive path does not carry is a usage error (exit 10) instead of being
-  dropped.
+  interactive path does not carry, or a missing command after `--`, is a
+  usage error (exit 10) with the form it runs, instead of being dropped or
+  sent as a raw 400.
 - **Control characters are escaped** as `\xNN` in every error message `kb`
   prints and in `kb admin audit` cells (tab and newline too there).
+- **The control plane reads its config file strictly**: an unknown or
+  misspelt key stops it at start, naming the key and its line, instead of
+  being dropped. It also refuses `database.driver` other than `sqlite`, an
+  empty `database.path`, a negative `streams.max_concurrent` or
+  `audit.retention_days`, a non-positive `audit.cleanup_interval`, and an
+  `auth.refresh_token_expiry` shorter than `auth.access_token_expiry`; a
+  database it cannot open names the path. The connector refuses a
+  `control_plane.url` that is not `host:port`. See
+  [docs/configuration.md](docs/configuration.md).
+- **The control plane chart refuses `replicaCount` above 1** (SQLite allows
+  one writer; two replicas split the connectors and failed commands at
+  random), and **keeps the data volume on `helm uninstall`**
+  (`helm.sh/resource-policy: keep`). See
+  [docs/operations.md](docs/operations.md#uninstall).
+- **The seeded admin and the last active admin cannot be deleted or
+  disabled**: `409` with what to do instead. Either used to lock every admin
+  out.
+- **Emails are stored lower-cased and compared ignoring case**, at sign-in,
+  user creation and in policy `bindings` subjects; a second account that
+  differs only by case is refused. The audit `user` and `namespace` filters
+  ignore case. A malformed email or an all-space password is a `400` with
+  the rule, and a new cluster name must be a DNS label.
+- **Clearer refusals**: an admin call by anyone else says
+  `only the kbridge admin account can do this: sign in as it (auth.admin_email) with its password`;
+  a wrong current password on change-password is `401` `unauthenticated`
+  `the current password is wrong: nothing was changed`; `GET
+  /api/v1/admin/clusters` adds `token_revoked`; a 0.3.1 agent that dials the
+  control plane is logged with what to do.
 - **The raw `edit` verb, `apply edit-last-applied` and `--edit` are
   refused** with a pointer to `kb edit`, which is unchanged. `--edit=false`
   is still accepted.
@@ -256,6 +292,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     quote the connector's own kubectl arguments (`--server`, the per-command
     `--token`). kbridge refuses the command, and the connector removes those
     arguments from kubectl's stderr.
+  - A session JWT kept passing kbridge's check until it expired: a deleted
+    or disabled user ran commands for up to an hour, and after a database
+    restore an admin token for an account that no longer existed still
+    reached the admin API. Every session request now reads its account, and
+    a refresh for a disabled account is refused. Sessions and streams
+    already open end on their own.
+  - Responses that carry a session or a token could be cached. Every
+    `/auth/*` and `/api/v1/*` response is now `Cache-Control: no-store`.
   - The object a `--from` value names (`set env`, `create job`) is checked.
   - `get --raw`, any verb's `--raw`, reached any API path whatever the
     namespace, and `create token` returned a service account token, a
@@ -303,7 +347,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The `--` words, `--raw`, `create token`, `cluster-info dump`, flags before
   the verb, the namespace a value flag moved, `port-forward` on the one-shot
   path, manifest kinds that were not checked, `auth reconcile`, raw control
-  characters in `kb admin audit`, stdin manifests the two parsers read
+  characters in `kb admin audit`, sessions that outlived their account,
+  stdin manifests the two parsers read
   differently (`items`, duplicate keys, run-together JSON), stdin manifests
   on other verbs, and stdin without `-f -` on the five manifest verbs affect
   v0.3.0-alpha.1 and v0.3.1-alpha.1 as well, and in each the cluster's own
@@ -428,6 +473,14 @@ connector is installed.
   stderr on one-shot commands, warnings and kubectl's own errors such as
   `Error from server (NotFound)` included, only the exit code: the control
   plane now sends stderr in a field the 0.3.1 `kb` does not read.
+- **Saved values and config files are checked harder.** An unknown key in
+  `control-plane.yaml`, or `replicaCount` above 1 in the control plane
+  chart's values, now fails the start or the `helm upgrade`: remove the key,
+  or set `replicaCount: 1`. The chart's own rendered config uses only known
+  keys.
+- **`helm uninstall kbridge-control-plane` keeps the data volume** now; to
+  drop the data, delete the PVC `kbridge-control-plane-data`
+  ([docs/operations.md](docs/operations.md#uninstall)).
 
 #### Rolling back to 0.3.1-alpha.1
 
