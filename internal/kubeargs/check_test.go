@@ -11,15 +11,16 @@ import (
 )
 
 const (
-	connMsg = "flag %s is not allowed: kbridge manages the cluster connection"
-	fileMsg = "flag %s is not allowed: the connector does not read local files; build the object locally with 'kubectl create ... --dry-run=client -o yaml' and send it with 'kb apply -f -'"
-	outMsg  = "flag %s %s is not allowed: the connector does not read local files; write the template inline with -o %s='...'"
-	fMsg    = `-f only accepts "-" on the connector: the kb CLI uploads local files and URLs`
-	verbMsg = "kubectl %s is not supported through kbridge"
-	termMsg = "flag %s must be written as %s=<value> before --"
-	leadMsg = "flag %s must come after the command or be written as %s=<value>"
-	rawMsg  = "flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'"
-	tokMsg  = "kubectl create token is not supported through kbridge: it returns a service account token, a cluster credential, and kbridge never hands a user one"
+	connMsg   = "flag %s is not allowed: kbridge manages the cluster connection"
+	fileMsg   = "flag %s is not allowed: the connector does not read local files; build the object locally with 'kubectl create ... --dry-run=client -o yaml' and send it with 'kb apply -f -'"
+	outMsg    = "flag %s %s is not allowed: the connector does not read local files; write the template inline with -o %s='...'"
+	fMsg      = `-f only accepts "-" on the connector: the kb CLI uploads local files and URLs`
+	verbMsg   = "kubectl %s is not supported through kbridge"
+	termMsg   = "flag %s must be written as %s=<value> before --"
+	leadMsg   = "flag %s must come after the command or be written as %s=<value>"
+	rawMsg    = "flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'"
+	outDirMsg = "flag --output-directory is not allowed: the connector does not write local files; without it cluster-info dump prints to stdout"
+	tokMsg    = "kubectl create token is not supported through kbridge: it returns a service account token, a cluster credential, and kbridge never hands a user one"
 )
 
 func sprintf(f string, a ...any) string { return fmt.Sprintf(f, a...) }
@@ -87,6 +88,9 @@ func TestCheck(t *testing.T) {
 		{"create -n dev token default", tokMsg},
 		{"create --field-manager x token default", tokMsg},
 		{"create --dry-run=client token default", tokMsg},
+		{"cluster-info dump --output-directory=/tmp/x", outDirMsg},
+		{"cluster-info dump --output-directory /tmp/x", outDirMsg},
+		{"cluster-info --output-directory /tmp/x dump", outDirMsg},
 	}
 	for _, tc := range refused {
 		err := Check(strings.Fields(tc.args))
@@ -267,6 +271,7 @@ func TestTakesValue(t *testing.T) {
 		{"-l", true},
 		{"-c", true},
 		{"-L", true},
+		{"-v", true},
 		{"-f", true},
 		{"-s", true},
 		{"-itn", true},      // cluster ending in a value letter

@@ -31,7 +31,7 @@ var boolFlags = map[string][]string{
 		"--keep-startup", "--replace", "--same-node", "--share-processes"},
 }
 
-var shortValueFlags = map[byte]bool{'n': true, 'o': true, 'l': true, 'c': true, 'L': true}
+var shortValueFlags = map[byte]bool{'n': true, 'o': true, 'l': true, 'c': true, 'L': true, 'v': true} // -v is --v, the log level
 
 // globalValueFlags and globalBoolFlags are kubectl's global options at v1.31.0 (`kubectl options`).
 // Before the verb, cobra lets any other --flag written without "=" take the next token, which hides the verb.
@@ -225,6 +225,9 @@ func checkLongFlag(tok, next string) error {
 		return fileErr(name)
 	case name == "--filename":
 		return checkFilename(val)
+	case name == "--output-directory":
+		return fmt.Errorf("flag --output-directory is not allowed: the connector does not write local files; " +
+			"without it cluster-info dump prints to stdout")
 	case name == "--raw":
 		return fmt.Errorf("flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; " +
 			"use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'")
