@@ -8,18 +8,18 @@ cluster credential, and you do not need one.
   `kb` needs: never run `kb login`, and never print, log or pass the token on.
 - Use kubectl syntax: `kb get pods -n team-a`, `kb logs deploy/api -n team-a`.
   Short names work (`po`, `deploy`, `svc`). Put `-n` before `--`: after it
-  nothing is a flag. Write flags as `--flag=value`.
+  nothing is a flag. Only kubectl v1.31's own commands and flags are taken.
+- Warnings and errors are on stderr, so `-o json` output parses; streams
+  (`logs -f`, `get -w`) mix both on stdout.
 - Name the cluster on every command with `--cluster <name>`, or set
   `KBRIDGE_CLUSTER`. `kb clusters list` shows the names.
 - Set `KBRIDGE_ERROR_FORMAT=json`, so that when kbridge stops a command you
   get one JSON object as the last line of stderr (warning lines may come
   before it): `{"error":{"kind":"denied","message":"...","retryable":false}}`
 
-Before you act, find out what you may do:
-
-- `kb whoami -o json`: your roles, and the clusters and namespaces they allow.
-- `kb auth can-i <verb> <resource> -n <namespace> --cluster <name>`: whether
-  the cluster allows one action (`yes`, or `no` with exit code 1).
+Before you act, find out what you may do: `kb whoami -o json` shows your
+roles and the clusters and namespaces they allow; `kb auth can-i <verb>
+<resource> -n <namespace> --cluster <name>` answers `yes`, or `no` (exit 1).
 
 What the exit code means:
 
@@ -38,18 +38,18 @@ What the exit code means:
 Read `kind`, not the message text. Under `kb exec` the remote command can
 exit 10 to 16 itself: trust the JSON error there.
 
-Refused for everyone: `--raw` (use the kubectl command for the object),
-`create token`, `apply edit-last-applied` and `--edit` (use `kb apply -f -`),
+Refused for everyone: a mistyped command or flag (use the spelling the
+message suggests), `--raw`, `create token`, `--edit` (use `kb apply -f -`),
 and a manifest with a duplicate key or a YAML tag (fix the line it names).
+Each object of a manifest is checked as its own kind; one your role does not
+cover refuses the whole manifest (exit 12, nothing applied).
 
 Know these limits:
 
 - In your first minute the cluster may answer `Error from server (Forbidden)`
-  with exit code 1 while it sets up your access: wait a minute, try once more,
-  and if it stays, tell the human.
-- On streams (`kb logs -f`, `kb exec -i`, `kb port-forward`) a refusal can look
-  like an ordinary failure: exit code 1 and `Error from server (Forbidden)`
-  with no JSON error. Treat a Forbidden there like `refused`.
+  with exit code 1 while it sets up your access: wait, try once more, and if
+  it stays, tell the human. On streams such a Forbidden can be a refusal:
+  treat it like `refused`.
 - A command that times out or is refused returns no partial output.
   `KBRIDGE_TIMEOUT` bounds one-shot commands only: run anything slow with
   `kb exec -i <pod> -- <command>`. `kb edit` needs a terminal.

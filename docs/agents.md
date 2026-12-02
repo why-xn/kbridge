@@ -163,7 +163,11 @@ kb auth can-i delete pods -n team-a --cluster staging
 cluster's RBAC only; the kbridge policy can still refuse the command.
 
 `kb clusters list`, `kb status`, `kb whoami`, and the `kb admin` list commands
-take `-o json`. kubectl commands take kubectl's own `-o json`.
+take `-o json`. kubectl commands take kubectl's own `-o json`. On a one-shot
+command stdout holds only kubectl's stdout; its warnings and errors
+(`No resources found`, a deprecation warning, `Error from server`) are on
+stderr, so `kb get pods -n team-a -o json | jq` parses. On a stream
+(`logs -f`, `get -w`) the two arrive mixed on stdout.
 
 ## When kbridge stops a command
 
@@ -175,8 +179,8 @@ remote command's under `kb exec`.
 |---|---|---|---|
 | 10 | `usage` | `kb` itself was called wrong, a setting is missing or invalid, or a step on its own machine failed (an editor that fails, a manifest file that cannot be read) | fix the command or the setting; do not retry it unchanged |
 | 11 | `unauthenticated` | no token, or the token is wrong, expired or revoked | stop; a person must give it a new token |
-| 12 | `denied` | the kbridge policy does not allow a resource or namespace the command names | do not retry; report the message to a person |
-| 13 | `refused` | a rule kbridge applies to everyone: a protected namespace, a blocked flag or verb, a manifest kbridge cannot read one way only | do not retry; no role change unblocks it. Fix what the message names (a manifest line, a flag) or report it |
+| 12 | `denied` | the kbridge policy does not allow a resource or namespace the command names, or an object of its manifest | do not retry; report the message to a person, or remove the objects it lists from the manifest |
+| 13 | `refused` | a rule kbridge applies to everyone: a command or flag kubectl v1.31 does not have, a protected namespace, a blocked flag or verb, a manifest kbridge cannot read one way only | do not retry unchanged; no role change unblocks it. Fix what the message names (a spelling, a manifest line, a flag) or report it |
 | 14 | `cluster_unavailable` | the cluster is unknown, or its connector is not connected | retry later, or check the cluster name |
 | 15 | `timeout` | the command ran out of time | retry, or raise `KBRIDGE_TIMEOUT` |
 | 16 | `unavailable` | the control plane cannot be reached or failed | retry later |
@@ -206,13 +210,19 @@ Without the variable the same failure is one `Error: <message>` line; the exit
 codes are the same either way. Read `kind`, never the message text: the
 messages are written for people and may change.
 
-Three things an AI agent tends to type are refused for everyone, whatever
-its role: `--raw` (name the object with a kubectl command instead),
-`create token` (kbridge never hands out a cluster credential), and the
-`edit` verb, `apply edit-last-applied` and `--edit` (use `kb apply -f -`).
-Write `-n` before `--`, since after it nothing is a flag, and write a flag
-kbridge does not know as `--flag=value`. [rbac.md](rbac.md#refused-for-everyone)
-has the full list.
+Some things an AI agent tends to type are refused for everyone, whatever
+its role: a mistyped command or a flag kubectl v1.31 does not have (the
+message suggests the spelling), `--raw` (name the object with a kubectl
+command instead), `create token` (kbridge never hands out a cluster
+credential), the `edit` verb, `apply edit-last-applied` and `--edit` (use
+`kb apply -f -`), and `port-forward` other than as `kb port-forward`. Write
+`-n` before `--`, since after it nothing is a flag.
+[rbac.md](rbac.md#refused-for-everyone) has the full list.
+
+A manifest is checked object by object, each as its own kind: a role on
+deployments can apply a Deployment, and a manifest with one object the role
+does not cover is refused whole (exit 12), naming each such object; nothing
+is applied.
 
 Other messages you will see:
 
@@ -220,7 +230,9 @@ Other messages you will see:
 {"error":{"kind":"refused","message":"namespace \"kbridge\" is reserved for the kbridge connector","retryable":false}}
 {"error":{"kind":"refused","message":"flag --kubeconfig is not allowed: kbridge manages the cluster connection","retryable":false}}
 {"error":{"kind":"refused","message":"flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'","retryable":false}}
-{"error":{"kind":"refused","message":"the manifest on stdin, document 1: line 7: the key \"namespace\" twice in one mapping; YAML forbids duplicate keys, remove one","retryable":false}}
+{"error":{"kind":"refused","message":"the manifest in dup.yaml, line 5: the key \"name\" twice in one mapping; YAML forbids duplicate keys, remove one","retryable":false}}
+{"error":{"kind":"refused","message":"unknown flag --frob for kubectl get: kbridge passes on only the flags kubectl v1.31 has; check the spelling with 'kubectl get --help'","retryable":false}}
+{"error":{"kind":"denied","message":"permission denied: the manifest has objects the role of deploy-bot@example.com does not cover on cluster \"staging\": apply secrets in namespace \"team-a\"; nothing was applied: remove these objects from the manifest, or ask a kbridge admin to extend your role","retryable":false}}
 {"error":{"kind":"cluster_unavailable","message":"cluster \"nope\" not found","retryable":true}}
 {"error":{"kind":"timeout","message":"command execution timed out","retryable":true}}
 {"error":{"kind":"unauthenticated","message":"the token from the environment was refused: invalid or expired token; set a new user token in KBRIDGE_TOKEN","retryable":false}}
@@ -232,10 +244,11 @@ Other messages you will see:
   `kb get -w`, `kb exec -i`/`-it`, `kb port-forward`), a refusal or timeout
   that happens in the connector looks like the command's own failure:
   kubectl's exit code and message, no JSON error. For example
-  `kb logs -f -n kbridge deploy/x` prints
-  `Error from server (Forbidden): namespace "kbridge" is reserved for the kbridge connector ...`
+  `kb get secrets -A -w` prints
+  `Error from server (Forbidden): reading secrets across all namespaces is not allowed through kbridge (get secrets)`
   and exits 1. Failures the control plane sees itself (not signed in, policy
-  denial, cluster unavailable) are classified on streams too.
+  denial, a protected namespace, cluster unavailable) are classified on
+  streams too.
 - **Exit codes 10 to 16 can collide** with a remote command's own exit code
   under `kb exec`: `kb exec web -- sh -c 'exit 12'` exits 12. Use the JSON
   error as the signal there.
@@ -292,8 +305,8 @@ password, or create tokens.
   kbridge exists so that it never holds one.
 - Retry a `denied` or `refused` command, or try variations of it to get
   around the refusal. Report the message to a person instead. Doing what the
-  message itself says (write the flag as `--flag=value`, fix the manifest at
-  the line it names) is a correction, not a retry.
+  message itself says (fix the spelling it suggests, fix the manifest at the
+  line it names, remove the objects it lists) is a correction, not a retry.
 - Loop on `unauthenticated`: a person must act.
 - Put its token on a command line, in a file others can read, or in its
   output.
