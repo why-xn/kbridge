@@ -635,13 +635,9 @@ namespace the namespace. A guardrail on `resources: ["namespaces"]` and
 A `require-approval` guardrail is satisfied only by an **approved, unexpired
 grant**: a time-boxed permission one person requests and another approves.
 
-```
-kb request  ──▶  pending  ──▶  kb admin grants approve  ──▶  approved
-                                                                │
-                                              expires on its own │ or kb admin grants revoke
-                                                                ▼
-                                                          no longer admits
-```
+`kb request` creates a pending grant, `kb admin grants approve` approves it, and
+it stops admitting commands when it expires on its own or is revoked with
+`kb admin grants revoke`.
 
 ### Asking for access
 

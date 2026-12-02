@@ -14,7 +14,7 @@ control plane sits between them, deciding what may run and recording what did.
 flowchart LR
     CLI["kb CLI<br/>no cluster credentials"]
     CP["Control plane<br/>auth · policy · routing · audit"]
-    DB[("SQLite<br/>users, grants, audit")]
+    DB[("SQLite<br/>users, tokens, audit")]
     A1["connector<br/>cluster A"]
     A2["connector<br/>cluster B"]
     K1["kube-apiserver A"]
@@ -70,7 +70,6 @@ sequenceDiagram
     participant U as kb CLI
     participant H as HTTP server
     participant P as policy engine
-    participant G as grant service
     participant Q as command queue
     participant A as connector
     participant K as kubectl
@@ -78,19 +77,11 @@ sequenceDiagram
     U->>H: POST /clusters/{name}/exec
     H->>H: JWT middleware → claims
     H->>H: connector connected?
-    H->>P: evaluate(subject, parsed request, reason)
+    H->>P: evaluate(subject, parsed request)
     alt role rules deny
         P-->>H: denied
         H->>H: audit "denied"
         H-->>U: 403
-    else guardrail refuses
-        P-->>H: blocked / reason-required / approval-required
-        opt approval-required
-            H->>G: active grant covering this?
-            G-->>H: grant or nothing
-        end
-        H->>H: audit "blocked"
-        H-->>U: 403 + how to proceed
     else allowed
         P-->>H: allowed
         H->>Q: enqueue(connectorID, command)
@@ -105,7 +96,9 @@ sequenceDiagram
 ```
 
 The CLI exits with the remote kubectl's exit code, so scripts behave as they
-would locally.
+would locally. In the next release, a command the role rules allow can still be
+refused by a guardrail (`403`, audit `blocked`) or admitted by an approved grant;
+see [Authorization pipeline](#authorization-pipeline).
 
 **Dispatch detail.** `kb` is kubectl-by-default: any first argument that is not a
 management command is treated as kubectl, so `kb get pods` works with no
@@ -166,8 +159,8 @@ over in-memory pipes rather than needing a live cluster.
 
 ## Authorization pipeline
 
-> **Not yet released.** The guardrail, reason and approval branches below ship
-> in the next release; v0.4.0-alpha.1 stops after the role rules.
+> **Not yet released.** Guardrails, reasons and approvals ship in the next
+> release; v0.4.0-alpha.1 stops after the role rules, as the diagram shows.
 
 Every path funnels through one function, `authorizeExec`. There is no second
 authorization route to keep in sync, which is deliberate: a new command path
@@ -180,16 +173,13 @@ flowchart TD
     CHK -->|yes| PARSE["one request per resource<br/>and manifest object"]
     PARSE --> RBAC{"role rules grant<br/>every request?"}
     RBAC -->|no| D1["403 denied<br/>audit: denied"]
-    RBAC -->|yes| GR{"first matching guardrail,<br/>for each request"}
-    GR -->|none| OK["run it"]
-    GR -->|deny| D2["403 blocked<br/>audit: blocked"]
-    GR -->|require-reason| RE{"reason supplied,<br/>8+ chars?"}
-    RE -->|yes| OK
-    RE -->|no| D3["403 + retry hint<br/>audit: blocked"]
-    GR -->|require-approval| AP{"active grant<br/>covers it?"}
-    AP -->|yes| OK
-    AP -->|no| D4["403 + how to request<br/>audit: blocked"]
+    RBAC -->|yes| OK["run it"]
 ```
+
+In the next release, a command the role rules allow then meets the first
+matching guardrail, checked for each request: `deny` refuses it (`403`, audit
+`blocked`), `require-reason` runs it only with a reason of 8 or more characters,
+and `require-approval` runs it only when an active grant covers it.
 
 Three things worth noting about the ordering:
 
@@ -216,20 +206,9 @@ enforcement.
 > **Not yet released.** Not in v0.4.0-alpha.1. It ships in the next release.
 
 A `require-approval` guardrail is satisfied only by a grant someone else
-approved.
-
-```mermaid
-stateDiagram-v2
-    [*] --> pending: kb request
-    pending --> approved: admin approves<br/>(clock starts here)
-    pending --> denied: admin denies
-    pending --> revoked: revoked early
-    approved --> revoked: revoked early
-    approved --> expired: window elapses
-    denied --> [*]
-    revoked --> [*]
-    expired --> [*]
-```
+approved. `kb request` creates a pending grant; an admin approves it (the clock
+starts there) or denies it; either a pending or an approved grant can be revoked
+early, and an approved one expires when its window elapses.
 
 Two design choices shape this:
 
