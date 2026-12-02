@@ -10,8 +10,16 @@ and nothing written to disk. When kbridge stops a command, the exit code and
 an optional JSON error say why, so the AI agent knows what to do next without
 reading prose.
 
-This page is for the admin who sets it up. The short version for the AI agent
-itself is [Give these instructions to your AI agent](#give-these-instructions-to-your-ai-agent).
+This page is for the admin who sets it up, then for the AI agent's owner. The
+short version for the AI agent itself is
+[Give these instructions to your AI agent](#give-these-instructions-to-your-ai-agent).
+
+1. [Create the account](#create-the-account) and give it a role.
+2. [Hand over two variables](#hand-over-two-variables).
+3. Give the AI agent the [instruction file](#give-these-instructions-to-your-ai-agent).
+
+The rest of the page says how the AI agent picks a cluster, finds out what
+it may do, and reads a refusal.
 
 ## Create the account
 
@@ -37,11 +45,12 @@ kb admin users create --email deploy-bot@example.com --name "Deploy bot" --token
 ```
 
 The token is shown once. It expires after 30 days; set 1 to 365 with
-`--expires-in-days`. A token user has no password, and a password user cannot
-be given a token: to change how an account signs in, delete it in the
-console's **Users** screen (**Delete**) or with
-`DELETE /api/v1/admin/users/{id}` (there is no `kb` command for it), and
-create it again.
+`--expires-in-days`.
+
+A token user has no password, and a password user cannot be given a token.
+To change how an account signs in, delete it and create it again. Delete it in
+the console's **Users** screen (**Delete**) or with
+`DELETE /api/v1/admin/users/{id}`; there is no `kb` command for it.
 
 ### In the console
 
@@ -54,28 +63,28 @@ before you close it.
 ### Give it a role
 
 Until a binding names it, the account holds the policy's `default` role
-(`viewer` in the default policy: read-only). Give it the roles it needs the
-same way as for a person; see [Onboard a user](admin.md#onboard-a-user),
-step 2. Give it only what its task needs. A role may list resources by any of
-kubectl's names (`deploy`, `deployments`), and the AI agent may type any of
-them; see [Resource names](rbac.md#resource-names). Any role with a rule on
-a cluster admits `kb version`, `api-resources`, `api-versions`, `explain`,
+(`viewer` in the default policy: read-only). Give it the roles it needs, and
+only what its task needs, the same way as for a person: see
+[Onboard a user](admin.md#onboard-a-user), step 2. The AI agent may type any
+of kubectl's names for a resource, whichever the role lists
+([Resource names](rbac.md#resource-names)). Any role with a rule on a
+cluster admits `kb version`, `api-resources`, `api-versions`, `explain`,
 `auth can-i` and `auth whoami` there.
 
 **Access starts within a minute.** The connector binds a new user, and
 applies a policy change, on its next sync (`sync.interval` in the cluster
-connector's chart, 60 s by default). Until then the cluster refuses the account's
+connector's chart, 60 s by default). `kb admin rbac status` shows `in sync`
+once the bindings are there. Until then the cluster refuses the account's
 requests, even reads, with kubectl's own error and exit code 1:
 
 ```text
 Error from server (Forbidden): pods is forbidden: User "kbridge:deploy-bot@example.com" cannot list resource "pods" in API group "" in the namespace "default"
 ```
 
-`kb admin rbac status` shows `in sync` once the bindings are there. The AI
-agent cannot tell this Forbidden from a lasting one by its message, and does
-not know how old its account is, so the instruction file says: on a Forbidden
-from the cluster (exit 1, no JSON error), wait 30 s and retry once; if it is
-still Forbidden, it is permanent (the cluster's own RBAC, the role's
+The AI agent cannot tell this Forbidden from a lasting one by its message, and
+does not know how old its account is. So the instruction file says: on a
+Forbidden from the cluster (exit 1, no JSON error), wait 30 s and retry once.
+If it is still Forbidden, it is permanent (the cluster's own RBAC, the role's
 [`clusterAccess`](rbac.md#cluster-bindings-clusteraccess)): stop and report it.
 
 ## Hand over two variables
@@ -120,17 +129,20 @@ kb get pods -n team-a --cluster staging
 KBRIDGE_CLUSTER=staging kb get pods -n team-a
 ```
 
-`--cluster` wins over `KBRIDGE_CLUSTER`. It can go anywhere before a `--`;
-after it the words belong to the remote command, so
-`kb exec web -- tool --cluster x` passes `--cluster x` to `tool`. Because
-nothing is shared on disk, several AI agents, or one AI agent on several tasks,
-can run `kb` at the same time against different clusters. When a task names
-no cluster, the AI agent runs `kb clusters list -o json`: if exactly one
-cluster is `connected` it uses that one and says so in its report; otherwise
-it stops and reports the names. A `disconnected` cluster cannot be used: every
-command on it exits 14. `kb clusters use` writes the config file, so with a
-token it is refused and tells you to use `--cluster` instead. When `--cluster`
-is given twice, the last one wins.
+- **When a task names no cluster**, the AI agent runs
+  `kb clusters list -o json`. If exactly one cluster is `connected`, it uses
+  that one and says so in its report; otherwise it stops and reports the
+  names. A `disconnected` cluster cannot be used: every command on it exits 14.
+- **Precedence:** `--cluster` wins over `KBRIDGE_CLUSTER`. When `--cluster` is
+  given twice, the last one wins.
+- **Position:** `--cluster` can go anywhere before a `--`; after it the words
+  belong to the remote command, so `kb exec web -- tool --cluster x` passes
+  `--cluster x` to `tool`.
+- **Parallel runs:** nothing is shared on disk, so several AI agents, or one
+  AI agent on several tasks, can run `kb` at the same time against different
+  clusters.
+- **`kb clusters use`** writes the config file, so with a token it is refused
+  and tells you to use `--cluster` instead.
 
 ## Find out what it may do
 
@@ -170,25 +182,25 @@ kb whoami -o json
 
 `access` is a summary of the kbridge policy: `read-write` means some rule
 there may write, not that every resource may be written, and the namespaces
-of several roles on one cluster are merged. `kb auth can-i` answers for the
-cluster's own RBAC only, and kbridge can still refuse the command (exit 12).
-A command must pass both. When in doubt, run it once: a refusal changes
-nothing and is recorded. To ask the cluster:
+of several roles on one cluster are merged.
+
+To ask the cluster's own RBAC, use `kb auth can-i`. It prints `no` and exits 1
+when the answer is no:
 
 ```bash
 kb auth can-i delete pods -n team-a --cluster staging
 # yes
 ```
 
-`kb auth can-i` prints `no` and exits 1 when the answer is no. It checks the
-cluster's RBAC only; the kbridge policy can still refuse the command.
+A command must pass both: a `yes` from the cluster does not stop the kbridge
+policy refusing the command (exit 12). When in doubt, run it once: a refusal
+changes nothing and is recorded.
 
 `kb clusters list`, `kb status`, `kb whoami`, and the `kb admin` list commands
-take `-o json`. kubectl commands take kubectl's own `-o json`. On a one-shot
-command stdout holds only kubectl's stdout; its warnings and errors
-(`No resources found`, a deprecation warning, `Error from server`) are on
-stderr, so `kb get pods -n team-a -o json | jq` parses. On a stream
-(`logs -f`, `get -w`) the two arrive mixed on stdout.
+take `-o json`; kubectl commands take kubectl's own. On an ordinary command
+kubectl's warnings and errors (`No resources found`, a deprecation warning,
+`Error from server`) are on stderr, so `kb get pods -n team-a -o json | jq`
+parses. On a stream (`logs -f`, `get -w`) the two arrive mixed on stdout.
 
 ## When kbridge stops a command
 
@@ -231,19 +243,20 @@ Without the variable the same failure is one `Error: <message>` line; the exit
 codes are the same either way. Read `kind`, never the message text: the
 messages are written for people and may change.
 
-Some things an AI agent tends to type are refused for everyone, whatever
-its role: a mistyped command or a flag kubectl v1.31 does not have (the
-message suggests the spelling), `--raw` (name the object with a kubectl
-command instead), `create token` (kbridge never hands out a cluster
-credential), the `edit` verb, `apply edit-last-applied` and `--edit` (use
-`kb apply -f -`), and `port-forward` other than as `kb port-forward`. Write
-`-n` before `--`, since after it nothing is a flag.
-[rbac.md](rbac.md#refused-for-everyone) has the full list.
+What an AI agent tends to type that is refused for everyone, whatever its
+role ([rbac.md](rbac.md#refused-for-everyone) has the full list):
 
-A manifest is checked object by object, each as its own kind: a role on
-deployments can apply a Deployment, and a manifest with one object the role
-does not cover is refused whole (exit 12), naming each such object; nothing
-is applied.
+| It typed | Instead |
+|---|---|
+| a mistyped command, or a flag kubectl v1.31 does not have | the spelling the message suggests |
+| `--raw` | name the object with a kubectl command |
+| `create token` | none: kbridge never hands out a cluster credential |
+| the `edit` verb, `apply edit-last-applied`, `--edit` | `kb apply -f -` |
+| `port-forward` other than as `kb port-forward` | `kb port-forward` |
+
+Write `-n` before `--`, since after it nothing is a flag. A manifest with one
+object the role does not cover is refused whole (exit 12), naming each such
+object; see [cli.md](cli.md#kbridges-policy-exit-12).
 
 Other messages you will see:
 
@@ -273,38 +286,38 @@ Other messages you will see:
 - **Exit codes 10 to 16 can collide** with a remote command's own exit code
   under `kb exec`: `kb exec web -- sh -c 'exit 12'` exits 12. Use the JSON
   error as the signal there.
-- **A one-shot command that times out or is refused returns only the error.**
-  Output kubectl printed before that is not returned. Raising
+- **An ordinary (one-shot) command that times out or is refused returns only
+  the error.** Output kubectl printed before that is not returned. Raising
   `KBRIDGE_TIMEOUT` does not get a hung command through; run it with
   `kb exec -i` instead.
 - **A pipe hides `kb`'s exit code**: in `kb describe pod x | tail` the shell
   reports `tail`'s. Use `set -o pipefail`, or redirect to a file.
 - **Copy a file out with `kb exec -i`**, which streams byte for byte:
-  `kb exec -i web -- cat /data/dump > dump`. A large file can stop with
-  `Error: canceled` (exit 16), never a silently short file. It is reliable
-  only for small files, up to around 5 MB. For a larger one, compress it in
-  the pod first, `kb exec -i web -- gzip -c /data/dump > dump.gz`, or copy it
-  in pieces, and always compare `kb exec web -- sha256sum` of the file with
-  the copy. A one-shot command (no `-i`) returns at most 3 MiB of output: one
-  that prints more is stopped at once and refused (exit 13, `output is larger
-  than 3 MiB for a one-shot command`); use `-i`, or narrow the query.
+  `kb exec -i web -- cat /data/dump > dump`. It is reliable only for small
+  files, up to around 5 MB: a larger one can stop with `Error: canceled`
+  (exit 16), never a silently short file. Compress it in the pod first
+  (`kb exec -i web -- gzip -c /data/dump > dump.gz`), or copy it in pieces,
+  and always compare `kb exec web -- sha256sum` of the file with the copy.
+  Without `-i` the output is capped at 3 MiB (exit 13, `output is larger
+  than 3 MiB for a one-shot command`). See
+  [Copying files](cli.md#copying-files).
 - **`KBRIDGE_TIMEOUT`** (a duration from `1s` to `5m`, default `5m`) bounds
-  one-shot commands only, the wait for a free slot included. Streams have no
-  deadline. A cluster runs at most 4 one-shot commands at once, from all users
-  together, so run anything slow in a pod with `kb exec -i`; a command that
-  finds no free slot within its `KBRIDGE_TIMEOUT` exits 15 with
-  `the cluster is busy`. A kubectl verb cannot use `kb exec -i`: give
-  `kb rollout status` and `kb wait` a `--timeout` of 60s or less, for example
-  `kb rollout status deploy/web -n team-a --timeout=60s`. A cluster runs four
-  ordinary commands at a time, and a command that waits holds one of them for
-  up to 5 minutes. If it times out, report the state and stop, or check again
-  later; never leave it waiting.
-  Killing `kb` stops its command on the connector, or drops it if it has not
-  started yet, but not a process that command started in a container:
+  ordinary commands only, the wait for a free slot included. Streams have no
+  deadline.
+- **A cluster runs at most 4 ordinary commands at once**, from all users
+  together. A command that finds no free slot within its `KBRIDGE_TIMEOUT`
+  exits 15 with `the cluster is busy`. So run anything slow in a pod with
+  `kb exec -i`. A kubectl verb that waits cannot use `kb exec -i`, and holds a
+  slot for up to 5 minutes: give `kb rollout status` and `kb wait` a
+  `--timeout` of 60s or less, for example
+  `kb rollout status deploy/web -n team-a --timeout=60s`. If it times out,
+  report the state and stop, or check again later; never leave it waiting.
+- **Killing `kb` stops its command** on the connector, or drops it if it has
+  not started yet, but not a process that command started in a container:
   `kb exec web -- sleep 600` leaves `sleep` running after a timeout or a kill.
-  A one-shot `kb` writes nothing until its command ends, so a reader that
+  An ordinary `kb` writes nothing until its command ends, so a reader that
   goes away (a closed pipe) is noticed only then. See
-  [cli.md](cli.md#running-commands).
+  [Ordinary commands](cli.md#ordinary-commands-output-and-limits).
 
 ### No terminal
 
@@ -372,17 +385,9 @@ command.
 
 ## Settings
 
-Every setting `kb` reads from the environment, highest precedence first: the
-`--cluster` flag, then these variables, then the config file.
-
-| Variable | Meaning |
-|---|---|
-| `KBRIDGE_URL` | control plane URL |
-| `KBRIDGE_TOKEN` | user token; with it `kb` reads and writes no config file |
-| `KBRIDGE_TOKEN_FILE` | file holding the user token, instead of `KBRIDGE_TOKEN` |
-| `KBRIDGE_CLUSTER` | cluster for every command; `--cluster` wins |
-| `KBRIDGE_CLI_CONFIG` | config file path, instead of `~/.kbridge/config.yaml` |
-| `KBRIDGE_TIMEOUT` | one-shot command timeout, `1s` to `5m` |
-| `KBRIDGE_ERROR_FORMAT` | `json` for the JSON error; unset for text |
-
-See the [CLI reference](cli.md) and [configuration](configuration.md#cli-kbridgeconfigyaml).
+The variables an AI agent uses are `KBRIDGE_URL`, `KBRIDGE_TOKEN` (or
+`KBRIDGE_TOKEN_FILE`), `KBRIDGE_CLUSTER`, `KBRIDGE_TIMEOUT` and
+`KBRIDGE_ERROR_FORMAT`. Highest precedence first: the `--cluster` flag, then
+the variables, then the config file. Every variable `kb` reads is in the
+[CLI reference](cli.md#environment-variables), and the config file in
+[configuration](configuration.md#cli-kbridgeconfigyaml).
