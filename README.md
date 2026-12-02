@@ -92,14 +92,14 @@ A command goes through five steps:
 The security model is in [docs/security.md](docs/security.md), and an
 [example policy](docs/rbac.md#example) shows what a role looks like.
 
+The kbridge admin account also gets a web console at the control plane root
+(`/`) to see clusters, the audit log and roles, and to manage users and
+tokens; see [docs/console.md](docs/console.md).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/console.gif">
   <img src="docs/assets/console-light.gif" alt="The admin console: both clusters connected and in sync; the audit log filtered to one user, with a refused command's details; connector tokens, which are for clusters, not people; users with how each signs in, one token flagged as expiring and one rotating; a new user for an AI agent created with its token shown once; and the roles from the policy">
 </picture>
-
-The kbridge admin account also gets a web console at the control plane root
-(`/`) to see clusters, the audit log and roles, and to manage users and
-tokens; see [docs/console.md](docs/console.md).
 
 ## Start here
 
