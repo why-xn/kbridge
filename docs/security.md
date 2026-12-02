@@ -496,8 +496,9 @@ Each limit, and what to do about it.
 - **kbridge's tables of kubectl's commands and flags are kubectl v1.31's**,
   the kubectl the connector ships, so a flag not in them is refused
   ([rbac.md](rbac.md#flags)) and a flag newer kubectl reads differently would
-  be read the v1.31 way. Regenerate the tables and check them against the new
-  binary whenever the connector's kubectl is upgraded.
+  be read the v1.31 way. Run the connector image as released: one built with
+  another `KUBECTL_VERSION` gives kbridge's checks a kubectl they were not
+  written for.
 
 #### What the policy does not see
 
@@ -514,7 +515,9 @@ Each limit, and what to do about it.
   their argument names. With `TYPE/NAME` kubectl reads the named object to
   find its pods, so a user allowed pods learns whether that object exists, not
   its content (`kb logs secret/db` answers `secrets "db" not found` when there
-  is none). Grant pods only where object names may be known.
+  is none). kubectl reads the object as the user, so only a kind their cluster
+  binding may read leaks this way: under `view`, which cannot read Secrets,
+  the answer is Forbidden whether the Secret exists or not.
 - **A custom resource whose short name is also a built-in's is checked as the
   built-in**: with a CRD that declares `cm`, `kb get cm` is checked as
   configmaps. kubectl resolves the short name to the built-in too, and warns
@@ -564,13 +567,17 @@ Each limit, and what to do about it.
   can be bound; the ceiling is not a boundary against a compromised control
   plane, which can act through any user bound to `cluster-admin`. Keep the
   ceiling to what your policy needs.
-- **A stolen connector token, or a compromised connector, can impersonate any
-  user name** (not groups or service accounts). Kubernetes cannot limit
-  `users impersonate` to the `kbridge:` prefix, so the connector's credential
-  reaches every binding whose subject is a `User`, `kbridge:` or not. Bind
-  people outside kbridge by group, and consider the chart's optional
-  `networkPolicy`, which limits connector egress to the API server, the
-  control plane and cluster DNS.
+- **A compromised connector, or its stolen ServiceAccount token, can
+  impersonate any user name** (not groups or service accounts). Kubernetes
+  cannot limit `users impersonate` to the `kbridge:` prefix, so the
+  connector's credential reaches every binding whose subject is a `User`,
+  `kbridge:` or not. Bind people outside kbridge by group. The chart's
+  optional `networkPolicy` limits the connector's egress to the API server,
+  the control plane and cluster DNS, so a compromised connector cannot send
+  what it holds elsewhere; it does not limit what it can do through the API
+  server. A stolen connector token (`kbc_`, `kbat_`) holds no cluster
+  credential: it lets its holder connect as that cluster and receive the
+  commands users send there. [Revoke it](operations.md#connector-token-rotation).
 - **kubectl runs as the connector's uid**, so it can read the token file the
   same way the connector does. The connection and file flag checks are what
   keep a command from reading it or sending it elsewhere, and a gap in them is
