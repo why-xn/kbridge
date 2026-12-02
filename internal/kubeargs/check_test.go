@@ -11,17 +11,19 @@ import (
 )
 
 const (
-	connMsg   = "flag %s is not allowed: kbridge manages the cluster connection"
-	fileMsg   = "flag %s is not allowed: the connector does not read local files; build the object locally with 'kubectl create ... --dry-run=client -o yaml' and send it with 'kb apply -f -'"
-	outMsg    = "flag %s %s is not allowed: the connector does not read local files; write the template inline with -o %s='...'"
-	fMsg      = `-f only accepts "-" on the connector: the kb CLI uploads local files and URLs`
-	verbMsg   = "kubectl %s is not supported through kbridge"
-	termMsg   = "flag %s must be written as %s=<value> before --"
-	leadMsg   = "flag %s must come after the command or be written as %s=<value>"
-	rawMsg    = "flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'"
-	outDirMsg = "flag --output-directory is not allowed: the connector does not write local files; without it cluster-info dump prints to stdout"
-	editMsg   = "kubectl edit is not supported through kbridge: it would start an editor on the connector; use kb edit, which edits on your machine, or kb apply -f - without a terminal"
-	tokMsg    = "kubectl create token is not supported through kbridge: it returns a service account token, a cluster credential, and kbridge never hands a user one"
+	connMsg        = "flag %s is not allowed: kbridge manages the cluster connection"
+	fileMsg        = "flag %s is not allowed: the connector does not read local files; build the object locally with 'kubectl create ... --dry-run=client -o yaml' and send it with 'kb apply -f -'"
+	outMsg         = "flag %s %s is not allowed: the connector does not read local files; write the template inline with -o %s='...'"
+	fMsg           = `-f only accepts "-" on the connector: the kb CLI uploads local files and URLs`
+	verbMsg        = "kubectl %s is not supported through kbridge"
+	termMsg        = "flag %s must be written as %s=<value> before --"
+	leadMsg        = "flag %s must come after the command or be written as %s=<value>"
+	rawMsg         = "flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'"
+	outDirMsg      = "flag --output-directory is not allowed: the connector does not write local files; without it cluster-info dump prints to stdout"
+	editMsg        = "kubectl edit is not supported through kbridge: it would start an editor on the connector; use kb edit, which edits on your machine, or kb apply -f - without a terminal"
+	lastAppliedMsg = "kubectl apply edit-last-applied is not supported through kbridge: it would start an editor on the connector; use kb edit, which edits on your machine"
+	editFlagMsg    = "flag --edit is not allowed: it would start an editor on the connector; use kb edit, which edits on your machine, or edit the manifest locally and send it with kb apply -f -"
+	tokMsg         = "kubectl create token is not supported through kbridge: it returns a service account token, a cluster credential, and kbridge never hands a user one"
 )
 
 func sprintf(f string, a ...any) string { return fmt.Sprintf(f, a...) }
@@ -91,6 +93,12 @@ func TestCheck(t *testing.T) {
 		{"create --dry-run=client token default", tokMsg},
 		{"edit deploy/web", editMsg},
 		{"-n dev edit cm/x", editMsg},
+		{"apply edit-last-applied deploy/x", lastAppliedMsg},
+		{"apply -n x edit-last-applied deploy/x", lastAppliedMsg},
+		{"create --edit -f -", editFlagMsg},
+		{"create -f - --edit", editFlagMsg},
+		{"create --edit=true -f -", editFlagMsg},
+		{"replace --edit -f -", editFlagMsg},
 		{"cluster-info dump --output-directory=/tmp/x", outDirMsg},
 		{"cluster-info dump --output-directory /tmp/x", outDirMsg},
 		{"cluster-info --output-directory /tmp/x dump", outDirMsg},
@@ -117,6 +125,7 @@ func TestCheck(t *testing.T) {
 		"cluster-info", "cluster-info dump", "-n dev cluster-info dump", // the policy checks dump in every namespace
 		"create secret generic token --from-literal=a=b", "create sa token",
 		"get secret token", "create configmap dump",
+		"create --edit=false -f -", "apply view-last-applied deploy/x", "get cm edit-last-applied",
 	}
 	allowed = append(allowed, "", "-n dev") // no verb at all
 	for _, a := range allowed {

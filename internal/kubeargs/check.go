@@ -4,6 +4,7 @@ package kubeargs
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -112,9 +113,11 @@ func verbOf(args []string) (string, int, error) {
 	return "", len(args), nil
 }
 
-// refusedSubcommands act past kbridge's policy: create token returns a cluster credential.
+// refusedSubcommands act past kbridge's policy, or on the connector itself: create token returns a
+// cluster credential, and apply edit-last-applied starts an editor on the connector.
 var refusedSubcommands = map[string]map[string]string{
 	"create": {"token": "it returns a service account token, a cluster credential, and kbridge never hands a user one"},
+	"apply":  {"edit-last-applied": "it would start an editor on the connector; use kb edit, which edits on your machine"},
 }
 
 // VerbAt returns the verb of args and its index, skipping flags before it as cobra does; "" and
@@ -229,6 +232,9 @@ func checkLongFlag(tok, next string) error {
 		return fileErr(name)
 	case name == "--filename":
 		return checkFilename(val)
+	case name == "--edit" && !(hasValue && isFalse(val)): // create --edit, replace --edit
+		return fmt.Errorf("flag --edit is not allowed: it would start an editor on the connector; " +
+			"use kb edit, which edits on your machine, or edit the manifest locally and send it with kb apply -f -")
 	case name == "--output-directory":
 		return fmt.Errorf("flag --output-directory is not allowed: the connector does not write local files; " +
 			"without it cluster-info dump prints to stdout")
@@ -239,6 +245,12 @@ func checkLongFlag(tok, next string) error {
 		return outputFileErr(name, val)
 	}
 	return nil
+}
+
+// isFalse reports a boolean flag value that pflag reads as false.
+func isFalse(val string) bool {
+	b, err := strconv.ParseBool(val)
+	return err == nil && !b
 }
 
 func checkFilename(val string) error {
