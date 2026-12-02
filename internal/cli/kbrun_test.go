@@ -164,3 +164,13 @@ func TestServerTextIsNeutralised(t *testing.T) {
 		t.Errorf("refusal printed %q", r.stderr)
 	}
 }
+
+// The cluster name is one path segment on every route.
+func TestClusterNameIsEscaped(t *testing.T) {
+	for _, args := range []string{"get pods", "get pods -w", "apply -f -"} {
+		r := runKB(t, okReply, append(strings.Fields(args), "--cluster", "a/b?c")...)
+		if len(r.sent) != 1 || !strings.HasPrefix(r.sent[0].Path, "/api/v1/clusters/a%2Fb%3Fc/") {
+			t.Errorf("%s: sent %+v", args, r.sent)
+		}
+	}
+}

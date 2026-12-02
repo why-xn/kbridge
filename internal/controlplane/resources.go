@@ -90,6 +90,12 @@ var builtinResources = map[string][]string{
 	"deviceclasses":                     {"deviceclass"},
 	"csistoragecapacities":              {"csistoragecapacity"},
 	"bindings":                          {"binding"},
+	"tokenreviews":                      {"tokenreview"},
+	"subjectaccessreviews":              {"subjectaccessreview"},
+	"selfsubjectaccessreviews":          {"selfsubjectaccessreview"},
+	"selfsubjectrulesreviews":           {"selfsubjectrulesreview"},
+	"localsubjectaccessreviews":         {"localsubjectaccessreview"},
+	"selfsubjectreviews":                {"selfsubjectreview"},
 }
 
 // resourceNames maps every lowercased spelling in builtinResources to its plural.
@@ -119,6 +125,8 @@ func canonicalResource(word string) string {
 func commandResources(verb string, w argWords) []string {
 	var res []string
 	switch {
+	case verb == "auth" && firstType(w.positional) == "reconcile": // writes the RBAC objects of its manifest
+		return []string{""}
 	case verb == "auth":
 		return []string{firstType(w.positional)}
 	case verb == "cluster-info": // its words are subcommands; dump is checked in every namespace

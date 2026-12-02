@@ -525,7 +525,7 @@ type ExecResponse struct {
 
 // ExecCommand executes a kubectl command on the specified cluster.
 func (c *ControlPlaneClient) ExecCommand(clusterName string, command []string, namespace string, timeout int) (*ExecResponse, error) {
-	url := fmt.Sprintf("%s/api/v1/clusters/%s/exec", c.baseURL, clusterName)
+	url := fmt.Sprintf("%s/api/v1/clusters/%s/exec", c.baseURL, url.PathEscape(clusterName))
 
 	reqBody := ExecRequest{
 		Command:   command,
@@ -600,7 +600,7 @@ type ExecRequestWithStdin struct {
 
 // ExecCommandWithStdin executes a kubectl command with stdin input.
 func (c *ControlPlaneClient) ExecCommandWithStdin(clusterName string, command []string, namespace string, timeout int, stdin string) (*ExecResponse, error) {
-	url := fmt.Sprintf("%s/api/v1/clusters/%s/exec", c.baseURL, clusterName)
+	url := fmt.Sprintf("%s/api/v1/clusters/%s/exec", c.baseURL, url.PathEscape(clusterName))
 
 	reqBody := ExecRequestWithStdin{
 		Command:   command,
@@ -677,7 +677,7 @@ func (c *ControlPlaneClient) StreamCommand(ctx context.Context, clusterName stri
 // 401. A nil response with nil error means the user cancelled.
 func (c *ControlPlaneClient) openStream(ctx context.Context, clusterName string, command []string, namespace string) (*http.Response, error) {
 	reqBody, _ := json.Marshal(ExecRequest{Command: command, Namespace: namespace})
-	reqURL := fmt.Sprintf("%s/api/v1/clusters/%s/stream", c.baseURL, clusterName)
+	reqURL := fmt.Sprintf("%s/api/v1/clusters/%s/stream", c.baseURL, url.PathEscape(clusterName))
 
 	// No client timeout for streaming: the request lives as long as the stream.
 	streamClient := &http.Client{Transport: c.httpClient.Transport}

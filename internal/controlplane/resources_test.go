@@ -86,6 +86,11 @@ func TestParseAccessRequests_Resources(t *testing.T) {
 		{"boolean flag before a dotted name", []string{"get", "--output-watch-events", "secrets.v1.", "pods", "db2"}, []string{"secrets.v1."}},
 		{"known value flag took a word", []string{"get", "--sort-by", ".metadata.name", "pods"}, []string{"pods"}},
 		{"auth unchanged", []string{"auth", "can-i", "get", "pods"}, []string{"can-i"}},
+		// reconcile writes the RBAC objects of its manifest, which are checked as its resources
+		{"auth reconcile names none", []string{"auth", "reconcile", "-f", "-"}, []string{""}},
+		{"review resources", []string{"create", "-f", "-", "tokenreview", "selfsubjectaccessreview"}, []string{"tokenreviews"}},
+		{"review singulars", []string{"get", "subjectaccessreview,selfsubjectrulesreview,localsubjectaccessreview,selfsubjectreview"},
+			[]string{"subjectaccessreviews", "selfsubjectrulesreviews", "localsubjectaccessreviews", "selfsubjectreviews"}},
 		{"exec attach", buildExecArgs("web", "app", []string{"cat", "secret/x"}, true), []string{"pods"}},
 		{"port-forward", []string{"port-forward", "svc/web"}, []string{"pods"}},
 	}
