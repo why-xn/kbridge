@@ -163,16 +163,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `--ignore-not-found`, `--expose`, `--resolve`, `--force`).
   - The object a `--from` value names (`set env`, `create job`) is checked.
   - `get --raw`, any verb's `--raw`, reached any API path whatever the
-    namespace; `create token` returned a service account token, a cluster
-    credential; `cluster-info dump` read other namespaces' objects and logs.
-    All three are refused now.
-  - Stdin manifests (`-f -`, and the files `kb` uploads) had their namespaces
-    checked only for `apply`, `create`, `replace`, `delete` and `patch`. They
-    are checked for every verb now (`get`, `describe`, `label`, `diff`, …).
+    namespace, and `create token` returned a service account token, a
+    cluster credential. Both are refused now, for everyone.
+  - `cluster-info dump` reads objects and logs across namespaces but was
+    checked against one namespace. It is now checked against every
+    namespace (`*`), so only a role on every namespace and every resource
+    may run it (`admin` in the default policy); anyone else is denied.
+    Plain `cluster-info` is unchanged.
+  - Manifests on stdin are checked whenever the command reads them with
+    `-f -` (as `kb` sends `-f` files), for every verb, and the items of a
+    `List` are read: each object's namespace is checked, and the flag
+    namespace too when an object names none. Before, only `apply`,
+    `create`, `replace`, `delete` and `patch` had them checked, a `List`'s
+    items were not read, and stdin sent with one of those five verbs but
+    without `-f -`, which kubectl ignores, moved the check to the
+    manifest's namespace. Stdin a command does not read no longer affects
+    the check.
+  - Flags written before the verb were not read: in `kb -n kube-system
+    delete pods x` the policy checked the verb `-n` and not the namespace
+    kubectl ran in. The verb is now the first word that is not a flag, and
+    flags before it count.
 
-  The `--` words, `--raw`, `create token`, `cluster-info dump` and stdin
-  manifests on other verbs affect v0.3.0-alpha.1 and v0.3.1-alpha.1 as
-  well.
+  The `--` words, `--raw`, `create token`, `cluster-info dump`, flags before
+  the verb, `List` manifests, stdin manifests on other verbs, and stdin
+  without `-f -` on the five manifest verbs affect v0.3.0-alpha.1 and
+  v0.3.1-alpha.1 as well.
 
 ### Upgrading from 0.3.1-alpha.1
 
