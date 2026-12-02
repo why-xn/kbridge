@@ -10,6 +10,15 @@ user is allowed.
 Authentication (who you are) is separate from authorization (what you can do):
 identity comes from the JWT; permissions come from this file.
 
+- [A role has two halves](#a-role-has-two-halves): `rules` and `clusterAccess`
+- [Structure](#structure): the file format, patterns, and how a command maps
+  to a request
+- [Refused for everyone](#refused-for-everyone): what no role unblocks
+- [Example](#example): a working policy and how to apply it
+- [Cluster bindings](#cluster-bindings-clusteraccess): what the connector
+  creates and refuses
+- [Reloading](#reloading): how a change takes effect
+
 ## A role has two halves
 
 A role says what kbridge allows and what the cluster allows:
@@ -68,6 +77,16 @@ request is allowed by some rule of the user's roles**. A rule matches a
 request when the request's cluster, namespace, and resource each match at
 least one pattern in the corresponding list, and the verb is in `verbs` (or
 `verbs` contains `*`).
+
+Which roles a user holds:
+
+- **A bound user holds only the roles of the bindings that match them.** They
+  do not also get `default`, so list it in the binding to keep it (the
+  [example](#example) gives `dev@example.com` both `viewer` and `developer`).
+- **A user no binding matches holds `default`.** Keep it least-privilege, or
+  omit it to deny unbound users entirely.
+- **A binding or `default` that names an undefined role** is rejected when the
+  policy loads.
 
 ### Patterns
 
@@ -360,18 +379,25 @@ Apply it in four steps:
    # Error: permission denied: create deployments in namespace "default" on cluster "prod-us-east" is not allowed for dev@example.com; ask a kbridge admin to extend your role
    ```
 
-With this policy, `admin@kbridge.local` can do anything, `dev@example.com`
-can do anything in `team-a` and read elsewhere, and everyone else falls back
-to read-only `viewer`. Every user with no binding holds `default`; a bound
-user holds only their roles, so `dev@example.com` lists `viewer` next to
-`developer` to keep it. Without `clusterAccess` the cluster refuses the user
-even where `rules` allow, so every role needs one. The chart's default policy
-and `configs/rbac.yaml` give `admin` a cluster-wide `cluster-admin` binding
-and `viewer` a cluster-wide `view` binding, so a fresh install works without
-edits. Keep a binding for your seeded admin (`auth.admin_email`,
-`admin@kbridge.local` by default) when you replace that policy: an admin with
-no binding falls back to `default` like anyone else, so here it holds
-read-only `viewer`, keeps `kb admin`, and loses write access.
+With this policy:
+
+- `admin@kbridge.local` can do anything;
+- `dev@example.com` can do anything in `team-a` and read elsewhere. A bound
+  user holds only their roles, so the binding lists `viewer` next to
+  `developer` to keep it;
+- everyone else holds `default`, read-only `viewer`.
+
+When you write your own policy:
+
+- **Give every role a `clusterAccess`.** Without one the cluster refuses the
+  user even where `rules` allow. The chart's default policy and
+  `configs/rbac.yaml` give `admin` a cluster-wide `cluster-admin` binding and
+  `viewer` a cluster-wide `view` binding, so a fresh install works without
+  edits.
+- **Keep a binding for your seeded admin** (`auth.admin_email`,
+  `admin@kbridge.local` by default) when you replace that policy. An admin
+  with no binding falls back to `default` like anyone else: here it would hold
+  read-only `viewer`, keep `kb admin`, and lose write access.
 
 ## Cluster bindings (`clusterAccess`)
 
@@ -428,44 +454,40 @@ What the connector creates:
 
 What the connector refuses, reported per binding in `kb admin rbac status`:
 
-- a namespace that does not exist in the cluster, reported as
-  `binding kbridge-developer-edit: reading namespace "team-a": ... 404 namespaces "team-a" not found`
-  for a ClusterRole other than `view`, and as
-  `... /namespaces/team-b/rolebindings: 404 namespaces "team-b" not found` for
-  `view`. Create it (`kubectl create namespace <ns>`, labelled as below for
-  anything but `view`) and the connector binds on its next sync;
-- any namespace it protects: its own (release) namespace and the chart's
-  `protectedNamespaces` (`namespace "<ns>" is reserved for the kbridge connector`);
-- a name without the `kbridge-` prefix, or a subject that is not a `kbridge:`
-  user;
-- anything above the chart's `accessCeiling`: Kubernetes answers `403` for a
-  ClusterRole, namespace or cluster-wide binding the connector's ServiceAccount
-  may not grant. A ClusterRole outside `accessCeiling.clusterRoles` is
-  reported as `binding <name>: clusterRole <clusterRole> is outside this
-  cluster's accessCeiling (connector chart value accessCeiling.clusterRoles); ask
-  the cluster owner to raise it`. See [operations.md](operations.md#rbac-sync);
-- any ClusterRole other than `view` in a namespace that does not enforce Pod
-  Security `baseline` or `restricted`. A role that can create pods could mount
-  the node's disk with a `hostPath` pod and read the connector's token there. The
-  connector reads the namespace's `pod-security.kubernetes.io/enforce` label before
-  it writes the binding; `privileged`, no label, or a level set only on `warn`
-  or `audit` is refused with
-  `namespace "<ns>" must enforce pod-security baseline or restricted before <clusterRole> can be granted there`.
-  Label the namespace and the connector binds on its next sync (within the chart's
-  `sync.interval`, 60s by default):
+| Refused | Reported as | Fix |
+|---|---|---|
+| a namespace that does not exist in the cluster | `binding kbridge-developer-edit: reading namespace "team-a": ... 404 namespaces "team-a" not found` for a ClusterRole other than `view`; `... /namespaces/team-b/rolebindings: 404 namespaces "team-b" not found` for `view` | Create it (`kubectl create namespace <ns>`, labelled as [below](#pod-security-for-roles-that-can-create-pods) for anything but `view`); the connector binds on its next sync |
+| any namespace it protects: its own (release) namespace and the chart's `protectedNamespaces` | `namespace "<ns>" is reserved for the kbridge connector` | Remove it from the policy |
+| a name without the `kbridge-` prefix, or a subject that is not a `kbridge:` user | | |
+| anything above the chart's `accessCeiling`: Kubernetes answers `403` for a ClusterRole, namespace or cluster-wide binding the connector's ServiceAccount may not grant | for a ClusterRole outside `accessCeiling.clusterRoles`: `binding <name>: clusterRole <clusterRole> is outside this cluster's accessCeiling (connector chart value accessCeiling.clusterRoles); ask the cluster owner to raise it` | See [operations.md](operations.md#rbac-sync) |
+| any ClusterRole other than `view` in a namespace that does not enforce Pod Security `baseline` or `restricted` | `namespace "<ns>" must enforce pod-security baseline or restricted before <clusterRole> can be granted there` | Label the namespace ([below](#pod-security-for-roles-that-can-create-pods)) |
 
-  ```bash
-  kubectl label ns <ns> pod-security.kubernetes.io/enforce=baseline
-  ```
+### Pod Security for roles that can create pods
 
-  If a namespace stops enforcing, the connector deletes the binding it made there
-  on its next sync and reports the same refusal. A namespace the connector may not
-  read (403) or that is gone (404) also loses the binding, reported as the read
-  error (`reading namespace "<ns>": ...`). Any other read failure, such as an
-  API server outage, leaves the binding as it is and reports the error.
+A role that can create pods could mount the node's disk with a `hostPath` pod
+and read the connector's token there. So the connector binds any ClusterRole
+other than `view` only in a namespace that enforces Pod Security `baseline` or
+`restricted`. Label the namespace, and the connector binds on its next sync
+(within the chart's `sync.interval`, 60s by default):
 
-  `view` is exempt: it cannot create pods. Cluster-wide bindings are not
-  checked; see [security.md](security.md#known-limits).
+```bash
+kubectl label ns <ns> pod-security.kubernetes.io/enforce=baseline
+```
+
+- **What counts:** the connector reads the namespace's
+  `pod-security.kubernetes.io/enforce` label before it writes the binding.
+  `privileged`, no label, or a level set only on `warn` or `audit` is refused.
+- **If a namespace stops enforcing**, the connector deletes the binding it made
+  there on its next sync and reports the same refusal.
+- **A namespace the connector may not read (403) or that is gone (404)** also
+  loses the binding, reported as the read error
+  (`reading namespace "<ns>": ...`). Any other read failure, such as an API
+  server outage, leaves the binding as it is and reports the error.
+- **`view` is exempt**: it cannot create pods.
+- **Cluster-wide bindings are not checked**; see
+  [security.md](security.md#known-limits).
+
+### Protected namespaces and cluster-wide bindings
 
 A ClusterRoleBinding covers every namespace, including the protected ones. The
 connector's proxy refuses every request whose path names a protected namespace,
@@ -475,59 +497,52 @@ namespaces too.
 
 ## Reloading
 
-A change to the file is reloaded within 10 s of reaching the disk, with no
-restart:
+How a policy change takes effect depends on how the control plane gets the
+file:
 
-- **File watch and poll** — the control plane reloads on a filesystem event for
+| How | Takes effect | Restarts the control plane |
+|---|---|---|
+| Edit the file, or the ConfigMap it is mounted from | within 10 s of the file reaching the disk | no |
+| `helm upgrade` with a changed `rbac.policy` | once the new pod is ready; `kb` fails for about a minute in between | yes |
+| Send `SIGHUP` | at once, from the file as it is on disk | no |
+
+- **File watch and poll.** The control plane reloads on a filesystem event for
   the policy file, and also re-reads the file every 10 s and reloads when its
   content changed. The poll covers what events miss: Kubernetes ConfigMap
   mounts (updated by a symlink swap) and filesystems such as 9p/NFS or WSL
   `/mnt/*` that do not deliver inotify events. Kubernetes takes up to a minute
   to copy an edited ConfigMap into the pod; the reload follows once it lands.
-- **Helm** — the control-plane chart renders `rbac.policy` into a ConfigMap,
+  A direct edit of the ConfigMap the chart renders reloads the same way, and
+  the next `helm upgrade` overwrites it.
+- **Helm.** The control-plane chart renders `rbac.policy` into a ConfigMap,
   and a `helm upgrade` that changes `rbac.policy` restarts the control plane
-  (`Recreate`), so the new policy applies once the new pod is ready; `kb`
-  fails for about a minute in between (the old pod's shutdown grace, then the
-  connector reconnecting). Keep the other values when you upgrade, because a plain
-  `helm upgrade` resets everything passed with `--set` at install, secrets
-  included:
-
-  ```bash
-  helm get values kbridge-control-plane -n kbridge -o yaml > cp-values.yaml
-  helm upgrade kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
-    -n kbridge --version 0.4.0-alpha.1 -f cp-values.yaml --set-file rbac.policy=policy.yaml
-  rm cp-values.yaml   # it holds the JWT secret and admin password
-  ```
-
+  (`Recreate`). `kb` fails for about a minute in between: the old pod's
+  shutdown grace, then the connector reconnecting. Pass the values you set at
+  install, because a plain `helm upgrade` resets everything passed with
+  `--set`, secrets included: use the commands in [Example](#example), step 2,
   or pass `-f` with your values file, as in
   [Onboard a user](admin.md#onboard-a-user). Not `--reuse-values`: see
   [Helm upgrade](operations.md#helm-upgrade).
-- **SIGHUP** — sending `SIGHUP` to the control plane process reloads the policy
+- **SIGHUP.** Sending `SIGHUP` to the control plane process reloads the policy
   at once from the file as it is on disk (it does not hurry a ConfigMap edit).
-Use the PID of the control plane you mean; `pidof kbridge-control-plane`
-lists every control plane on the host:
+  Use the PID of the control plane you mean; `pidof kbridge-control-plane`
+  lists every control plane on the host. On a host, `kill -HUP <pid>`; in a
+  pod:
 
   ```bash
-  kill -HUP <pid>                                                          # host process
-  kubectl -n kbridge exec deploy/kbridge-control-plane -- kill -HUP 1      # in a pod
+  kubectl -n kbridge exec deploy/kbridge-control-plane -- kill -HUP 1
   ```
 
-A reload that fails to parse or validate is logged and the previous policy
-stays active, so a bad edit never takes down enforcement. That holds for the
-file paths above. Through Helm the control plane is restarted, so a bad
-`rbac.policy` keeps the new pod from starting: `helm upgrade` reports
-`deployed`, the pod logs `loading rbac policy: …` and crash-loops until the
-value is fixed and upgraded again. A direct edit of the rendered ConfigMap
-reloads the same way as a file, and the next `helm upgrade` overwrites it.
+**A bad edit never takes down enforcement.** A reload from the file that fails
+to parse or validate is logged, and the previous policy stays active. Through
+Helm the control plane is restarted instead, so a bad `rbac.policy` keeps the
+new pod from starting: `helm upgrade` reports `deployed`, the pod logs
+`loading rbac policy: …` and crash-loops until the value is fixed and upgraded
+again.
 
 ## Operational notes
 
 - Denied commands return `403` and are recorded in the audit log with status
-  `denied` — useful for spotting over-broad expectations.
-- Validation runs at load time: a binding or `default` that names an undefined
-  role is rejected.
-- `default` applies only to users no binding matches; a bound user does not
-  inherit it. Keep it least-privilege (or omit it to deny unbound users
-  entirely).
+  `denied`: useful for spotting over-broad expectations.
 - A policy change reaches each cluster within one connector heartbeat (30s) plus a
   reconcile; `kb admin rbac status` shows when it has.
