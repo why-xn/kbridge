@@ -10,9 +10,11 @@ imagePullSecrets: []
 controlPlane:
   # gRPC address of the control plane (in-cluster Service DNS or external host).
   url: "kbridge-control-plane:9090"
-  token: "change-me"
-  # When set, mount this existing Secret and use KBRIDGE_CONNECTOR_TOKEN_FILE instead
-  # of rendering the token inline in the config Secret.
+  # Required, unless existingSecret is set: the connector token (kbc_...) from
+  # 'kb admin connector-tokens create --cluster <name>'. The chart refuses to render without one.
+  token: ""
+  # When set, mount this existing Secret (key "token") and use KBRIDGE_CONNECTOR_TOKEN_FILE
+  # instead of rendering the token inline in the config Secret.
   existingSecret: ""
   tls:
     enabled: false
@@ -22,10 +24,6 @@ controlPlane:
 
 cluster:
   name: "my-cluster"
-  kubernetesVersion: ""
-  nodeCount: 0
-  region: ""
-  provider: ""
 
 podSecurityContext:
   runAsNonRoot: true

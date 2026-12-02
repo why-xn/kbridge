@@ -23,8 +23,9 @@ All components load configuration the same way: `DefaultConfig() →
 LoadConfig(path) → applyEnvOverrides() → Validate()`. A value that fails
 validation stops the component at start with the key and what to set.
 
-The control plane reads its file strictly: a key it does not know, such as a
-misspelt one, stops it at start rather than being dropped:
+The control plane and the connector read their files strictly: a key they
+do not know, such as a misspelt one, stops them at start rather than being
+dropped:
 
 ```text
 Failed to load config: parsing config file control-plane.yaml: yaml: unmarshal errors:
@@ -139,7 +140,7 @@ health_file: /tmp/kbridge-connector-healthy   # set in the file only; no env var
 |-----|---------|------------|---------|--------------|
 | config file path | `KBRIDGE_CONFIG` (`--config` wins) | set by the chart | `configs/connector.yaml`, then `/etc/kbridge/connector.yaml`, else built-in defaults | Which YAML file to read |
 | `control_plane.url` | `KBRIDGE_CONTROL_PLANE_URL` | `controlPlane.url` | `localhost:9090` (chart: `kbridge-control-plane:9090`) | Control plane gRPC address, `host:port` with no scheme; anything else is refused at start: `control_plane.url must be host:port, such as control-plane.example.com:9090 (the gRPC port, no https://), got "<url>"` |
-| `control_plane.token` | `KBRIDGE_CONNECTOR_TOKEN` / `CONNECTOR_TOKEN` | `controlPlane.token` | none, required | Connector token, bound to one cluster |
+| `control_plane.token` | `KBRIDGE_CONNECTOR_TOKEN` / `CONNECTOR_TOKEN` | `controlPlane.token` | none, required: without it (or `controlPlane.existingSecret`) the chart refuses to render, and the connector stops at start naming `KBRIDGE_CONNECTOR_TOKEN` | Connector token, bound to one cluster |
 | `control_plane.token_file` | `KBRIDGE_CONNECTOR_TOKEN_FILE` | `controlPlane.existingSecret` (key `token`) | empty | File holding the connector token. Precedence: `KBRIDGE_CONNECTOR_TOKEN_FILE`, `KBRIDGE_CONNECTOR_TOKEN`, `token_file`, `token`; `CONNECTOR_TOKEN` is read only when none of those is set |
 | `control_plane.tls.enabled` | — | `controlPlane.tls.enabled` | `false` | TLS on the gRPC connection |
 | `control_plane.tls.ca_file` | — | `controlPlane.tls.caCert` (the PEM itself; mounted as `/etc/kbridge/ca.crt`) | empty: system roots | CA that verifies the control plane |

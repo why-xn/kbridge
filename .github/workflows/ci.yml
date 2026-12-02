@@ -17,7 +17,7 @@ jobs:
       - run: go vet ./...
       - run: go test -race -cover ./...
       - uses: azure/setup-helm@v4
-      - run: helm lint charts/control-plane charts/connector --set auth.jwtSecret=ci-lint-only-0123456789abcdef0123456789
+      - run: helm lint charts/control-plane charts/connector --set auth.jwtSecret=ci-lint-only-0123456789abcdef0123456789 --set controlPlane.token=ci-lint-only
       - name: No pre-rename names of the connector
         # The in-cluster component was renamed to connector in v0.4.0. Only the
         # changelog's history and upgrade notes, lines marked pre-rename (the

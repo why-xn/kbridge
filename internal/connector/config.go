@@ -2,7 +2,10 @@
 package connector
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strconv"
@@ -164,8 +167,11 @@ func LoadConfig(path string) (*Config, error) {
 	}
 
 	cfg := DefaultConfig()
-	if err := yaml.Unmarshal(data, cfg); err != nil {
-		return nil, fmt.Errorf("parsing config file: %w", err)
+	// Strict, as the control plane's: a misspelt key would otherwise leave its default applied unseen.
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(cfg); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("parsing config file %s: %w (correct or remove the key; docs/configuration.md lists every key)", path, err)
 	}
 
 	if err := cfg.resolveSecrets(); err != nil {
@@ -226,7 +232,7 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if c.ControlPlane.Token == "" {
-		return fmt.Errorf("control_plane.token is required (set via config or CONNECTOR_TOKEN env var)")
+		return fmt.Errorf("control_plane.token is required: set KBRIDGE_CONNECTOR_TOKEN or KBRIDGE_CONNECTOR_TOKEN_FILE, or control_plane.token in the config file")
 	}
 	if c.Cluster.Name == "" {
 		return fmt.Errorf("cluster.name is required")

@@ -229,6 +229,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   database it cannot open names the path. The connector refuses a
   `control_plane.url` that is not `host:port`. See
   [docs/configuration.md](docs/configuration.md).
+- **The connector reads its config file strictly too**: an unknown or
+  misspelt key stops it at start, naming the key and its line. With no token
+  it names `KBRIDGE_CONNECTOR_TOKEN`, not `CONNECTOR_TOKEN`.
+- **The connector chart requires a token.** `controlPlane.token` defaults to
+  empty instead of `change-me`, and the chart refuses to render without it
+  or `controlPlane.existingSecret`, saying how to create one; an install
+  without a token used to render and then fail registration. The values
+  `cluster.kubernetesVersion`, `nodeCount`, `region` and `provider`, which
+  the connector never read and now would refuse, are gone.
 - **The control plane chart refuses `replicaCount` above 1** (SQLite allows
   one writer; two replicas split the connectors and failed commands at
   random), and **keeps the data volume on `helm uninstall`**
@@ -527,10 +536,13 @@ connector is installed.
   `Error from server (NotFound)` included, only the exit code: the control
   plane now sends stderr in a field the 0.3.1 `kb` does not read.
 - **Saved values and config files are checked harder.** An unknown key in
-  `control-plane.yaml`, or `replicaCount` above 1 in the control plane
-  chart's values, now fails the start or the `helm upgrade`: remove the key,
-  or set `replicaCount: 1`. The chart's own rendered config uses only known
-  keys.
+  `control-plane.yaml` or in a connector's own config file (the 0.3.1
+  `cluster.region`, `provider`, `kubernetes_version` and `node_count` among
+  them), `replicaCount` above 1 in the control plane chart's values, or a
+  connector install with neither `controlPlane.token` nor
+  `controlPlane.existingSecret`, now fails the start or the `helm upgrade`:
+  remove the key, set `replicaCount: 1`, or pass the token. The charts' own
+  rendered configs use only known keys.
 - **`helm uninstall kbridge-control-plane` keeps the data volume** now; to
   drop the data, delete the PVC `kbridge-control-plane-data`
   ([docs/operations.md](docs/operations.md#uninstall)).
