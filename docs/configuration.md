@@ -20,7 +20,16 @@ file; the chart sets no other environment variables. The CLI puts its
 `--cluster` flag above all of these.
 
 All components load configuration the same way: `DefaultConfig() →
-LoadConfig(path) → Validate()`.
+LoadConfig(path) → applyEnvOverrides() → Validate()`. A value that fails
+validation stops the component at start with the key and what to set.
+
+The control plane reads its file strictly: a key it does not know, such as a
+misspelt one, stops it at start rather than being dropped:
+
+```text
+Failed to load config: parsing config file control-plane.yaml: yaml: unmarshal errors:
+  line 5: field acess_token_expiry not found in type controlplane.AuthConfig (correct or remove the key; docs/configuration.md lists every key)
+```
 
 ## Control Plane (`control-plane.yaml`)
 
@@ -30,7 +39,7 @@ server:
   grpc_port: 9090          # gRPC (connector) port
 
 database:
-  driver: sqlite           # SQLite only (PostgreSQL is not yet supported)
+  driver: sqlite           # must be sqlite, the only database kbridge supports
   path: kbridge.db
 
 auth:
@@ -70,29 +79,33 @@ ui:
 | config file path | `KBRIDGE_CONFIG` (`--config` wins) | set by the chart | none: with neither, the control plane runs on built-in defaults, with RBAC off and no seeded admin, so `KBRIDGE_JWT_SECRET` is required | Which YAML file to read |
 | `server.http_port` | — | `service.httpPort` | `8080` | REST API, console and `/health` |
 | `server.grpc_port` | — | `service.grpcPort` | `9090` | gRPC port connectors dial |
-| `database.driver` | — | — | `sqlite` | SQLite only (PostgreSQL is not yet supported) |
-| `database.path` | — | `persistence.dbPath` | `kbridge.db` (chart: `/data/kbridge.db`) | SQLite file path |
+| `database.driver` | — | — | `sqlite` | Must be `sqlite`; any other value is refused at start |
+| `database.path` | — | `persistence.dbPath` | `kbridge.db`, relative to the working directory (chart: `/data/kbridge.db`) | SQLite file path; must not be empty, and its directory must exist and be writable, else the start fails with `opening database "<path>": … (check that its directory exists and the control plane can write it, or set database.path)` |
 | `auth.jwt_secret` | `KBRIDGE_JWT_SECRET` | `auth.jwtSecret` | none, required | Signing key for access tokens; at least 32 characters, and published placeholders are refused |
 | `auth.jwt_secret_file` | `KBRIDGE_JWT_SECRET_FILE` | `auth.existingSecret` (key `jwt_secret`) | — | Read the JWT secret from a file |
 | `auth.token_pepper` | `KBRIDGE_TOKEN_PEPPER` | `auth.tokenPepper` | empty: falls back to `jwt_secret` | HMAC key for connector tokens and user tokens at rest. Set a dedicated value for key separation. Changing it invalidates existing connector tokens and user tokens (re-issue them, and rotate each token user's) |
 | `auth.token_pepper_file` | `KBRIDGE_TOKEN_PEPPER_FILE` | `auth.existingSecret` (key `token_pepper`) | — | Read the pepper from a file |
 | `auth.access_token_expiry` | — | `auth.accessTokenExpiry` | `1h` | Access token lifetime |
-| `auth.refresh_token_expiry` | — | `auth.refreshTokenExpiry` | `168h` | Refresh token lifetime; also ends a console session |
+| `auth.refresh_token_expiry` | — | `auth.refreshTokenExpiry` | `168h` | Refresh token lifetime; also ends a console session. Must be at least `auth.access_token_expiry` |
 | `auth.admin_email` | — | `auth.adminEmail` | empty (chart: `admin@kbridge.local`) | The admin account seeded on first start, when both email and password are set |
 | `auth.admin_password` | `KBRIDGE_ADMIN_PASSWORD` | `auth.adminPassword` | empty (chart: `change-me`) | That account's first password. Only seeds: once the account exists, changing it does nothing. Not held to the API's 12-character minimum: below 8 characters, or `admin123`, the server only logs a warning. [Change it](cli.md#change-your-password) after the first login |
 | `auth.admin_password_file` | `KBRIDGE_ADMIN_PASSWORD_FILE` | `auth.existingSecret` (key `admin_password`) | — | Read the admin password from a file |
 | `auth.admin_name` | — | `auth.adminName` | `Admin` | Display name of the seeded admin |
-| `audit.retention_days` | — | `audit.retentionDays` | `90` | Audit rows older than this are pruned |
-| `audit.cleanup_interval` | — | `audit.cleanupInterval` | `24h` | How often the prune job runs |
+| `audit.retention_days` | — | `audit.retentionDays` | `90` | Audit rows older than this are pruned; `0` keeps them forever, a negative value is refused |
+| `audit.cleanup_interval` | — | `audit.cleanupInterval` | `24h` | How often the prune job runs; must be positive |
 | `bootstrap.connector_token` / `bootstrap.connector_cluster` | — | `bootstrap.connectorToken` / `bootstrap.connectorCluster` | empty | Seeds one connector token at startup, for development; prefer `kb admin connector-tokens create` |
 | `rbac.policy_file` | — | `rbac.policy` (the policy itself; the chart writes it to a file) | empty: all authenticated users are allowed (chart: a policy with `admin` and `viewer`) | The [RBAC policy](rbac.md) |
 | `tls.enabled` / `tls.cert_file` / `tls.key_file` | — | `tls.enabled` / `tls.secretName` (a `kubernetes.io/tls` Secret) | `false` | When `enabled`, `cert_file` + `key_file` are required; see [TLS](#tls) |
-| `streams.max_concurrent` | — | `streams.maxConcurrent` | `50` (`0`/unset → 50) | Cap on concurrent streaming sessions |
+| `streams.max_concurrent` | — | `streams.maxConcurrent` | `50` (`0`/unset → 50) | Cap on concurrent streaming sessions; a negative value is refused |
 | `ui.enabled` | `KBRIDGE_UI_ENABLED` | `ui.enabled` | `true` | Serve the [admin console](console.md) at `/` |
 
 Chart values that are not config keys (image, persistence, ingress,
 resources) are described in the chart's
-[values.yaml](../charts/control-plane/values.yaml).
+[values.yaml](../charts/control-plane/values.yaml). `replicaCount` must be `0`
+or `1`: the chart refuses to render with more (`replicaCount must be 0 or 1:
+the control plane keeps its data in one SQLite file, which allows one writer,
+...`). The data volume is kept when the release is uninstalled; see
+[Uninstall](operations.md#uninstall).
 
 ## Connector (`connector.yaml`)
 
@@ -125,7 +138,7 @@ health_file: /tmp/kbridge-connector-healthy   # set in the file only; no env var
 | Key | Env var | Helm value | Default | What it does |
 |-----|---------|------------|---------|--------------|
 | config file path | `KBRIDGE_CONFIG` (`--config` wins) | set by the chart | `configs/connector.yaml`, then `/etc/kbridge/connector.yaml`, else built-in defaults | Which YAML file to read |
-| `control_plane.url` | `KBRIDGE_CONTROL_PLANE_URL` | `controlPlane.url` | `localhost:9090` (chart: `kbridge-control-plane:9090`) | Control plane gRPC address |
+| `control_plane.url` | `KBRIDGE_CONTROL_PLANE_URL` | `controlPlane.url` | `localhost:9090` (chart: `kbridge-control-plane:9090`) | Control plane gRPC address, `host:port` with no scheme; anything else is refused at start: `control_plane.url must be host:port, such as control-plane.example.com:9090 (the gRPC port, no https://), got "<url>"` |
 | `control_plane.token` | `KBRIDGE_CONNECTOR_TOKEN` / `CONNECTOR_TOKEN` | `controlPlane.token` | none, required | Connector token, bound to one cluster |
 | `control_plane.token_file` | `KBRIDGE_CONNECTOR_TOKEN_FILE` | `controlPlane.existingSecret` (key `token`) | empty | File holding the connector token. Precedence: `KBRIDGE_CONNECTOR_TOKEN_FILE`, `KBRIDGE_CONNECTOR_TOKEN`, `token_file`, `token`; `CONNECTOR_TOKEN` is read only when none of those is set |
 | `control_plane.tls.enabled` | — | `controlPlane.tls.enabled` | `false` | TLS on the gRPC connection |
