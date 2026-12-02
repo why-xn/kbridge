@@ -124,3 +124,17 @@ func TestExecResponsePrintsBytes(t *testing.T) {
 		}
 	}
 }
+
+// kb port-forward --help shows kb's own form, not kubectl's.
+func TestKubectlHelpShowsKbForms(t *testing.T) {
+	defer kubectlCmd.SetOut(nil)
+	for args, want := range map[string]string{
+		"port-forward --help": "--address", "attach -h": attachUsage, "get pods -h": "kubectl_get/",
+	} {
+		var out strings.Builder
+		kubectlCmd.SetOut(&out)
+		if err := kubectlHelp(kubectlCmd, strings.Fields(args)); err != nil || !strings.Contains(out.String(), want) {
+			t.Errorf("%s: %v %q, want %q", args, err, out.String(), want)
+		}
+	}
+}

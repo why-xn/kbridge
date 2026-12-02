@@ -241,7 +241,7 @@ Other messages you will see:
 {"error":{"kind":"refused","message":"flag --kubeconfig is not allowed: kbridge manages the cluster connection","retryable":false}}
 {"error":{"kind":"refused","message":"flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'","retryable":false}}
 {"error":{"kind":"refused","message":"the manifest in dup.yaml, line 5: the key \"name\" twice in one mapping; YAML forbids duplicate keys, remove one","retryable":false}}
-{"error":{"kind":"refused","message":"unknown flag --frob for kubectl get: kbridge passes on only the flags kubectl v1.31 has; check the spelling with 'kubectl get --help'","retryable":false}}
+{"error":{"kind":"refused","message":"unknown flag --frob for kubectl get: kbridge passes on only the flags kubectl v1.31 has; its flags are listed at https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/","retryable":false}}
 {"error":{"kind":"denied","message":"permission denied: the manifest has objects the role of deploy-bot@example.com does not cover on cluster \"staging\": apply secrets in namespace \"team-a\"; nothing was applied: remove these objects from the manifest, or ask a kbridge admin to extend your role","retryable":false}}
 {"error":{"kind":"cluster_unavailable","message":"cluster \"nope\" not found: run 'kb clusters list' to see the clusters","retryable":false}}
 {"error":{"kind":"timeout","message":"command execution timed out","retryable":true}}

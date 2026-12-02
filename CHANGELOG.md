@@ -144,6 +144,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   resource)` advice, are gone; boolean flags before the resource work, and a
   value flag takes the next word as kubectl does. See
   [docs/rbac.md](docs/rbac.md#flags).
+- **An unknown flag says what was probably meant and where the flags are
+  listed**: `did you mean --namespace?` for a near miss, and the kubectl
+  reference page of the command, instead of `kubectl get --help`, which an
+  AI agent with only `kb` cannot run. `kb port-forward --help`,
+  `kb attach --help` and `kb exec --help` show kb's own forms, and
+  `kb --help` lists the exit codes and links the agents page.
 - **An unknown command is refused with a "did you mean"**: `kb logn` says
   `did you mean "kb login" or "kb logs"?` (exit 13). It used to be sent to
   kubectl and denied with "ask a kbridge admin to extend your role". `kb`

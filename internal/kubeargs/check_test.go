@@ -13,7 +13,7 @@ const (
 	fMsg           = `-f only accepts "-" on the connector: the kb CLI uploads local files and URLs`
 	verbMsg        = "kubectl %s is not supported through kbridge"
 	termMsg        = "flag %s must be written as %s=<value> before --"
-	unknownMsg     = "unknown flag %s for kubectl%s: kbridge passes on only the flags kubectl v1.31 has; check the spelling with 'kubectl%s --help'"
+	unknownMsg     = "unknown flag %s for kubectl%s: kbridge passes on only the flags kubectl v1.31 has%s; its flags are listed at %s"
 	pfMsg          = "kubectl port-forward runs only as 'kb port-forward POD [LOCAL:]REMOTE...', which listens on your machine"
 	rawMsg         = "flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'"
 	outDirMsg      = "flag --output-directory is not allowed: the connector does not write local files; without it cluster-info dump prints to stdout"
@@ -28,12 +28,19 @@ func sprintf(f string, a ...any) string { return fmt.Sprintf(f, a...) }
 
 func term(flag string) string { return strings.ReplaceAll(termMsg, "%s", flag) }
 
-// unknown is the refusal of flag under the command path cmd ("" for kubectl itself).
-func unknown(flag, cmd string) string {
+// unknown is the refusal of flag under the command path cmd ("" for kubectl
+// itself), with the nearest flag, if any, as the guess.
+func unknown(flag, cmd string, guess ...string) string {
+	url := "https://kubernetes.io/docs/reference/kubectl/kubectl/"
 	if cmd != "" {
+		url = "https://kubernetes.io/docs/reference/kubectl/generated/kubectl_" + strings.ReplaceAll(cmd, " ", "_") + "/"
 		cmd = " " + cmd
 	}
-	return sprintf(unknownMsg, flag, cmd, cmd)
+	hint := ""
+	if len(guess) > 0 {
+		hint = "; did you mean " + guess[0] + "?"
+	}
+	return sprintf(unknownMsg, flag, cmd, hint, url)
 }
 
 func TestCheck(t *testing.T) {
@@ -89,7 +96,8 @@ func TestCheck(t *testing.T) {
 		{"-n prod create rolebinding --frob -n team-a", unknown("--frob", "create rolebinding")},
 		{"get pods -x", unknown("-x in -x", "get")},
 		{"exec -itx web -- sh", unknown("-x in -itx", "exec")},
-		{"get pods --all_namespaces", unknown("--all_namespaces", "get")}, // kubectl reads _ as -
+		{"get pods --all_namespaces", unknown("--all_namespaces", "get", "--all-namespaces")}, // kubectl reads _ as -
+		{"get pods --namspace team-a", unknown("--namspace", "get", "--namespace")},
 		{"logs web --filename=-", unknown("--filename", "logs")},
 		{"get pods --retries 5", unknown("--retries", "get")},
 		{"set --all env deploy/x A=b", unknown("--all", "set")},

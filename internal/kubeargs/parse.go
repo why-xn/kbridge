@@ -1,7 +1,9 @@
 package kubeargs
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -133,9 +135,45 @@ func (l *Line) readShort(set flagSpec, args []string, i int) (int, error) {
 	return 0, nil
 }
 
+// unknownFlag refuses flag, with the nearest flag the command has and where its
+// flags are listed: kb's help does not list kubectl's, and the caller may have no kubectl.
 func unknownFlag(flag string, path []string) error {
 	cmd := strings.Join(append([]string{"kubectl"}, path...), " ")
-	return fmt.Errorf("unknown flag %s for %s: kbridge passes on only the flags kubectl v1.31 has; check the spelling with '%s --help'", flag, cmd, cmd)
+	msg := fmt.Sprintf("unknown flag %s for %s: kbridge passes on only the flags kubectl v1.31 has", flag, cmd)
+	if s := closestFlag(flag, path); s != "" {
+		msg += fmt.Sprintf("; did you mean %s?", s)
+	}
+	return errors.New(msg + "; its flags are listed at " + FlagsURL(path))
+}
+
+// closestFlag is the long flag of path nearest to a mistyped --flag, or "": only
+// one Check would pass, and only within fewer edits than half the word, so a
+// short word is not "corrected" into another flag.
+func closestFlag(flag string, path []string) string {
+	word, long := strings.CutPrefix(flag, "--")
+	if !long {
+		return ""
+	}
+	var names []string
+	for name := range flagsFor(path).long {
+		f := "--" + name
+		if !slices.Contains(connectionFlags, f) && !slices.Contains(fileFlags, f) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names) // a tie goes the same way every time
+	if s := Closest(word, names); s != "" && 2*distance(word, s) < len(word) {
+		return "--" + s
+	}
+	return ""
+}
+
+// FlagsURL is the kubectl reference page that lists the flags of path.
+func FlagsURL(path []string) string {
+	if len(path) == 0 {
+		return "https://kubernetes.io/docs/reference/kubectl/kubectl/"
+	}
+	return "https://kubernetes.io/docs/reference/kubectl/generated/kubectl_" + strings.Join(path, "_") + "/"
 }
 
 // resolve finds the command path the way cobra does: at each level the first word that is

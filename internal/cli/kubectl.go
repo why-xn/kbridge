@@ -59,7 +59,7 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 			break
 		}
 		if arg == "-h" || arg == "--help" {
-			return cmd.Help()
+			return kubectlHelp(cmd, args)
 		}
 	}
 
@@ -145,6 +145,28 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+// kbForms are the verbs kb runs in a form of its own, with the flags it takes.
+var kbForms = map[string]string{
+	"port-forward": "Usage: " + pfUsage + "\n\nListens on 127.0.0.1, or on --address (IP addresses or localhost, comma separated),\n" +
+		"and tunnels each connection to the pod through the control plane. PORT is LOCAL:REMOTE, :REMOTE or REMOTE.",
+	"exec":   "Usage: " + execUsage + " (interactive)\n   or: kb exec [-n NAMESPACE] [-c CONTAINER] POD -- COMMAND... (one-shot)",
+	"attach": "Usage: " + attachUsage,
+}
+
+// kubectlHelp prints kb's own form of a verb it runs its own way, else kb's
+// kubectl help; kubectl's per-verb flags are in its reference.
+func kubectlHelp(cmd *cobra.Command, args []string) error {
+	verb, _ := kubeargs.VerbAt(args)
+	if form, ok := kbForms[verb]; ok {
+		fmt.Fprintln(cmd.OutOrStdout(), form)
+		return nil
+	}
+	if verb != "" {
+		fmt.Fprintf(cmd.OutOrStdout(), "kb runs kubectl %s on the selected cluster; its flags: %s\n\n", verb, kubeargs.FlagsURL([]string{verb}))
+	}
+	return cmd.Help()
 }
 
 // print writes kubectl's stdout to stdout and its stderr to stderr.

@@ -8,7 +8,7 @@ see [Using kb from an AI agent or CI](agents.md).
 
 **kubectl by default.** The first argument decides what runs: the management
 commands `login`, `logout`, `status`, `whoami`, `clusters` (alias `cluster`),
-and `admin` run locally; **anything else is sent to kubectl** on the active cluster. So
+`admin` and `completion` (shell completion scripts: `kb completion bash`) run locally; **anything else is sent to kubectl** on the active cluster. So
 `kb get pods` runs kubectl, while `kb admin users list` runs the admin command.
 Use `kb kubectl …` (or `kb k …`) to force kubectl when a name would otherwise
 collide. A first word that is neither a `kb` command nor a kubectl v1.31
@@ -128,8 +128,15 @@ would refuse: a flag kubectl v1.31 does not have for that command is exit 13
 
 ```text
 kb get pods --frob
-# Error: unknown flag --frob for kubectl get: kbridge passes on only the flags kubectl v1.31 has; check the spelling with 'kubectl get --help'
+# Error: unknown flag --frob for kubectl get: kbridge passes on only the flags kubectl v1.31 has; its flags are listed at https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/
+kb get pods --namspace team-a
+# Error: unknown flag --namspace for kubectl get: kbridge passes on only the flags kubectl v1.31 has; did you mean --namespace?; its flags are listed at https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/
 ```
+
+`kb <verb> --help` prints kb's own form for the verbs `kb` runs its own way
+(`port-forward`, with `--address`; interactive `exec`; `attach`) and, for any
+other verb, the link to kubectl's reference for its flags. `kb --help` lists
+the environment variables and the exit codes.
 
 ```bash
 kb get pods -A
@@ -404,7 +411,7 @@ kb admin users token rotate deploy-bot@corp.com --grace 1h
 kb admin users token revoke deploy-bot@corp.com
 ```
 
-### `kb admin connector-tokens` (alias `tokens`)
+### `kb admin connector-tokens` (aliases `tokens`, `connector-token`)
 Manage the tokens connectors use to register. Subcommands: `create`, `list`, `revoke`.
 
 ```bash

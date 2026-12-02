@@ -163,7 +163,7 @@ position kubectl takes it, before or after the verb or the resource, written
 
 - **A flag kubectl v1.31 does not have for that command is refused**, for
   everyone (exit 13), wherever it is written:
-  `unknown flag --frob for kubectl get: kbridge passes on only the flags kubectl v1.31 has; check the spelling with 'kubectl get --help'`.
+  `unknown flag --frob for kubectl get: kbridge passes on only the flags kubectl v1.31 has; its flags are listed at https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/`.
   So is a value flag with no value after it (`flag -n needs a value`).
 - **A value flag takes the next word, whatever it is**, as in kubectl:
   `kb create rolebinding x --clusterrole=view --field-manager -n team-a` gives

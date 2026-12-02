@@ -30,7 +30,7 @@ func TestExecute_PrintsErrorOnce(t *testing.T) {
 // only the help text tells an AI agent that learns kb from --help about it.
 func TestHelpNamesTheEnvironment(t *testing.T) {
 	for _, want := range []string{"--cluster", "KBRIDGE_URL", "KBRIDGE_TOKEN", "KBRIDGE_TOKEN_FILE",
-		"KBRIDGE_CLUSTER", "KBRIDGE_CLI_CONFIG", "KBRIDGE_TIMEOUT", "KBRIDGE_ERROR_FORMAT", "docs/agents.md"} {
+		"KBRIDGE_CLUSTER", "KBRIDGE_CLI_CONFIG", "KBRIDGE_TIMEOUT", "KBRIDGE_ERROR_FORMAT", "https://github.com/why-xn/kbridge/blob/master/docs/agents.md", "14 cluster_unavailable"} {
 		if !strings.Contains(rootCmd.Long, want) {
 			t.Errorf("kb --help does not mention %s", want)
 		}

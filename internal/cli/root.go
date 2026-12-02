@@ -36,7 +36,16 @@ Environment:
   KBRIDGE_TIMEOUT         bound for one-shot commands, 1s to 5m
   KBRIDGE_ERROR_FORMAT    json: a failure is one JSON object on stderr
 
-Running kb unattended: docs/agents.md.`,
+Exit codes: kubectl's own when the command ran; when kbridge stopped it:
+  10 usage                fix the command or setting; do not retry unchanged
+  11 unauthenticated      no token, or it is wrong, expired or revoked
+  12 denied               the kbridge policy does not allow it
+  13 refused              a rule for everyone; fix what the message names
+  14 cluster_unavailable  unknown cluster, or its connector is not connected
+  15 timeout              the command ran out of time
+  16 unavailable          the control plane cannot be reached or failed
+
+Running kb unattended (AI agents, CI): https://github.com/why-xn/kbridge/blob/master/docs/agents.md`,
 	Version: version.String(),
 	// Execute prints the error once; cobra would print it again with usage.
 	SilenceErrors: true,
