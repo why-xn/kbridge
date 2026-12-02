@@ -138,8 +138,8 @@ agent is replaced by the connector.
   SQL required.
 - **Back up before every upgrade.** Schema changes are additive but irreversible
   without a restore.
-- **No rolling upgrade with SQLite.** SQLite allows only one writer; running two
-  control plane replicas simultaneously will corrupt the database. The chart uses
+- **No rolling upgrade with SQLite.** SQLite allows only one writer, so the
+  chart refuses `replicaCount` above 1. The chart uses
   the `Recreate` strategy, so the old pod stops before the new one starts.
   Expect a brief downtime (seconds) during pod replacement.
 
@@ -410,7 +410,7 @@ Find the row that starts with what you see. The exit codes are `kb`'s
 | `Error: the token from the environment was refused: invalid or expired token; set a new user token in KBRIDGE_TOKEN`, exit 11 | The user token in `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE` is wrong, expired or revoked, or `token_pepper` (or, with it empty, `jwt_secret`) changed | `kb admin users list` shows the token's state; issue a new one with `kb admin users token rotate <email>` ([User-Token Rotation](#user-token-rotation)) |
 | `Error: this is a connector token: it connects a cluster and cannot be used to sign in`, exit 11 | `KBRIDGE_TOKEN` holds a connector token (`kbc_…`); `kb` sends nothing | Give the job a user token (`kbu_…`) from a token user ([agents.md](agents.md)) |
 | `Error: permission denied: <verb> <resource> in namespace "<ns>" …`, exit 12, for a command the user expected to pass | The role does not allow one of the resources or namespaces the command names: every `TYPE/NAME`, every type of a comma list, the words after `--`, and the objects a verb implies (`drain` needs nodes and pods in all namespaces, `expose` services). The message names the first one, by its plural | Extend the role ([rbac.md](rbac.md#how-a-kubectl-command-maps-to-a-request)), or have the user leave out what the role does not cover |
-| `Error: permission denied: the manifest has objects the role of <email> does not cover on cluster "<name>": <verb> <resource> in namespace "<ns>", …; nothing was applied: …`, exit 12 | Each object of a manifest is checked as its own kind; the role does not cover the ones listed, so none of the manifest was sent | Extend the role to those kinds ([rbac.md](rbac.md#manifests--f)), or have the user remove those objects |
+| `Error: permission denied: the manifest has objects the role of <email> does not cover on cluster "<name>": <verb> <resource> in namespace "<ns>", …; nothing was applied: …` (`nothing was deleted` for `delete -f`, neither for a read such as `get -f`), exit 12 | Each object of a manifest is checked as its own kind; the role does not cover the ones listed, so none of the manifest was sent | Extend the role to those kinds ([rbac.md](rbac.md#manifests--f)), or have the user remove those objects |
 | `Error: unknown flag --<flag> for kubectl <command>: kbridge passes on only the flags kubectl v1.31 has; …` or `Error: unknown command "<word>": did you mean …`, exit 13 | A flag or command kubectl v1.31 does not have; `kb` refuses it before sending anything | Fix the spelling (`kubectl <command> --help`) ([rbac.md](rbac.md#flags)) |
 | `Error: namespace "<ns>" is reserved for the kbridge connector`, exit 13 | The command, or an object of its manifest, is in the connector's own namespace or a `protectedNamespaces` one; refused for everyone, admins included | Use another namespace; manage the connector's namespace with the cluster's own credentials |
 | `Error: permission denied: cluster-info in all namespaces …`, exit 12 | `cluster-info dump` reads every namespace, so it needs a role with `resources: ["*"]` and `namespaces: ["*"]` | Run it as a user with such a role (`admin` in the default policy) |
@@ -420,6 +420,12 @@ Find the row that starts with what you see. The exit codes are `kb`'s
 | `x509: certificate signed by unknown authority` | The control plane's certificate comes from a private CA the CLI does not trust | Give the CLI the CA as [security.md](security.md#4-trust-the-control-planes-ca-on-the-cli-keep-insecure_skip_verify-off) describes |
 | `x509: certificate is valid for <names>, not <host>`, or `x509: cannot validate certificate for <ip> because it doesn't contain any IP SANs` | The host or IP address you dial is not in the certificate | Dial a name the certificate lists, or add the one you dial to the Certificate's `dnsNames` ([production install §3a](production-install.md#3a-issue-the-control-planes-certificate)) and restart once it is reissued ([Certificate renewal](#certificate-renewal)); for a dev certificate, regenerate it with `make certs` |
 | `x509: certificate has expired` while the Secret is fresh | The control plane still serves the certificate it read at start | Restart the control plane ([Certificate renewal](#certificate-renewal)) |
+| Control plane exits at start with `Failed to load config: parsing config file <path>: yaml: unmarshal errors: line <n>: field <key> not found in type … (correct or remove the key; docs/configuration.md lists every key)` | The config file has a key the control plane does not know, often a misspelt one; it used to be dropped silently | Correct or remove the key ([configuration.md](configuration.md#control-plane-control-planeyaml)) |
+| Control plane exits at start with `Invalid configuration: <key> must be …` (for example `database.driver must be sqlite, the only database kbridge supports, got "postgres"`) | A value that would not be applied as written | Set what the message names ([configuration.md](configuration.md#control-plane-control-planeyaml)) |
+| Control plane exits at start with `Failed to create server: opening database "<path>": … (check that its directory exists and the control plane can write it, or set database.path)` | The database file cannot be created or opened at `database.path` | Create the directory, make it writable for the control plane's user, or set `database.path` |
+| Connector exits at start with `Invalid config: control_plane.url must be host:port, such as control-plane.example.com:9090 (the gRPC port, no https://), got "<url>"` | `control_plane.url` has no port, or has a scheme | Give the gRPC address as `host:port` |
+| Control plane log `a kbridge agent of 0.3.1 or older called <method>: replace it with kbridge-connector (CHANGELOG, Upgrading from 0.3.1-alpha.1)`, once per retry; the cluster shows `disconnected` | A 0.3.1 agent still runs in that cluster after the control plane was upgraded | Replace it with the connector ([Upgrading from 0.3.1-alpha.1](../CHANGELOG.md#upgrading-from-031-alpha1), step 3) |
+| Control plane log `session rejected: <reason>, user="<email>"` (`user deleted`, `user inactive`, `user signs in with a token`), and the user gets `401` | A session whose account was deleted or disabled since sign-in is refused on its next request | Expected. Re-enable or recreate the account if that was a mistake |
 | `Error: too many concurrent streams; try again later` (`logs -f`, `-w`) or `Error: too many concurrent sessions` (`exec -i`, `port-forward`), exit 16 | `streams.max_concurrent` live sessions are open (default 50) | Raise `streams.max_concurrent` (`streams.maxConcurrent` in the chart), or wait for sessions to end |
 | `Error: login failed: {"error":"too many attempts, slow down","kind":"unavailable"}` | The [login rate limit](security.md#login-rate-limiting) | Wait a minute, then log in again |
 
@@ -483,8 +489,10 @@ kubectl -n kbridge logs deploy/kbridge-connector -f
 ## Uninstall
 
 **Back up first** ([Backup](#backup)). `helm uninstall kbridge-control-plane`
-deletes the control plane's PVC, `kbridge-control-plane-data`, and with it
-every user, token and audit row: the chart does not keep it.
+keeps the control plane's PVC, `kbridge-control-plane-data`, which holds every
+user, token and audit row: the chart marks it `helm.sh/resource-policy: keep`.
+A reinstall with the same release name in the same namespace uses it again,
+data included. Deleting the PVC, or the namespace it is in, deletes the data.
 
 In each target cluster, remove the connector and the bindings it made. Helm
 does not remove those bindings, and a cluster-admin binding left for a
@@ -502,14 +510,27 @@ Where the control plane runs in the same namespace, as in the quick start,
 skip the last line here: deleting the namespace takes the control plane with
 it.
 
-Then remove the control plane:
+Then remove the control plane. To reinstall later with the same data, stop
+after the first line:
 
 ```bash
 helm uninstall kbridge-control-plane -n kbridge
+# Only to remove kbridge for good: the data, then everything around it
+kubectl -n kbridge delete pvc kbridge-control-plane-data
 kubectl -n kbridge delete secret kbridge-control-plane-secrets kbridge-control-plane-tls --ignore-not-found
 kubectl -n kbridge delete certificate kbridge-control-plane-tls --ignore-not-found
 kubectl delete namespace kbridge
 ```
+
+What `helm uninstall` leaves behind, besides the PVC: in each target cluster,
+every binding the connector made (labelled
+`app.kubernetes.io/managed-by=kbridge`, named `kbridge-<role>-<clusterRole>`:
+ClusterRoleBindings such as `kbridge-admin-cluster-admin` and
+`kbridge-viewer-view`, and RoleBindings in each namespace a role binds), the
+Secret `kbridge-connector-secrets` and the `kbridge` namespace you created; on
+the control plane's cluster, `kbridge-control-plane-secrets`,
+`kbridge-control-plane-tls` and its cert-manager Certificate, and the
+namespace.
 
 Also remove what you created beside the charts: a LoadBalancer Service, an
 ingress-nginx `tcp-services` entry for port 9090 (production install), DNS
@@ -520,7 +541,7 @@ records, and the `kb` config on each machine (`kb logout`, then
 
 | Area | Limitation |
 |------|------------|
-| **High availability** | SQLite is single-replica only — no HA or multi-writer support. Running more than one control plane replica will corrupt the database. PostgreSQL is not yet supported (SQLite only). |
+| **High availability** | SQLite is single-replica only — no HA or multi-writer support. The chart refuses `replicaCount` above 1, and `database.driver` must be `sqlite`. |
 | **Throughput** | `SetMaxOpenConns(1)` serializes all database access. Under heavy concurrent load, commands queue behind DB writes. This is a deliberate trade-off for SQLite correctness; a future PostgreSQL driver would remove it. |
 | **Observability** | No Prometheus metrics endpoint. Operational visibility is limited to structured stdout logs and the audit log. |
 | **Mutual TLS** | Only server-authenticated TLS is supported (control plane presents a certificate; clients verify it). Client certificates (mTLS) are not yet implemented. |
