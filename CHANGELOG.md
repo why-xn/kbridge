@@ -121,6 +121,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--expires-in-days` (connector-token create, user create, token rotate), so a
   negative value is refused instead of silently meaning "never" or the
   default.
+- **The policy checks every object a command names.** `kb get pod/a secret/b`
+  was checked as `pods` only, so a role without `secrets` let the secret
+  through kbridge's own check; the cluster's RBAC, which every command runs
+  under as the user, still applied. Now each `TYPE/NAME` argument, the
+  object a `--from` value names (`set env`, `create job`) and a `TYPE/NAME`
+  an unknown flag may have taken as its value are each checked, and the
+  command is denied with the first one the role does not allow.
 
 ### Upgrading from 0.3.1-alpha.1
 
