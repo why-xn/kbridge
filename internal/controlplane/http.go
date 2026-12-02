@@ -140,7 +140,7 @@ func (s *HTTPServer) setupRoutes() {
 			api.GET("/me", s.adminHandlers.HandleMe)
 		}
 
-		// Admin routes require the admin role.
+		// Admin routes require the admin account.
 		if s.adminHandlers != nil {
 			admin := api.Group("/admin")
 			if s.jwtManager != nil {

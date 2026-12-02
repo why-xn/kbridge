@@ -20,7 +20,7 @@ import (
 var adminCmd = &cobra.Command{
 	Use:   "admin",
 	Short: "Administrative commands",
-	Long:  `Administrative commands for managing users (requires the admin role).`,
+	Long:  `Administrative commands for users, tokens, audit and RBAC. Only the kbridge admin account (auth.admin_email, signed in with its password) can run them.`,
 }
 
 var adminUsersCmd = &cobra.Command{

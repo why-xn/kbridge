@@ -100,7 +100,7 @@ func AdminRequired() gin.HandlerFunc {
 		}
 		// Belt and braces: a token user is never admin, but never trust that here.
 		if claims.TokenOnly || !claims.IsAdmin {
-			abort(c, http.StatusForbidden, "denied", "admin role required")
+			abort(c, http.StatusForbidden, "denied", "only the kbridge admin account can do this: sign in as it (auth.admin_email) with its password")
 			return
 		}
 		c.Next()

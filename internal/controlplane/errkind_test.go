@@ -155,7 +155,7 @@ func TestErrorKinds(t *testing.T) {
 			w := httptest.NewRecorder()
 			f.srv.Handler().ServeHTTP(w, req)
 			return f.result(w)
-		}, kindResult{code: 403, kind: KindDenied, msg: "admin role required"}},
+		}, kindResult{code: 403, kind: KindDenied, msg: "only the kbridge admin account can do this: sign in as it (auth.admin_email) with its password"}},
 		{"policy denial", func(t *testing.T, f *kindFixture) kindResult {
 			return f.result(f.exec(bg, "prod", []string{"delete", "pods", "x"}))
 		}, kindResult{code: 403, kind: KindDenied, auditState: AuditStatusDenied}},

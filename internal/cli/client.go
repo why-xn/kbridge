@@ -448,7 +448,7 @@ func (c *ControlPlaneClient) ListConnectorTokens(cluster string) ([]ConnectorTok
 }
 
 // errAdminRequired is the control plane's 403 for a caller who is not an admin.
-var errAdminRequired = &failure{kindDenied, "admin role required"}
+var errAdminRequired = &failure{kindDenied, "only the kbridge admin account can do this: sign in as it (auth.admin_email) with its password"}
 
 // serverError is a response the client has no better words for: the API's
 // own message when the body has one, else the status and the raw body.
