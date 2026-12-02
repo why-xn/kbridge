@@ -138,8 +138,8 @@ def links(d, connected, hot=None):
     """Laptop→control plane, and control plane→each connector. hot colours one link."""
     for key, path, name, sub in (
         ("lap", [(380, 275), (460, 275)], "HTTPS", ""),
-        ("st", [(800, 188), (880, 188)], "gRPC", "connector dials out"),
-        ("pr", [(800, 378), (880, 378)], "gRPC", "connector dials out"),
+        ("st", [(800, 188), (880, 188)], "gRPC", "dials out"),
+        ("pr", [(800, 378), (880, 378)], "gRPC", "dials out"),
     ):
         c = hot[1] if hot and hot[0] == key else (BLUE if connected or key == "lap" else DIM)
         d.line(path, fill=c, width=2)

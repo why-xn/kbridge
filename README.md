@@ -41,7 +41,7 @@ A lightweight access gateway that lets you manage multiple Kubernetes clusters f
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/console.gif">
-  <img src="docs/assets/console-light.gif" alt="The admin console at the control plane root: each cluster's connection and RBAC sync state, the audit log of every command attempt with its filters, connector tokens, and users with their roles">
+  <img src="docs/assets/console-light.gif" alt="The admin console: both clusters connected and in sync; the audit log filtered to one user, with a refused command's details; connector tokens, which are for clusters, not people; users with how each signs in, one token flagged as expiring and one rotating; a new user for an AI agent created with its token shown once; and the roles from the policy">
 </picture>
 
 The kbridge admin account also gets a web console at the control plane root
