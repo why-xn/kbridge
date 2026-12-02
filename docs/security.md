@@ -6,9 +6,14 @@ must take to harden a deployment. It complements the
 [SECURITY.md](../SECURITY.md) at the repo root, which is the vulnerability
 disclosure policy.
 
-Part 1 is the [checklist](#post-install-security-checklist) to work through
-after an install. Part 2, the [security model](#security-model), explains what
-the checklist protects.
+- **Part 1, the [checklist](#post-install-security-checklist)**: six steps to
+  work through after an install, each with a check.
+- **Part 2, the [security model](#security-model)**: what the checklist
+  protects. [Terms](#terms), [two-layer authorization](#two-layer-authorization),
+  [binding kbridge users in the cluster](#binding-kbridge-users-in-the-cluster),
+  [known limits](#known-limits), and
+  [what the platform enforces](#what-the-platform-enforces) whatever the
+  configuration.
 
 ---
 
@@ -289,8 +294,8 @@ the requesting user. A command runs only when both allow it.
 
 #### Layer 1 — kbridge RBAC policy (what users may request)
 
-The kbridge policy file (`rbac.policy_file` in `control-plane.yaml`) is enforced by
-The control plane **before** any command reaches a cluster. It controls which authenticated
+The control plane enforces the kbridge policy file (`rbac.policy_file` in
+`control-plane.yaml`) **before** any command reaches a cluster. It controls which authenticated
 users may run which verbs on which resources in which clusters and namespaces:
 
 ```yaml
@@ -374,8 +379,8 @@ The chart mounts the token as a projected volume at `/var/run/kbridge/sa`
 (default 10 minute expiry) and leaves nothing at the default ServiceAccount
 path.
 
-Two argument checks run before kubectl starts, first on the control plane
-(refusal is a `403` with kind `refused`, and a `denied` audit row) and again
+These argument checks run before kubectl starts, first on the control plane
+(refusal is a `403` with kind `refused`, and a `refused` audit row) and again
 on the connector:
 
 - **Connection flags** (`--server`, `--token`, `--kubeconfig`, `--context`,
@@ -397,20 +402,11 @@ on the connector:
   on the connector), and `cluster-info dump --output-directory` (files on the
   connector). See [rbac.md](rbac.md#refused-for-everyone).
 
-**Limit: kubectl runs as the connector's uid.** It can read the token file the
-same way the connector does. The window keeps the token out of kubectl's
-arguments, kubeconfig and environment, but the flag checks above are what
-stop a command from reading the token file or sending it elsewhere. A gap in
-those checks is a token leak. The structural fix is to run kubectl under a second uid that
-cannot read the token; it is not done yet.
-
-The window narrows what a user can reach through kbridge. It does not narrow
-what a compromised connector can do. Kubernetes cannot limit impersonation to a
-name prefix, so the connector may impersonate any user name (not groups or service
-accounts): a compromised connector holds every binding whose subject is a `User`,
-`kbridge:` or not. Prefer binding people outside kbridge by group, and consider the
-chart's optional `networkPolicy`, which limits connector egress to the API server,
-the control plane and cluster DNS.
+The window keeps the connector's token out of kubectl's arguments, kubeconfig
+and environment. kubectl still runs as the connector's uid, so the flag checks
+above are what stop a command from reading the token file; and the window
+narrows what a user can reach through kbridge, not what a compromised
+connector can do. Both are in [Known limits](#known-limits).
 
 #### How the layers interact
 
@@ -485,92 +481,124 @@ match it to the Kubernetes audit event by email, cluster and time.
 
 ### Known limits
 
-- **Copying a large file through `kb exec -i` can stop.** Streams have no flow
-  control yet, so a file read faster than the client receives it ends with
-  `Error: canceled` (exit 16), from around 5 MB, never with a silently short
-  file. Compress it in the pod first (`kb exec -i POD -- gzip -c FILE >
-  FILE.gz`), or copy it in pieces, and always compare checksums with
-  `kb exec POD -- sha256sum FILE`.
-- **A compromised control plane can bind the ceiling roles to anyone** in any
-  namespace that is not protected: it decides who holds which role, and it
-  can name any `kbridge:` user and send commands as that user. The connector only
-  checks the shape of each binding (name, namespace, `kbridge:` users), and
-  `accessCeiling` caps what can be bound. The ceiling scopes what kbridge may
-  hand out in a cluster; it is not a boundary against a compromised control
-  plane: once any user is bound to `cluster-admin` through kbridge, a
-  compromised control plane can act as that user by impersonation.
-- **A stolen connector token can impersonate any user name.** Kubernetes cannot
-  limit `users impersonate` to the `kbridge:` prefix, so the connector's
-  credential reaches every binding whose subject is a `User`, `kbridge:` or
-  not. Bind people outside kbridge by group.
+Each limit, and what to do about it.
+
+#### Commands
+
+- **A file copy through `kb exec -i` can stop from around 5 MB** with
+  `Error: canceled` (exit 16), never a silently short file: streams have no
+  flow control yet. Compress it in the pod first
+  (`kb exec -i POD -- gzip -c FILE > FILE.gz`) or copy it in pieces, and
+  always compare `kb exec POD -- sha256sum FILE`.
+- **kubectl's stderr is apart from stdout on one-shot commands only.** On a
+  stream (`logs -f`, `get -w`) both arrive on `kb`'s stdout: parse output
+  from an ordinary command.
+- **kbridge's tables of kubectl's commands and flags are kubectl v1.31's**,
+  the kubectl the connector ships, so a flag not in them is refused
+  ([rbac.md](rbac.md#flags)) and a flag newer kubectl reads differently would
+  be read the v1.31 way. Regenerate the tables and check them against the new
+  binary whenever the connector's kubectl is upgraded.
+
+#### What the policy does not see
+
+- **A role allowed to create Secrets can mint a long-lived credential**: a
+  `kubernetes.io/service-account-token` Secret, whose token Kubernetes puts in
+  it for the user to read back. kbridge refuses `create token`, but its policy
+  does not look inside a Secret and the window does not refuse it: the
+  cluster's RBAC decides, and `edit` allows it. Grant Secret creation only
+  where a user may hold such a token.
 - **`edit` lets users run pods as that namespace's ServiceAccounts**, and so
   use whatever those ServiceAccounts may do. Grant `edit` only where the
   namespace's ServiceAccounts hold no more than the user should.
-- **A role allowed to create Secrets can mint a long-lived credential.** A
-  user whose role and cluster binding allow creating Secrets can create a
-  `kubernetes.io/service-account-token` Secret and read back the token
-  Kubernetes puts in it. kbridge refuses `create token`, but its policy does
-  not look inside a Secret, and the window does not refuse it: the cluster's
-  RBAC decides. `edit` allows it.
-- **`logs`, `exec`, `attach` and `port-forward` are checked as pods**,
-  whatever their argument names. With `TYPE/NAME` kubectl reads the named
-  object to find its pods, so a user allowed pods learns whether that object
-  exists, not its content: `kb logs secret/db` answers
-  `secrets "db" not found` when there is none.
-- **A custom resource whose short name is also a built-in's** is checked as
-  the built-in: with a CRD that declares `cm`, `kb get cm` is checked as
+- **`logs`, `exec`, `attach` and `port-forward` are checked as pods**, whatever
+  their argument names. With `TYPE/NAME` kubectl reads the named object to
+  find its pods, so a user allowed pods learns whether that object exists, not
+  its content (`kb logs secret/db` answers `secrets "db" not found` when there
+  is none). Grant pods only where object names may be known.
+- **A custom resource whose short name is also a built-in's is checked as the
+  built-in**: with a CRD that declares `cm`, `kb get cm` is checked as
   configmaps. kubectl resolves the short name to the built-in too, and warns
   that it could also match the custom resource. Name a custom resource by its
   plural or `plural.group`, which the policy matches as written.
-- **Upper-case short names** (`kb get PO`) are checked as the resource, but
-  kubectl refuses them (`the server doesn't have a resource type "PO"`), so
-  they only fail later.
-- **kbridge's tables of kubectl's commands and flags are kubectl v1.31's**,
-  the kubectl the connector ships. A flag not in them is refused (see
-  [rbac.md](rbac.md#flags)). They must be regenerated and checked against
-  the new binary whenever the connector's kubectl is upgraded: a flag that
-  newer kubectl reads differently would be read the v1.31 way.
-- **A built-in kind name declared under another API group** is checked as
-  the built-in: `kind: Pod` with `apiVersion: evil.io/v1` is checked as
-  pods. The API server then acts on the custom kind, if one exists, under
-  the cluster's RBAC.
+- **A built-in kind name declared under another API group is checked as the
+  built-in**: `kind: Pod` with `apiVersion: evil.io/v1` is checked as pods.
+  The API server then acts on the custom kind, if one exists, under the
+  cluster's RBAC, which still decides.
 - **A rule entry without a group matches a custom kind in any group**:
   `resources: ["widgets"]` admits `kind: Widget` of `example.com` and of
   `other.io`. Write `widgets.example.com` to name one group.
-- **kubectl's stderr is apart from stdout on one-shot commands only.** On a
-  stream (`logs -f`, `get -w`) both arrive as one stream on `kb`'s stdout.
+- **Upper-case short names (`kb get PO`) are checked as the resource**, but
+  kubectl refuses them (`the server doesn't have a resource type "PO"`), so
+  they only fail later. Use lower-case names.
+
+#### Cluster bindings
+
 - **Cluster-wide `edit` or `admin` bindings are not checked for Pod
-  Security.** The connector refuses a namespaced binding to a role that can create
-  pods unless the namespace enforces `baseline` or `restricted`, but a
+  Security.** The connector refuses a namespaced binding to a role that can
+  create pods unless the namespace enforces `baseline` or `restricted`, but a
   ClusterRoleBinding (`clusterWide: true`) reaches every namespace, including
-  ones that enforce nothing. A user who can create a `hostPath` pod in an
-  unguarded namespace can read any token on that node, the connector's included.
-  Enforce Pod Security cluster-wide (an `AdmissionConfiguration` with
-  `defaults.enforce: baseline`), or do not use `clusterWide` for roles that
-  can create pods.
-- **Lowering `accessCeiling` does not remove existing bindings.** Lowering
-  the ceiling, or adding a namespace to `protectedNamespaces`, stops new
-  bindings, but those the connector already made stay in place: the connector does
-  not delete them, and loses the right to once its write access is narrowed.
-  `kb admin rbac status` may even show `in sync` while a binding above the new
-  ceiling is still there. After lowering it, delete kbridge's bindings by hand
-  as the cluster owner:
+  ones that enforce nothing, where a `hostPath` pod can read any token on its
+  node, the connector's included. Enforce Pod Security cluster-wide (an
+  `AdmissionConfiguration` with `defaults.enforce: baseline`), or do not use
+  `clusterWide` for roles that can create pods.
+- **Lowering `accessCeiling`, or adding a namespace to `protectedNamespaces`,
+  does not remove existing bindings.** It stops new ones, but the connector
+  does not delete those it made, and loses the right to once its write access
+  is narrowed; `kb admin rbac status` may even show `in sync` while a binding
+  above the new ceiling is still there. A fix is planned. Until then, delete
+  kbridge's bindings by hand as the cluster owner; the connector recreates
+  what the new ceiling still allows on its next sync, and
+  `kb admin rbac status` reports the rest:
 
   ```bash
   kubectl delete clusterrolebindings -l app.kubernetes.io/managed-by=kbridge
   kubectl delete rolebindings -A -l app.kubernetes.io/managed-by=kbridge
   ```
 
-  The connector recreates what the new ceiling still allows on its next sync, and
-  `kb admin rbac status` reports the rest. A fix is planned.
-- **kubectl runs as the connector's uid.** The connection and file flag checks are
-  what keep a command from reading the connector's token file. Running kubectl
-  under a second uid is the planned fix.
+#### Trust in kbridge's own parts
+
+- **A compromised control plane can bind the ceiling roles to anyone** in any
+  namespace that is not protected, and send commands as any `kbridge:` user:
+  it decides who holds which role. The connector checks only the shape of each
+  binding (name, namespace, `kbridge:` users), and `accessCeiling` caps what
+  can be bound; the ceiling is not a boundary against a compromised control
+  plane, which can act through any user bound to `cluster-admin`. Keep the
+  ceiling to what your policy needs.
+- **A stolen connector token, or a compromised connector, can impersonate any
+  user name** (not groups or service accounts). Kubernetes cannot limit
+  `users impersonate` to the `kbridge:` prefix, so the connector's credential
+  reaches every binding whose subject is a `User`, `kbridge:` or not. Bind
+  people outside kbridge by group, and consider the chart's optional
+  `networkPolicy`, which limits connector egress to the API server, the
+  control plane and cluster DNS.
+- **kubectl runs as the connector's uid**, so it can read the token file the
+  same way the connector does. The connection and file flag checks are what
+  keep a command from reading it or sending it elsewhere, and a gap in them is
+  a token leak. Running kubectl under a second uid that cannot read the token
+  is the planned fix.
 - **kbridge's own audit log is editable** by whoever can reach the control
   plane's host or database. The Kubernetes audit log records the same
   requests under `impersonatedUser`.
-- **Per-call connector authentication is the connector id issued at registration.**
-  Mutual TLS is planned before a stable release.
+- **Per-call connector authentication is the connector id issued at
+  registration**, and TLS is server-authenticated only: no client
+  certificates. Mutual TLS is planned before a stable release.
+
+#### Scale and operations
+
+- **One control plane replica.** SQLite allows one writer, so there is no HA
+  or multi-writer support: the chart refuses `replicaCount` above 1, and
+  `database.driver` must be `sqlite`. [Back up](operations.md#backup) before
+  every upgrade.
+- **Database access is serialized.** Under heavy concurrent load, commands
+  queue behind database writes. This is a deliberate trade-off for SQLite
+  correctness; a future PostgreSQL driver would remove it.
+- **No Prometheus metrics endpoint.** Operational visibility is the
+  structured stdout logs and the audit log
+  ([Logs & Health](operations.md#logs--health)).
+- **`kb port-forward` has no idle timeout.** A session with no traffic holds
+  the tunnel open until Ctrl-C or a pod restart. A proxy in front of the
+  control plane may still close it; see
+  [production install](production-install.md#why-not-an-http-ingress).
 
 ### What the platform enforces
 
@@ -580,14 +608,10 @@ provide a hardened baseline regardless of how the deployment is configured.
 #### Every resource a command names is checked
 
 Each resource and namespace a command names, and each object of a manifest
-as its own kind, is checked against the policy, under kubectl's own resource
-names. The line is read with kubectl v1.31's own flag tables, so flags before
-the verb count, a value flag takes the next word as kubectl does, words
-after a real `--` are resources and not flags, and a command or flag kubectl
-does not have is refused. A command that would reach past the policy
-(`--raw`, `create token`, `port-forward` on the connector) or act on the
-connector (an editor, files) is refused for everyone. See
-[rbac.md](rbac.md#how-a-kubectl-command-maps-to-a-request).
+as its own kind, is checked against the policy, read the way kubectl v1.31
+reads the line; a command that would reach past the policy or act on the
+connector is refused for everyone. See [Layer 1](#layer-1--kbridge-rbac-policy-what-users-may-request)
+and [rbac.md](rbac.md#how-a-kubectl-command-maps-to-a-request).
 
 #### Strong-secret enforcement (fail-closed)
 
@@ -692,18 +716,16 @@ An AI agent or a CI job signs in as a token user; see
   `admin_password` only gets a startup warning below 8 characters.
 
 **The two kinds of token never cross.** A user token signs in a user; a connector
-token connects a cluster. Each is refused in the other's place, and the
-refusal says which kind it is:
+token connects a cluster. They are kept in separate tables and created by
+separate commands and console screens. Each is refused in the other's place,
+and the refusal says which kind it is:
 
 - `kb` refuses a connector token in `KBRIDGE_TOKEN` before it sends anything
   (exit code 11);
-- the API refuses one with `401`, by lookup, whatever its prefix:
-  `this is a connector token: it connects a cluster and cannot be used to sign in`;
-- the connector's registration refuses a user token:
-  `this is a user token: it signs in a user and cannot connect a cluster`.
+- the API refuses one with `401`, by lookup, whatever its prefix;
+- the connector's registration refuses a user token.
 
-They are kept in separate tables and created by separate commands and console
-screens.
+The messages are in [agents.md](agents.md#user-tokens-and-connector-tokens).
 
 **Where a token can leak.** `kb` takes a token only from the environment or a
 file, never from a flag, so it stays out of process lists and shell history.
