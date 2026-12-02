@@ -18,7 +18,8 @@ whatever the reason.
 `admin role required` refusal answer an error with
 `{"error":"<message>","kind":"<kind>"}`. `kind` is one of `usage` (400),
 `unauthenticated` (401), `denied` (a policy refusal, 403), `refused` (an
-argument or a protected namespace kbridge refuses for everyone, 403),
+argument, a manifest or a protected namespace kbridge refuses for everyone,
+403),
 `cluster_unavailable` (unknown cluster 404, or no connected connector 503),
 `timeout` (504) and `unavailable` (429, 500). The HTTP status codes are the
 same as before; read `kind` to tell two 403s or two 503s apart. The other
@@ -44,10 +45,10 @@ Body: `{"refresh_token"}`. Returns a new token pair (the old refresh token is
 rotated out). `401` if invalid/expired.
 
 ### `POST /api/v1/auth/logout`
-Body: `{"refresh_token"}`. Invalidates the refresh token.
+Body: `{"refresh_token"}`, at most 1 MiB. Invalidates the refresh token.
 
 ### `POST /api/v1/auth/change-password`
-Body: `{"current_password","new_password"}`. Changes the caller's password.
+Body: `{"current_password","new_password"}`, at most 1 MiB. Changes the caller's password.
 `new_password` must be at least 12 characters, else `400`.
 
 ## Account
@@ -87,6 +88,13 @@ Runs a kubectl command. Body:
 { "command": ["get","pods"], "namespace": "default", "timeout": 30, "stdin": "" }
 ```
 
+`stdin` is passed to kubectl. When the command reads it as a manifest
+(`-f -`), the control plane parses it, checks each object's namespace, and
+passes kubectl its own copy of the objects instead; a manifest it cannot read
+one way only is `403` `refused`, with the document and line. Stdin a command
+does not read has no effect on the check. A body over 1 MiB is `400`
+`{"error":"invalid request: http: request body too large","kind":"usage"}`.
+
 Returns `{output, exit_code, error}`; a `200` whose `error` is set also carries
 `kind` (`unavailable`, or `cluster_unavailable` when the connector went away
 during the command). The cluster's connector runs these one-shot
@@ -110,13 +118,16 @@ audited as `denied`; kubectl's output is not returned.
 
 Every call is recorded in the audit log.
 
-**Refused arguments.** Connection and file-reading flags and the verbs `cp`,
-`proxy`, `plugin`, `config`, and `kustomize` are refused with `403` and
+**Refused arguments.** Connection and file-reading flags, the verbs `cp`,
+`proxy`, `plugin`, `config`, `kustomize` and `edit`, `--raw`, `--edit`,
+`create token`, `apply edit-last-applied` and
+`cluster-info dump --output-directory` are refused with `403` and
 `{"error": "<message>", "kind": "refused"}`, for example
 `{"error": "flag --kubeconfig is not allowed: kbridge manages the cluster connection", "kind": "refused"}`
-or `{"error": "kubectl cp is not supported through kbridge"}`. The attempt is
-audited as `denied`. The same check, `/stream`, `/exec/attach`, and
-`/port-forward` included, runs before RBAC.
+or `{"error": "kubectl cp is not supported through kbridge", "kind": "refused"}`.
+The attempt is audited as `denied`. The same check, `/stream`, `/exec/attach`,
+and `/port-forward` included, runs before RBAC. See
+[rbac.md](rbac.md#refused-for-everyone) for why each is refused.
 
 **Impersonation.** Commands run in the cluster as `kbridge:<email>`. For a
 cluster whose connector lacks the capability the response is `503`
@@ -124,7 +135,9 @@ cluster whose connector lacks the capability the response is `503`
 
 ### `POST /api/v1/clusters/{name}/stream`
 Streams a follow/watch command (`logs -f`, `get -w`). Same request body as
-`exec`. RBAC is checked before the stream starts (403 on denial). On success
+`exec`, at most 1 MiB, except that `stdin` is ignored: a stream gives kubectl
+no stdin, so a stream that names `-f -` is checked on its flags alone. RBAC
+is checked before the stream starts (403 on denial). On success
 returns `200` with a chunked response body that streams stdout/stderr until the
 command ends or the client disconnects (which cancels it). Status codes: `403`
 denied by RBAC or a refused argument (see `/exec`), `404` cluster not found,
