@@ -9,50 +9,49 @@ cluster credential, and you do not need one.
 - Use kubectl syntax: `kb get pods -n team-a`, `kb logs deploy/api -n team-a`.
   Short names work (`po`, `deploy`, `svc`). Put `-n` before `--`: after it
   nothing is a flag. Only kubectl v1.31's own commands and flags are taken.
-- Warnings and errors are on stderr, so `-o json` output parses; streams
-  (`logs -f`, `get -w`) mix both on stdout.
+  `kb version`, `kb api-resources` and `kb explain` work for any role.
 - Name the cluster on every command with `--cluster <name>`, or set
-  `KBRIDGE_CLUSTER`. `kb clusters list` shows the names.
-- Set `KBRIDGE_ERROR_FORMAT=json`, so that when kbridge stops a command you
-  get one JSON object as the last line of stderr (warning lines may come
-  before it): `{"error":{"kind":"denied","message":"...","retryable":false}}`
+  `KBRIDGE_CLUSTER`. If the task names none, run `kb clusters list -o json`:
+  use the only one, or ask the human which when there are several.
+- Set `KBRIDGE_ERROR_FORMAT=json`: when kbridge stops a command, the last line
+  of stderr is `{"error":{"kind":"denied","message":"...","retryable":false}}`.
+- Warnings and errors are on stderr, so `-o json` output parses; streams
+  (`logs -f`, `get -w`) mix both on stdout. A pipe hides `kb`'s exit code:
+  use `set -o pipefail`, or write the output to a file and read it after.
+- Output is byte for byte: `kb exec <pod> -- cat <file> > <file>` copies a
+  file out (`kb cp` is refused).
 
-Before you act, find out what you may do: `kb whoami -o json` shows your
-roles and the clusters and namespaces they allow; `kb auth can-i <verb>
-<resource> -n <namespace> --cluster <name>` answers `yes`, or `no` (exit 1).
-
-What the exit code means:
+`kb whoami -o json` shows your roles and where kbridge's policy lets you act
+(`read-write` means some writes, not every one). `kb auth can-i <verb>
+<resource> -n <ns>` asks only the cluster's own permissions. A command must
+pass both; when unsure, run it once: a refusal changes nothing.
 
 | Exit | `kind` | What to do |
 |---|---|---|
 | 0 | | success |
-| 1 to 9, or any code with no JSON error | the command ran and failed | read stderr, as for kubectl |
+| 1 to 9, or no JSON error | the command ran and failed | read stderr, as for kubectl |
 | 10 | `usage` | fix the command or the setting it names |
-| 11 | `unauthenticated` | stop and tell the human: the token is missing, expired or revoked |
-| 12 | `denied` | your role does not allow a resource or namespace the command names: do not retry; give the human the message |
-| 13 | `refused` | kbridge refuses it for everyone, whatever the role: do not retry; fix what the message names, or give the human the message |
-| 14 | `cluster_unavailable` | check the cluster name; otherwise retry in a minute |
-| 15 | `timeout` | retry once, or set a longer `KBRIDGE_TIMEOUT` (at most `5m`) |
-| 16 | `unavailable` | retry in a minute |
+| 11 | `unauthenticated` | stop and tell the human: the token is missing, empty, expired or revoked |
+| 12 | `denied` | your role does not allow it: do not retry; give the human the message |
+| 13 | `refused` | refused for everyone (`--raw`, `create token`, `--edit`, a duplicate key in a manifest): do not retry; fix what the message names, or report it |
+| 14 | `cluster_unavailable` | `retryable:false`: fix the cluster name; otherwise retry in a minute |
+| 15 | `timeout` | retry once; if it times out again, report it |
+| 16 | `unavailable` | `retryable:true`: retry in a minute; otherwise report the message |
 
-Read `kind`, not the message text. Under `kb exec` the remote command can
-exit 10 to 16 itself: trust the JSON error there.
-
-Refused for everyone: a mistyped command or flag (use the spelling the
-message suggests), `--raw`, `create token`, `--edit` (use `kb apply -f -`),
-and a manifest with a duplicate key or a YAML tag (fix the line it names).
-Each object of a manifest is checked as its own kind; one your role does not
-cover refuses the whole manifest (exit 12, nothing applied).
+Read `kind` and `retryable`, not the message text. Under `kb exec` the remote
+command can exit 10 to 16 itself: trust the JSON error there.
 
 Know these limits:
 
-- In your first minute the cluster may answer `Error from server (Forbidden)`
-  with exit code 1 while it sets up your access: wait, try once more, and if
-  it stays, tell the human. On streams such a Forbidden can be a refusal:
-  treat it like `refused`.
-- A command that times out or is refused returns no partial output.
-  `KBRIDGE_TIMEOUT` bounds one-shot commands only: run anything slow with
-  `kb exec -i <pod> -- <command>`. `kb edit` needs a terminal.
+- In the first minute after your account is created, the cluster may answer
+  `Error from server (Forbidden)` (exit 1) while it sets up your access: wait
+  a minute and retry once. If it stays, the cluster does not allow it: report
+  it, do not retry again. On streams a Forbidden can also be a refusal.
+- One-shot commands return no partial output on a timeout or refusal. Run
+  anything slow or endless with `kb exec -i <pod> -- <command>`; never raise
+  `KBRIDGE_TIMEOUT` to get past a hang. A process you start in a container
+  keeps running after `kb` stops: do not start it again on every retry.
+- `kb edit` needs a terminal: change the manifest and use `kb apply -f -`.
 
 Never ask for a kubeconfig or use any other cluster credential. Never retry a
 `denied` or `refused` command, or try variations of it to get around it. Never

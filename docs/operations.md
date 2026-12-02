@@ -316,7 +316,9 @@ kb admin users token revoke deploy-bot@example.com
 # Every token of deploy-bot@example.com is revoked. Issue a new one with 'kb admin users token rotate deploy-bot@example.com'.
 ```
 
-The AI agent's next command exits 11. In the console, the same actions are
+The AI agent's next command exits 11. Sessions and streams already open
+(`kb logs -f`, `kb exec -i`, `kb port-forward`) are not closed; they end on
+their own. In the console, the same actions are
 **Rotate** and **Revoke** on the user's row in **Users**.
 
 ---

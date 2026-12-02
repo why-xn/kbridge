@@ -38,8 +38,10 @@ kb admin users create --email deploy-bot@example.com --name "Deploy bot" --token
 
 The token is shown once. It expires after 30 days; set 1 to 365 with
 `--expires-in-days`. A token user has no password, and a password user cannot
-be given a token: to change how an account signs in, delete it and create it
-again.
+be given a token: to change how an account signs in, delete it in the
+console's **Users** screen (**Delete**) or with
+`DELETE /api/v1/admin/users/{id}` (there is no `kb` command for it), and
+create it again.
 
 ### In the console
 
@@ -56,9 +58,9 @@ Until a binding names it, the account holds the policy's `default` role
 same way as for a person; see [Onboard a user](admin.md#onboard-a-user),
 step 2. Give it only what its task needs. A role may list resources by any of
 kubectl's names (`deploy`, `deployments`), and the AI agent may type any of
-them; see [Resource names](rbac.md#resource-names). A role that lists
-resources does not cover `kb auth can-i`: bind `viewer` too, or add a rule
-for the `auth` verb with `resources: ["*"]`.
+them; see [Resource names](rbac.md#resource-names). Any role with a rule on
+a cluster admits `kb version`, `api-resources`, `api-versions`, `explain`,
+`auth can-i` and `auth whoami` there.
 
 **Access starts within a minute.** The connector binds a new user, and
 applies a policy change, on its next sync (`sync.interval` in the cluster
@@ -69,7 +71,10 @@ requests, even reads, with kubectl's own error and exit code 1:
 Error from server (Forbidden): pods is forbidden: User "kbridge:deploy-bot@example.com" cannot list resource "pods" in API group "" in the namespace "default"
 ```
 
-`kb admin rbac status` shows `in sync` once the bindings are there.
+`kb admin rbac status` shows `in sync` once the bindings are there. A
+Forbidden that stays after that minute is the cluster's own RBAC (the role's
+[`clusterAccess`](rbac.md#cluster-bindings-clusteraccess)) refusing: the AI
+agent should report it, not retry.
 
 ## Hand over two variables
 
@@ -118,8 +123,10 @@ after it the words belong to the remote command, so
 `kb exec web -- tool --cluster x` passes `--cluster x` to `tool`. Because
 nothing is shared on disk, several AI agents, or one AI agent on several tasks,
 can run `kb` at the same time against different clusters. `kb clusters list`
-shows the cluster names. `kb clusters use` writes the config file, so with a
-token it is refused and tells you to use `--cluster` instead.
+shows the cluster names; when a task names no cluster and there are several,
+the AI agent should ask which. `kb clusters use` writes the config file, so with a
+token it is refused and tells you to use `--cluster` instead. When `--cluster`
+is given twice, the last one wins.
 
 ## Find out what it may do
 
@@ -263,7 +270,13 @@ Other messages you will see:
   under `kb exec`: `kb exec web -- sh -c 'exit 12'` exits 12. Use the JSON
   error as the signal there.
 - **A one-shot command that times out or is refused returns only the error.**
-  Output kubectl printed before that is not returned.
+  Output kubectl printed before that is not returned. Raising
+  `KBRIDGE_TIMEOUT` does not get a hung command through; run it with
+  `kb exec -i` instead.
+- **A pipe hides `kb`'s exit code**: in `kb describe pod x | tail` the shell
+  reports `tail`'s. Use `set -o pipefail`, or redirect to a file.
+- **Binary output** comes through byte for byte on one-shot commands:
+  `kb exec web -- cat /data/dump.gz > dump.gz`.
 - **`KBRIDGE_TIMEOUT`** (a duration from `1s` to `5m`, default `5m`) bounds
   one-shot commands only. Streams have no deadline. A cluster runs at most 4
   one-shot commands at once, from all users together, so run anything slow
@@ -290,7 +303,9 @@ A user token always expires, so rotate it before then:
 the old one working for a grace period, 24 hours by default, so the AI agent
 does not stop while you deploy the new token.
 `kb admin users token revoke deploy-bot@example.com` ends every token of the
-account at once, and the AI agent's next command exits 11.
+account at once, and the AI agent's next command exits 11. Revoking a token
+or deleting the user does not close sessions and streams already open
+(`kb logs -f`, `kb exec -i`, `kb port-forward`): they end on their own.
 [User-Token Rotation](operations.md#user-token-rotation) has the options, the
 output and the console's buttons.
 
@@ -310,7 +325,9 @@ cluster. Neither works in the other's place:
   `registration rejected: this is a user token: it signs in a user and cannot connect a cluster`.
 
 A token user cannot use the admin console or `kb admin`, sign in with a
-password, or create tokens.
+password, or create tokens. `KBRIDGE_TOKEN` is for user tokens: a password
+user's session access token also signs in there, but expires within the
+hour and is never refreshed, so it is not supported for unattended use.
 
 ## What an AI agent must never do
 
