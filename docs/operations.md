@@ -188,6 +188,11 @@ time and before the old certificate's `notAfter`
 (`-o jsonpath='{.status.notAfter}'`). After you add a host to the
 Certificate's `dnsNames`, restart the same way once cert-manager reissues it.
 
+The restart is a short outage: the chart uses the `Recreate` strategy, so the
+old pod stops before the new one is ready. Open shells, `logs -f` streams and
+port-forwards end, connectors reconnect, and one-shot commands fail with exit
+14 for a few seconds. Do it in a quiet moment before `notAfter`.
+
 ## Connector-Token Rotation
 
 Rotate in three steps: issue the new token, give it to the connector, then
@@ -248,7 +253,7 @@ any connector still using the old one at once, and that connector stops
 If the control plane's `auth.token_pepper` (or `jwt_secret` with an empty
 `token_pepper`) is rotated, all existing connector tokens and user tokens become
 invalid: re-issue the connector tokens, and `kb admin users token rotate` each
-token user.
+token user. See [Rotating the control plane's secrets](#rotating-the-control-planes-secrets).
 
 ### What happens to the connector during rotation
 
@@ -316,6 +321,31 @@ The AI agent's next command exits 11. In the console, the same actions are
 
 ---
 
+## Rotating the control plane's secrets
+
+The control plane reads `jwt_secret`, `token_pepper` and `admin_password`
+once, when it starts. With `auth.existingSecret`, edit that Secret and restart
+the control plane yourself: the chart's checksum annotation covers only a
+Secret the chart renders, so a change to your own Secret restarts nothing.
+
+```bash
+kubectl -n kbridge patch secret kbridge-control-plane-secrets --type merge \
+  -p "{\"stringData\":{\"jwt_secret\":\"$(openssl rand -hex 32)\"}}"
+kubectl -n kbridge rollout restart deploy/kbridge-control-plane
+kubectl -n kbridge rollout status deploy/kbridge-control-plane
+```
+
+Without `existingSecret`, pass the new value to `helm upgrade` with your
+values ([Helm upgrade](#helm-upgrade)); the upgrade restarts the control
+plane. Either way the restart is a short outage, as in
+[Certificate renewal](#certificate-renewal).
+
+| Secret | What the rotation ends |
+|---|---|
+| `jwt_secret` | Every access token. `kb` and the console get a new one with their refresh token, so users do not notice while it is valid. With `token_pepper` empty it also ends every connector token and user token, as below |
+| `token_pepper` | Every connector token and every user token, at once. `kb admin connector-tokens list` and `kb admin users list` still show them as not revoked. Issue each cluster a new connector token ([Connector-Token Rotation](#connector-token-rotation)) and `kb admin users token rotate` each token user, then revoke the old connector tokens |
+| `admin_password` | Nothing: it only seeds the admin account when that account does not exist. Change the admin's password as [security.md](security.md#1-change-the-admin-password) describes |
+
 ## RBAC sync
 
 ```bash
@@ -373,7 +403,7 @@ Find the row that starts with what you see. The exit codes are `kb`'s
 | What you see | Cause | Fix |
 |--------------|-------|-----|
 | `Error: cluster "<name>": connector is disconnected` (a stream says `Error: cluster "<name>" cannot stream right now`, `exec -i` says `Error: cluster connector is disconnected`), exit 14; `kb clusters list` shows `disconnected` | The cluster's connector is down, crash-looping, or cannot reach the control plane | `kubectl -n kbridge get pod -l app.kubernetes.io/name=kbridge-connector`, then `kubectl -n kbridge logs <connector-pod> --tail=50` for the pod that is not `Running` (during a rollout, `logs deploy/kbridge-connector` may show the healthy old pod): the log names the cause (next rows). A pod that restarts without an error failed its exec probe, which reads `/tmp/kbridge-connector-healthy`; see `kubectl -n kbridge describe pod <connector-pod>` |
-| Connector log `Connector error: registering with control plane: registration rejected: <reason>`, where `<reason>` is `invalid connector token`, `connector token revoked`, `connector token expired`, `token not valid for requested cluster` or `this is a user token: it signs in a user and cannot connect a cluster`; the pod is in `CrashLoopBackOff` | The token is revoked, expired, wrong or a user token, or the control plane's `auth.token_pepper` (or, with the pepper empty, `jwt_secret`) changed | `kb admin connector-tokens list`: the connector's token `PREFIX` must be listed with `REVOKED` `false`; a token created with `--expires-in-days` also has an `expires_at` (`GET /api/v1/admin/connector-tokens`) that must be in the future. Issue a new one and give it to the connector as in [Connector-Token Rotation](#connector-token-rotation). Rotating `jwt_secret` with `token_pepper` empty does this to every connector and refuses every user token too (password users are refreshed silently while their refresh token is valid): set a dedicated `token_pepper` before rotating, or afterwards re-issue every connector token and `kb admin users token rotate` each token user |
+| Connector log `Connector error: registering with control plane: registration rejected: <reason>`, where `<reason>` is `invalid connector token`, `connector token revoked`, `connector token expired`, `token not valid for requested cluster` or `this is a user token: it signs in a user and cannot connect a cluster`; the pod is in `CrashLoopBackOff` | The token is revoked, expired, wrong or a user token, or the control plane's `auth.token_pepper` (or, with the pepper empty, `jwt_secret`) changed | `kb admin connector-tokens list`: the connector's token `PREFIX` must be listed with `REVOKED` `false`; a token created with `--expires-in-days` also has an `expires_at` (`GET /api/v1/admin/connector-tokens`) that must be in the future. Issue a new one and give it to the connector as in [Connector-Token Rotation](#connector-token-rotation). Rotating `jwt_secret` with `token_pepper` empty does this to every connector and refuses every user token too (password users are refreshed silently while their refresh token is valid): set a dedicated `token_pepper` before rotating, or afterwards re-issue every connector token and `kb admin users token rotate` each token user. After a pepper change every listed token is dead although `REVOKED` says `false` ([Rotating the control plane's secrets](#rotating-the-control-planes-secrets)) |
 | Connector log `dialing control plane: context deadline exceeded` | Port 9090 is not reachable from the connector, a NetworkPolicy blocks it, or the connector's TLS does not match the control plane's certificate | `kubectl -n kbridge exec deploy/kbridge-connector -- nc -zv <control-plane-host> 9090`; check that `controlPlane.tls.caCert` is the CA that signed the control plane's certificate and that the host is in its names ([production install §8](production-install.md#8-verify-the-deployment)) |
 | `Error: authentication required: run 'kb login' first`, exit 11 | You are logged out, or the refresh token expired (`kb` refreshes the access token on its own until then) | `kb login` |
 | `Error: not signed in to <url>: the stored session is for another control plane; run 'kb login' or set KBRIDGE_TOKEN`, exit 11 | `KBRIDGE_URL` names another control plane than the one `kb login` signed in to | Unset `KBRIDGE_URL`, or run `kb login` against it |
@@ -388,7 +418,7 @@ Find the row that starts with what you see. The exit codes are `kb`'s
 | `Error: flag --raw is not allowed …`, `Error: kubectl create token is not supported through kbridge …`, `Error: flag --edit is not allowed …`, exit 13 | Refused for everyone, admins included | Use what the message names instead ([rbac.md](rbac.md#refused-for-everyone)) |
 | `Error from server (Forbidden)`, exit 1, for a user created or bound less than a minute ago | The connector binds users on its next sync (`sync.interval`, 60 s by default) | Wait for `in sync` in `kb admin rbac status` ([RBAC sync](#rbac-sync)) |
 | `x509: certificate signed by unknown authority` | The control plane's certificate comes from a private CA the CLI does not trust | Give the CLI the CA as [security.md](security.md#4-trust-the-control-planes-ca-on-the-cli-keep-insecure_skip_verify-off) describes |
-| `x509: certificate is valid for <names>, not <host>` | The host you dial is not in the certificate | Add it to the Certificate's `dnsNames` ([production install §3a](production-install.md#3a-issue-the-control-planes-certificate)) and restart once it is reissued ([Certificate renewal](#certificate-renewal)); for a dev certificate, regenerate it with `make certs` |
+| `x509: certificate is valid for <names>, not <host>`, or `x509: cannot validate certificate for <ip> because it doesn't contain any IP SANs` | The host or IP address you dial is not in the certificate | Dial a name the certificate lists, or add the one you dial to the Certificate's `dnsNames` ([production install §3a](production-install.md#3a-issue-the-control-planes-certificate)) and restart once it is reissued ([Certificate renewal](#certificate-renewal)); for a dev certificate, regenerate it with `make certs` |
 | `x509: certificate has expired` while the Secret is fresh | The control plane still serves the certificate it read at start | Restart the control plane ([Certificate renewal](#certificate-renewal)) |
 | `Error: too many concurrent streams; try again later` (`logs -f`, `-w`) or `Error: too many concurrent sessions` (`exec -i`, `port-forward`), exit 16 | `streams.max_concurrent` live sessions are open (default 50) | Raise `streams.max_concurrent` (`streams.maxConcurrent` in the chart), or wait for sessions to end |
 | `Error: login failed: {"error":"too many attempts, slow down","kind":"unavailable"}` | The [login rate limit](security.md#login-rate-limiting) | Wait a minute, then log in again |
@@ -449,6 +479,42 @@ kubectl -n kbridge logs deploy/kbridge-connector -f
 ```
 
 ---
+
+## Uninstall
+
+**Back up first** ([Backup](#backup)). `helm uninstall kbridge-control-plane`
+deletes the control plane's PVC, `kbridge-control-plane-data`, and with it
+every user, token and audit row: the chart does not keep it.
+
+In each target cluster, remove the connector and the bindings it made. Helm
+does not remove those bindings, and a cluster-admin binding left for a
+`kbridge:` user is usable by anything that may impersonate that name:
+
+```bash
+helm uninstall kbridge-connector -n kbridge
+kubectl delete clusterrolebindings -l app.kubernetes.io/managed-by=kbridge
+kubectl delete rolebindings -A -l app.kubernetes.io/managed-by=kbridge
+kubectl -n kbridge delete secret kbridge-connector-secrets --ignore-not-found
+kubectl delete namespace kbridge
+```
+
+Where the control plane runs in the same namespace, as in the quick start,
+skip the last line here: deleting the namespace takes the control plane with
+it.
+
+Then remove the control plane:
+
+```bash
+helm uninstall kbridge-control-plane -n kbridge
+kubectl -n kbridge delete secret kbridge-control-plane-secrets kbridge-control-plane-tls --ignore-not-found
+kubectl -n kbridge delete certificate kbridge-control-plane-tls --ignore-not-found
+kubectl delete namespace kbridge
+```
+
+Also remove what you created beside the charts: a LoadBalancer Service, an
+ingress-nginx `tcp-services` entry for port 9090 (production install), DNS
+records, and the `kb` config on each machine (`kb logout`, then
+`rm ~/.kbridge/config.yaml`).
 
 ## Known Limitations
 
