@@ -129,6 +129,10 @@ else changed the object meanwhile the save fails with a `Conflict`: run
 **Local manifests (`-f`).** kubectl runs on the connector, so the CLI reads local
 `-f` inputs — files, directories (`-R` to recurse) and `-` (stdin) — and sends
 their contents along. `http(s)` URLs are fetched by the CLI (10 MiB limit).
+The control plane checks every object's namespace and hands kubectl its own
+copy of the objects, without comments; a manifest it cannot read one way only
+(a duplicate key, a YAML tag) is refused with the line to fix. See
+[rbac.md](rbac.md#manifests--f).
 Kustomize (`-k`) is not supported; pipe it instead:
 
 ```bash
@@ -139,8 +143,9 @@ kubectl kustomize ./overlay | kb apply -f -
 
 **Default namespace.** Without `-n`, commands run in the `default` namespace, as
 with plain kubectl. Only kubectl's own `-n`/`--namespace` counts, in any form
-(`-n x`, `-nx`, `--namespace=x`), and only before `--`: in
-`kb exec web -- grep -n web /f` the namespace is `default`.
+(`-n x`, `-nx`, `--namespace=x`), before or after the verb, and only before
+`--`: in `kb exec web -- grep -n web /f` the namespace is `default`, and so it
+is in `kb get pod/x -- secret/y -n team-a`.
 
 **One-shot commands.** A command without a follow/watch flag and without
 `exec -i`/`-it` is one-shot: the connector runs it and `kb` prints the output when
@@ -217,19 +222,42 @@ answers `authentication required` is the cue to run `kb login`.
 
 ## When a command is refused
 
-A refusal comes from kbridge's policy, from the cluster's RBAC, or from a
-rule kbridge applies to everyone. The error text tells you which.
+A refusal comes from kbridge's policy, from a rule kbridge applies to
+everyone, or from the cluster's RBAC. The exit code and the error text tell
+you which.
 
-**kbridge's policy** refused it before it reached the cluster:
+**kbridge's policy** refused it before it reached the cluster (exit 12,
+`denied`):
 
 ```text
-Error: permission denied: delete pod in namespace "kube-system" on cluster "prod-us-east" is not allowed for dev@example.com; ask a kbridge admin to extend your role
+Error: permission denied: delete pods in namespace "kube-system" on cluster "prod-us-east" is not allowed for dev@example.com; ask a kbridge admin to extend your role
 ```
 
-Your role does not allow that verb, resource or namespace. Ask a kbridge
-admin to extend your role, and give them the message.
+Your role does not allow that verb, resource or namespace. The message names
+the resource by its plural and the first one your role does not allow: a
+command is checked for every resource it names (`kb get pods,svc`,
+`kb get pod/a secret/b`), so one of them is enough. Ask a kbridge admin to
+extend your role, and give them the message.
 
-**The cluster's RBAC** refused it after kbridge allowed it:
+**A rule kbridge applies to everyone** refused it (exit 13, `refused`): a
+flag, verb or manifest kbridge does not pass on, or a namespace `reserved for
+the kbridge connector`:
+
+```text
+Error: flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'
+Error: the manifest on stdin, document 1: line 7: the key "namespace" twice in one mapping; YAML forbids duplicate keys, remove one
+```
+
+No role change unblocks these. The message says what to do instead: write
+the command another way, or fix the manifest at the line it names.
+[rbac.md](rbac.md#refused-for-everyone) lists them. On a stream (`logs -f`,
+`exec -i`/`-it`, `port-forward`) a refusal by the connector comes from the
+cluster as
+`Error from server (Forbidden): namespace "kbridge" is reserved for the kbridge connector ...`
+and exits 1.
+
+**The cluster's RBAC** refused it after kbridge allowed it (kubectl's own
+error, exit 1):
 
 ```text
 Error from server (Forbidden): pods "x" is forbidden: User "kbridge:dev@example.com" cannot delete resource "pods" in API group "" in the namespace "default"
@@ -239,30 +267,17 @@ Your role allows it, but the cluster has no binding that lets
 `kbridge:<your email>` do it there. Ask the admin to add `clusterAccess` for
 that namespace to your role.
 
-**A rule kbridge applies to everyone** says the namespace `is reserved for
-the kbridge connector`, or that a flag, verb or request `is not allowed` through
-kbridge:
-
-```text
-Error: reading secrets across all namespaces is not allowed through kbridge
-```
-
-No role change unblocks these; see the list below. On a stream (`logs -f`,
-`exec -i`/`-it`, `port-forward`) the same refusal comes from the cluster as
-`Error from server (Forbidden): namespace "kbridge" is reserved for the kbridge connector ...`
-and exits 1.
-
 Before you ask, check three things:
 
-- **Type the resource the way your role lists it.** `resources: ["pods"]`
-  admits `kb get pods`, not `kb get pod` or `kb get po`. The error repeats the
-  word you typed.
-- **Put flags after the resource**, or write a value flag as `--flag=value`.
-  Before the resource, kbridge takes the word after a flag it does not know,
-  even a true/false flag such as `--no-headers`, as that flag's value:
-  `kb get --no-headers pods` has no resource, and a role that lists resources
-  refuses it. See
-  [rbac.md](rbac.md#how-a-kubectl-command-maps-to-a-request).
+- **Put `-n` before `--`.** After `--` nothing is a flag, as in kubectl:
+  `kb get pod/x -- secret/y -n team-a` runs, and is checked, in `default`.
+- **Write a flag kbridge does not know as `--flag=value`**, or put it after
+  the resource. Before the resource, kbridge cannot tell whether such a flag
+  took the next word, so only a role with `resources: ["*"]` admits the
+  command, and the denial ends
+  `(write flags as --flag=value or put them after the resource)`. kubectl's
+  common flags (`--no-headers`, `--sort-by`, `--timeout`, …) are known. See
+  [rbac.md](rbac.md#flags).
 - **See who the cluster thinks you are** (the default `viewer` role allows
   it):
 
@@ -274,12 +289,9 @@ Before you ask, check three things:
   # Extra: kbridge-request-id   [req-3fd7b2927b14dc01]
   ```
 
-Some commands kbridge refuses for everyone, whatever the role: connection and
-file flags such as `--server` or `--kubeconfig`, verbs such as `cp`, `proxy`
-and `config`, and anything in the connector's own namespace. See
-[security.md](security.md#layer-2--the-connector-what-kubectl-can-actually-do)
-for the full list. Admins: [rbac.md](rbac.md) says how a command maps to a
-rule and how to add `clusterAccess`.
+Resource names need no care: `kb get po`, `kb get pod` and `kb get pods` are
+the same request, whichever your role lists. Admins: [rbac.md](rbac.md) says
+how a command maps to a rule and how to add `clusterAccess`.
 
 ## Admin (requires the kbridge admin account)
 
@@ -376,7 +388,7 @@ prints the API response. See
 ## Global behaviour
 
 - A `401` response means your token expired — run `kb login` again.
-- Permission errors (`403`) come from the RBAC policy; see [When a command is refused](#when-a-command-is-refused).
+- A `403` is a policy denial or a refusal for everyone; see [When a command is refused](#when-a-command-is-refused).
 
 ### Exit codes
 
@@ -394,8 +406,9 @@ command ran. When kbridge stopped it, the code says why:
 | 16 | `unavailable` | the control plane cannot be reached or failed |
 
 An error on your own machine that `kb` cannot classify, such as an editor that
-fails or a manifest file that does not parse, also exits 10: `kb` could not run
-the command locally. Read the message and fix the command; do not retry it
+fails or a manifest file that cannot be read, also exits 10: `kb` could not run
+the command locally. A manifest that kbridge cannot parse is refused by the
+control plane instead (13, with the line to fix). Read the message and fix the command; do not retry it
 unchanged.
 
 `KBRIDGE_ERROR_FORMAT=json` prints such a failure as one JSON object, the last
