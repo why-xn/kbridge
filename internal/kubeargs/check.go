@@ -68,6 +68,10 @@ func Check(args []string) error {
 	if refusedVerbs[verb] {
 		return fmt.Errorf("kubectl %s is not supported through kbridge", verb)
 	}
+	if verb == "edit" { // kb edit fetches, edits locally and applies; it never sends this verb
+		return fmt.Errorf("kubectl edit is not supported through kbridge: it would start an editor on the connector; " +
+			"use kb edit, which edits on your machine, or kb apply -f - without a terminal")
+	}
 	if verb != "" {
 		if err := checkSubcommand(verb, args[at+1:]); err != nil {
 			return err

@@ -20,6 +20,7 @@ const (
 	leadMsg   = "flag %s must come after the command or be written as %s=<value>"
 	rawMsg    = "flag --raw is not allowed: it sends a request to any API path, past kbridge's policy; use the kubectl command for the object instead, such as 'kb get pods -n <namespace>'"
 	outDirMsg = "flag --output-directory is not allowed: the connector does not write local files; without it cluster-info dump prints to stdout"
+	editMsg   = "kubectl edit is not supported through kbridge: it would start an editor on the connector; use kb edit, which edits on your machine, or kb apply -f - without a terminal"
 	tokMsg    = "kubectl create token is not supported through kbridge: it returns a service account token, a cluster credential, and kbridge never hands a user one"
 )
 
@@ -88,6 +89,8 @@ func TestCheck(t *testing.T) {
 		{"create -n dev token default", tokMsg},
 		{"create --field-manager x token default", tokMsg},
 		{"create --dry-run=client token default", tokMsg},
+		{"edit deploy/web", editMsg},
+		{"-n dev edit cm/x", editMsg},
 		{"cluster-info dump --output-directory=/tmp/x", outDirMsg},
 		{"cluster-info dump --output-directory /tmp/x", outDirMsg},
 		{"cluster-info --output-directory /tmp/x dump", outDirMsg},
