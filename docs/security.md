@@ -308,15 +308,21 @@ bindings:
 ```
 
 Layer 1 checks every resource and namespace a command names, read the way
-kubectl reads the command, and for manifests what kubectl receives is what
-was checked: the control plane parses the manifest, checks each object's
-namespace, and sends kubectl its own copy of exactly those objects, never the
-bytes the client sent. A manifest that could be read two ways is refused.
+kubectl v1.31 reads the command, with kubectl's own tables of commands and
+flags: a command or flag that is not in them is refused, since kbridge
+cannot check what it cannot read. For manifests what kubectl receives is what
+was checked: the control plane parses the manifest, checks each object as
+its own kind in its own namespace, and sends kubectl its own copy of exactly
+those objects, never the bytes the client sent, or nothing when one object
+is not allowed. A manifest that could be read two ways is refused.
 [rbac.md](rbac.md#how-a-kubectl-command-maps-to-a-request) has the rules.
 
 A request denied by this layer is rejected at the control plane with `403`
 (kind `denied`) and recorded in the audit log with status `denied` — the
-connector never sees it.
+connector never sees it. A request in a protected namespace (next section)
+is refused before this layer answers (`403`, kind `refused`): the connector
+reports its protected namespaces when it registers, and no role can unblock
+them.
 
 See [rbac.md](rbac.md) for the full policy reference including wildcards,
 hot-reload, and the `default` role.
@@ -350,9 +356,11 @@ valid until that command ends. The window:
   written in those namespaces. A cluster-wide list or watch names no
   namespace, so `kb get pods -A`, `kb get events -A` and the like still return
   objects in protected namespaces; only Secrets are refused cluster-wide (next
-  item). A port-forward into a protected namespace fails with
-  `Error: port-forward failed: kubectl port-forward did not establish all ports`,
-  without naming the reason;
+  item). The control plane refuses a command, stream, exec or port-forward
+  in a protected namespace before it reaches the connector, with
+  `namespace "<ns>" is reserved for the kbridge connector` (exit 13); the
+  window is the check that remains when a connector older than v0.4.0 does
+  not report them;
 - refuses `GET /api/v1/secrets` and `/api/v1/watch/secrets`, the cluster-wide
   secrets list and watch.
 - refuses the kubelet node proxy, `/api/v1/nodes/<node>/proxy/...`, which
@@ -379,6 +387,10 @@ on the connector:
   never reads a file on the connector. The `kb` CLI reads local files and fetches
   `-f <URL>` itself and sends the content on stdin. The verbs `cp`, `proxy`,
   `plugin`, `config` and `kustomize` are refused outright.
+- **`port-forward` outside the port-forward path** is refused: on the
+  one-shot or stream path kubectl would listen on the connector pod, a
+  tunnel into the cluster open to anything that can reach that pod.
+  `kb port-forward` listens on the user's machine.
 - **Commands that act past the policy or on the connector** are refused:
   `--raw` on any verb (any API path), `create token` (a service account
   token), the `edit` verb, `apply edit-last-applied` and `--edit` (an editor
@@ -507,10 +519,20 @@ match it to the Kubernetes audit event by email, cluster and time.
 - **Upper-case short names** (`kb get PO`) are checked as the resource, but
   kubectl refuses them (`the server doesn't have a resource type "PO"`), so
   they only fail later.
-- **kbridge's lists of kubectl's flags were compared with kubectl v1.30**,
-  while the connector ships kubectl v1.31.0. A flag kbridge does not know
-  fails closed (see [rbac.md](rbac.md#flags)); a flag whose arity changed in
-  v1.31 was not looked for.
+- **kbridge's tables of kubectl's commands and flags are kubectl v1.31's**,
+  the kubectl the connector ships. A flag not in them is refused (see
+  [rbac.md](rbac.md#flags)). They must be regenerated and checked against
+  the new binary whenever the connector's kubectl is upgraded: a flag that
+  newer kubectl reads differently would be read the v1.31 way.
+- **A built-in kind name declared under another API group** is checked as
+  the built-in: `kind: Pod` with `apiVersion: evil.io/v1` is checked as
+  pods. The API server then acts on the custom kind, if one exists, under
+  the cluster's RBAC.
+- **A rule entry without a group matches a custom kind in any group**:
+  `resources: ["widgets"]` admits `kind: Widget` of `example.com` and of
+  `other.io`. Write `widgets.example.com` to name one group.
+- **kubectl's stderr is apart from stdout on one-shot commands only.** On a
+  stream (`logs -f`, `get -w`) both arrive as one stream on `kb`'s stdout.
 - **Cluster-wide `edit` or `admin` bindings are not checked for Pod
   Security.** The connector refuses a namespaced binding to a role that can create
   pods unless the namespace enforces `baseline` or `restricted`, but a
@@ -551,11 +573,14 @@ provide a hardened baseline regardless of how the deployment is configured.
 
 #### Every resource a command names is checked
 
-Each resource and namespace a command names, and each object of a manifest,
-is checked against the policy, under kubectl's own resource names. Flags
-before the verb count, words after a real `--` are resources and not flags,
-and a command that would reach past the policy (`--raw`, `create token`) or
-act on the connector (an editor, files) is refused for everyone. See
+Each resource and namespace a command names, and each object of a manifest
+as its own kind, is checked against the policy, under kubectl's own resource
+names. The line is read with kubectl v1.31's own flag tables, so flags before
+the verb count, a value flag takes the next word as kubectl does, words
+after a real `--` are resources and not flags, and a command or flag kubectl
+does not have is refused. A command that would reach past the policy
+(`--raw`, `create token`, `port-forward` on the connector) or act on the
+connector (an editor, files) is refused for everyone. See
 [rbac.md](rbac.md#how-a-kubectl-command-maps-to-a-request).
 
 #### Strong-secret enforcement (fail-closed)
