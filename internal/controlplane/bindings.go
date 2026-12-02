@@ -203,7 +203,7 @@ func (s *HTTPServer) handleRBACStatus(c *gin.Context) {
 		row, err := s.rbacStatusFor(c.Request.Context(), a)
 		if err != nil {
 			log.Printf("rbac status for cluster=%s: %v", a.ClusterName, err)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 			return
 		}
 		out = append(out, row)

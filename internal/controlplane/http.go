@@ -217,13 +217,13 @@ func (s *HTTPServer) handleAdminClusters(c *gin.Context) {
 	statuses, err := s.clusterStatuses(ctx)
 	if err != nil {
 		log.Printf("listing admin clusters: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	persisted, err := s.adminHandlers.store.ListClusters(ctx)
 	if err != nil {
 		log.Printf("listing admin clusters: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"clusters": s.adminClusters(statuses, persisted)})
@@ -310,8 +310,7 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 
 	// Parse request body
 	var req ExecRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		respondError(c, http.StatusBadRequest, KindUsage, "invalid request: "+err.Error())
+	if !bindJSON(c, &req) {
 		return
 	}
 
@@ -578,8 +577,7 @@ func (s *HTTPServer) recordExecResult(c *gin.Context, cluster string, req ExecRe
 func (s *HTTPServer) handleStreamCommand(c *gin.Context) {
 	clusterName := c.Param("name")
 	var req ExecRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		respondError(c, http.StatusBadRequest, KindUsage, "invalid request: "+err.Error())
+	if !bindJSON(c, &req) {
 		return
 	}
 	if len(req.Command) == 0 {

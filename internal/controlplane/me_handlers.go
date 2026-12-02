@@ -25,13 +25,13 @@ type meView struct {
 func (h *AdminHandlers) HandleMe(c *gin.Context) {
 	claims := auth.GetUserFromContext(c)
 	if claims == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		respondError(c, http.StatusUnauthorized, KindUnauthenticated, "unauthorized")
 		return
 	}
 	ctx := c.Request.Context()
 	user, err := h.store.GetUserByID(ctx, claims.UserID)
 	if err == nil && user == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		respondError(c, http.StatusNotFound, KindUsage, "user not found")
 		return
 	}
 	v, err := h.meView(c, user, err)
@@ -42,7 +42,7 @@ func (h *AdminHandlers) HandleMe(c *gin.Context) {
 	}
 	if err != nil {
 		log.Printf("me for user %s: %v", claims.UserID, err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	c.JSON(http.StatusOK, v)

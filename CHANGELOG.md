@@ -196,6 +196,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   30 s. `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE` set but empty is exit 11
   naming the variable, and no longer falls back to `kb login` or creates
   `~/.kbridge`.
+- **Every API error carries `kind`**, the auth endpoints' 400s and 403s, the
+  admin endpoints and `/api/v1/me` included, and a body that cannot be read
+  says what is wrong with it (`invalid request: cluster_name is required`)
+  instead of a bare `invalid request`. `POST /api/v1/admin/users/{id}/token`
+  takes no body for its defaults. See [docs/api.md](docs/api.md).
 - **`kb attach` runs only as `kb attach -i POD`** (or `-it`), on the
   interactive path, with `-n` and `-c` and no command. Without `-i` it went
   the one-shot path, never ended, and held every user's one-shot commands on

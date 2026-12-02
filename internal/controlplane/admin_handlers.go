@@ -84,29 +84,28 @@ const MaxConnectorTokenDays = 3650
 // once and never stored.
 func (h *AdminHandlers) HandleCreateConnectorToken(c *gin.Context) {
 	var req createConnectorTokenRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+	if !bindJSON(c, &req) {
 		return
 	}
 	if req.ExpiresInDays < 0 || req.ExpiresInDays > MaxConnectorTokenDays {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("expires_in_days must be between 1 and %d days, or 0 or left out for a token that never expires", MaxConnectorTokenDays)})
+		respondError(c, http.StatusBadRequest, KindUsage, fmt.Sprintf("expires_in_days must be between 1 and %d days, or 0 or left out for a token that never expires", MaxConnectorTokenDays))
 		return
 	}
 
 	ctx := c.Request.Context()
 	cluster, err := h.findOrCreateCluster(ctx, req.ClusterName)
 	if errors.Is(err, errClusterName) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		respondError(c, http.StatusBadRequest, KindUsage, err.Error())
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 
 	plaintext, prefix, err := generateConnectorToken()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 
@@ -124,7 +123,7 @@ func (h *AdminHandlers) HandleCreateConnectorToken(c *gin.Context) {
 		ExpiresAt:   expiresAt,
 	}
 	if err := h.store.CreateConnectorToken(ctx, token); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 
@@ -142,7 +141,7 @@ func (h *AdminHandlers) HandleListConnectorTokens(c *gin.Context) {
 	if name := c.Query("cluster"); name != "" {
 		cluster, err := h.store.GetClusterByName(ctx, name)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 			return
 		}
 		if cluster == nil {
@@ -151,7 +150,7 @@ func (h *AdminHandlers) HandleListConnectorTokens(c *gin.Context) {
 		}
 		tokens, err := h.store.ListConnectorTokensByCluster(ctx, cluster.ID)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"tokens": toConnectorTokenResponses(tokens, cluster.Name)})
@@ -160,14 +159,14 @@ func (h *AdminHandlers) HandleListConnectorTokens(c *gin.Context) {
 
 	clusters, err := h.store.ListClusters(ctx)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	out := []connectorTokenResponse{}
 	for _, cluster := range clusters {
 		tokens, err := h.store.ListConnectorTokensByCluster(ctx, cluster.ID)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 			return
 		}
 		out = append(out, toConnectorTokenResponses(tokens, cluster.Name)...)
@@ -288,22 +287,22 @@ func (h *AdminHandlers) HandleListUsers(c *gin.Context) {
 	ctx := c.Request.Context()
 	users, err := h.store.ListUsers(ctx)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	activity, err := h.store.UserActivity(ctx, time.Now().Add(-7*24*time.Hour))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	names, err := h.clusterNames(ctx)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	out, err := h.userViews(ctx, users, activity, names)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"users": out})
@@ -353,18 +352,17 @@ func (h *AdminHandlers) userView(u *User, a UserActivity, clusters []string) use
 // token is returned once.
 func (h *AdminHandlers) HandleCreateUser(c *gin.Context) {
 	var req createUserRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+	if !bindJSON(c, &req) {
 		return
 	}
 	req.Email = normalEmail(req.Email)
 	if err := req.check(); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": refusalText(err)})
+		respondError(c, http.StatusBadRequest, KindUsage, refusalText(err))
 		return
 	}
 	ctx := c.Request.Context()
 	if existing, _ := h.store.GetUserByEmail(ctx, req.Email); existing != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "email already in use"})
+		respondError(c, http.StatusConflict, KindUsage, "email already in use")
 		return
 	}
 	user, err := h.newUser(req)
@@ -372,7 +370,7 @@ func (h *AdminHandlers) HandleCreateUser(c *gin.Context) {
 		err = h.store.CreateUser(ctx, user)
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	log.Printf("user created: user=%q sign_in=%s by=%q", user.Email, user.SignIn, actor(c))
@@ -412,7 +410,7 @@ func (h *AdminHandlers) issueFirstToken(c *gin.Context, user *User, days int) {
 	if err != nil {
 		log.Printf("issuing first token for %s: %v", user.Email, err)
 		_ = h.store.DeleteUser(ctx, user.ID)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	log.Printf("user token created: user=%q prefix=%s by=%q", user.Email, tok.TokenPrefix, actor(c))
@@ -449,13 +447,13 @@ type rotatedUserToken struct {
 // keeps working for grace_hours. The new token is returned once.
 func (h *AdminHandlers) HandleRotateUserToken(c *gin.Context) {
 	var req rotateUserTokenRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+	// Both fields are optional, so no body at all is {}: the defaults.
+	if c.Request.ContentLength != 0 && !bindJSON(c, &req) {
 		return
 	}
 	grace, err := req.grace()
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		respondError(c, http.StatusBadRequest, KindUsage, err.Error())
 		return
 	}
 	ctx := c.Request.Context()
@@ -526,31 +524,30 @@ func refusalText(err error) string {
 func tokenRefusal(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, ErrTokenUserNotFound):
-		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		respondError(c, http.StatusNotFound, KindUsage, "user not found")
 	case errors.Is(err, ErrUserTokenRequest):
-		c.JSON(http.StatusBadRequest, gin.H{"error": refusalText(err)})
+		respondError(c, http.StatusBadRequest, KindUsage, refusalText(err))
 	default:
 		log.Printf("user token for user %s: %v", c.Param("id"), err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 	}
 }
 
 // HandleUpdateUser updates a user's name, active state, and/or password.
 func (h *AdminHandlers) HandleUpdateUser(c *gin.Context) {
 	var req updateUserRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+	if !bindJSON(c, &req) {
 		return
 	}
 
 	ctx := c.Request.Context()
 	user, err := h.store.GetUserByID(ctx, c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	if user == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		respondError(c, http.StatusNotFound, KindUsage, "user not found")
 		return
 	}
 
@@ -564,24 +561,24 @@ func (h *AdminHandlers) HandleUpdateUser(c *gin.Context) {
 		user.IsActive = *req.IsActive
 	}
 	if req.Password != nil && user.SignIn == SignInToken {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "a token-only user has no password; delete and recreate the user to change how it signs in"})
+		respondError(c, http.StatusBadRequest, KindUsage, "a token-only user has no password; delete and recreate the user to change how it signs in")
 		return
 	}
 	if req.Password != nil {
 		if err := checkPassword(*req.Password); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			respondError(c, http.StatusBadRequest, KindUsage, err.Error())
 			return
 		}
 		hash, err := auth.HashPassword(*req.Password)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 			return
 		}
 		user.PasswordHash = hash
 	}
 
 	if err := h.store.UpdateUser(ctx, user); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	c.JSON(http.StatusOK, user)
@@ -592,7 +589,7 @@ func (h *AdminHandlers) HandleDeleteUser(c *gin.Context) {
 	ctx := c.Request.Context()
 	target, err := h.store.GetUserByID(ctx, c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	if target != nil && h.refuseAdminRemoval(c, target) {
@@ -600,7 +597,7 @@ func (h *AdminHandlers) HandleDeleteUser(c *gin.Context) {
 	}
 	user := h.userLabel(ctx, c.Param("id"))
 	if err := h.store.DeleteUser(ctx, c.Param("id")); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	log.Printf("user deleted: user=%q by=%q", user, actor(c))
@@ -614,11 +611,11 @@ func (h *AdminHandlers) HandleDeleteUser(c *gin.Context) {
 func (h *AdminHandlers) refuseAdminRemoval(c *gin.Context, u *User) bool {
 	msg, err := h.adminRemovalRefusal(c.Request.Context(), u)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return true
 	}
 	if msg != "" {
-		c.JSON(http.StatusConflict, gin.H{"error": msg})
+		respondError(c, http.StatusConflict, KindUsage, msg)
 	}
 	return msg != ""
 }
@@ -663,19 +660,19 @@ func (h *AdminHandlers) HandleListAuditLogs(c *gin.Context) {
 
 	from, err := parseTimeParam(c.Query("from"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid 'from' timestamp (use RFC3339)"})
+		respondError(c, http.StatusBadRequest, KindUsage, "invalid 'from' timestamp (use RFC3339)")
 		return
 	}
 	to, err := parseTimeParam(c.Query("to"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid 'to' timestamp (use RFC3339)"})
+		respondError(c, http.StatusBadRequest, KindUsage, "invalid 'to' timestamp (use RFC3339)")
 		return
 	}
 	filter.From, filter.To = from, to
 
 	logs, total, err := h.store.ListAuditLogs(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -723,11 +720,11 @@ func (h *AdminHandlers) HandleRevokeConnectorToken(c *gin.Context) {
 	what := h.connectorTokenLabel(ctx, id)
 	err := h.store.RevokeConnectorToken(ctx, id)
 	if errors.Is(err, ErrConnectorTokenNotFound) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "token not found"})
+		respondError(c, http.StatusNotFound, KindUsage, "token not found")
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	dropped := h.connectors.DropByToken(id)

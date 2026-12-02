@@ -50,8 +50,7 @@ type changePasswordRequest struct {
 // HandleLogin authenticates a user and returns JWT tokens.
 func (h *AuthHandlers) HandleLogin(c *gin.Context) {
 	var req loginRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		respondError(c, http.StatusBadRequest, KindUsage, "invalid request")
+	if !bindJSON(c, &req) {
 		return
 	}
 
@@ -83,8 +82,7 @@ func (h *AuthHandlers) HandleLogin(c *gin.Context) {
 // HandleRefresh exchanges a refresh token for new access and refresh tokens.
 func (h *AuthHandlers) HandleRefresh(c *gin.Context) {
 	var req refreshRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		respondError(c, http.StatusBadRequest, KindUsage, "invalid request")
+	if !bindJSON(c, &req) {
 		return
 	}
 
@@ -125,8 +123,7 @@ func (h *AuthHandlers) HandleLogout(c *gin.Context) {
 		return
 	}
 	var req refreshRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+	if !bindJSON(c, &req) {
 		return
 	}
 
@@ -143,7 +140,7 @@ func (h *AuthHandlers) HandleLogout(c *gin.Context) {
 func (h *AuthHandlers) HandleChangePassword(c *gin.Context) {
 	claims := auth.GetUserFromContext(c)
 	if claims == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "not authenticated"})
+		respondError(c, http.StatusUnauthorized, KindUnauthenticated, "not authenticated")
 		return
 	}
 	if refuseTokenOnly(c) {
@@ -151,18 +148,17 @@ func (h *AuthHandlers) HandleChangePassword(c *gin.Context) {
 	}
 
 	var req changePasswordRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+	if !bindJSON(c, &req) {
 		return
 	}
 	if err := checkPassword(req.NewPassword); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		respondError(c, http.StatusBadRequest, KindUsage, err.Error())
 		return
 	}
 
 	user, err := h.store.GetUserByID(c.Request.Context(), claims.UserID)
 	if err != nil || user == nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 
@@ -173,13 +169,13 @@ func (h *AuthHandlers) HandleChangePassword(c *gin.Context) {
 
 	newHash, err := auth.HashPassword(req.NewPassword)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 
 	user.PasswordHash = newHash
 	if err := h.store.UpdateUser(c.Request.Context(), user); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 
@@ -190,7 +186,7 @@ func (h *AuthHandlers) HandleChangePassword(c *gin.Context) {
 // it has no password and no refresh token to manage.
 func refuseTokenOnly(c *gin.Context) bool {
 	if claims := auth.GetUserFromContext(c); claims != nil && claims.TokenOnly {
-		c.JSON(http.StatusForbidden, gin.H{"error": "a user token cannot use password or session endpoints"})
+		respondError(c, http.StatusForbidden, KindDenied, "a user token cannot use password or session endpoints")
 		return true
 	}
 	return false
@@ -205,12 +201,12 @@ func (h *AuthHandlers) issueTokens(c *gin.Context, user *User) {
 	}
 	accessToken, err := h.jwtManager.GenerateAccessToken(claims)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	plaintext, refreshHash, err := h.jwtManager.GenerateRefreshToken()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	rt := &RefreshToken{
@@ -220,7 +216,7 @@ func (h *AuthHandlers) issueTokens(c *gin.Context, user *User) {
 		ExpiresAt: time.Now().Add(h.refreshExpiry),
 	}
 	if err := h.store.CreateRefreshToken(c.Request.Context(), rt); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		respondError(c, http.StatusInternalServerError, KindUnavailable, "internal error")
 		return
 	}
 	c.JSON(http.StatusOK, tokenResponse{

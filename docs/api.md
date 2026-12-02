@@ -22,16 +22,22 @@ already open are not closed; they end on their own.
 Every `/auth/*` and `/api/v1/*` response, refusals included, carries
 `Cache-Control: no-store`.
 
-**Error kinds.** The auth endpoints, the cluster endpoints below and the
-admin-account refusal answer an error with
-`{"error":"<message>","kind":"<kind>"}`. `kind` is one of `usage` (400),
-`unauthenticated` (401), `denied` (a policy refusal, 403), `refused` (a
+**Error kinds.** Every error the API answers is
+`{"error":"<message>","kind":"<kind>"}`. `kind` is one of `usage` (400, an
+unknown user or token id 404, a conflict 409),
+`unauthenticated` (401), `denied` (a policy refusal or an endpoint a token
+user may not use, 403), `refused` (a
 command or flag kubectl v1.31 does not have, an argument, a manifest or a
 protected namespace kbridge refuses for everyone, 403),
 `cluster_unavailable` (unknown cluster 404, or no connected connector 503),
 `timeout` (504) and `unavailable` (429, 500). The HTTP status codes are the
-same as before; read `kind` to tell two 403s or two 503s apart. The other
-admin endpoints and `/api/v1/me` answer `{"error"}` only.
+same as before; read `kind` to tell two 403s or two 503s apart. A body that
+cannot be read is `400` naming what is wrong:
+`invalid request: cluster_name is required`, `invalid request: email must be a string`,
+`invalid request: the body is not a JSON object`,
+`invalid request: the body is empty; send a JSON object`, or
+`invalid request: http: request body too large` over 1 MiB. A path no route
+serves is a plain-text `404 page not found`, not JSON.
 
 ## Health
 
@@ -321,7 +327,7 @@ dotted domain is `400` `{"error":"email must look like name@example.com"}`; a
 password of only spaces is `400` `{"error":"password cannot be only spaces"}`.
 
 ### `POST /api/v1/admin/users/{id}/token`
-Body: `{"expires_in_days?","grace_hours?"}`. Issues a token user a new token
+Body: `{"expires_in_days?","grace_hours?"}`, or none for both defaults. Issues a token user a new token
 and returns it **once**:
 
 ```json
