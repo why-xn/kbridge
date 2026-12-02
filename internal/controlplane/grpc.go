@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/why-xn/kbridge/api/proto/connectorpb"
@@ -27,6 +28,19 @@ const DefaultHeartbeatInterval = 30
 var connectorKeepalive = []grpc.ServerOption{
 	grpc.KeepaliveParams(keepalive.ServerParameters{Time: 5 * time.Second, Timeout: 5 * time.Second}),
 	grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
+}
+
+// logUnknownService logs a call to a service this control plane does not
+// serve, which gRPC otherwise answers Unimplemented without a word. The
+// agent of 0.3.1 and older is the expected caller.
+func logUnknownService(_ any, stream grpc.ServerStream) error {
+	method, _ := grpc.MethodFromServerStream(stream)
+	if strings.HasPrefix(method, "/kbridge.agent.") {
+		log.Printf("a kbridge agent of 0.3.1 or older called %s: replace it with kbridge-connector (CHANGELOG, Upgrading from 0.3.1-alpha.1)", method)
+	} else {
+		log.Printf("unknown gRPC method %q called", method)
+	}
+	return status.Errorf(codes.Unimplemented, "unknown method %s", method)
 }
 
 // GRPCServer handles gRPC requests from connectors.

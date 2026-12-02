@@ -113,7 +113,7 @@ func NewServer(cfg *Config) (*Server, error) {
 		dbStore.Close()
 		return nil, fmt.Errorf("configuring grpc tls: %w", err)
 	}
-	grpcSrv := grpc.NewServer(append(grpcOpts, connectorKeepalive...)...)
+	grpcSrv := grpc.NewServer(append(append(grpcOpts, connectorKeepalive...), grpc.UnknownServiceHandler(logUnknownService))...)
 	grpcHandler.RegisterWithServer(grpcSrv)
 
 	var httpHandlerFunc http.Handler = httpHandler.Handler()
