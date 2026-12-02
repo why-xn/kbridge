@@ -69,14 +69,15 @@ demo-light:
 certs:
 	./scripts/gen-certs.sh certs
 
-# Build all container images
+# Build all container images, stamped with the version like the binaries
+DOCKER_BUILD := docker build --build-arg VERSION=$(GIT_VERSION) --build-arg COMMIT=$(GIT_COMMIT) --build-arg DATE=$(BUILD_DATE)
 docker: docker-control-plane docker-connector docker-cli
 
 docker-control-plane:
-	docker build -f build/control-plane.Dockerfile -t $(IMAGE_PREFIX)-control-plane:$(VERSION) .
+	$(DOCKER_BUILD) -f build/control-plane.Dockerfile -t $(IMAGE_PREFIX)-control-plane:$(VERSION) .
 
 docker-connector:
-	docker build -f build/connector.Dockerfile -t $(IMAGE_PREFIX)-connector:$(VERSION) .
+	$(DOCKER_BUILD) -f build/connector.Dockerfile -t $(IMAGE_PREFIX)-connector:$(VERSION) .
 
 docker-cli:
-	docker build -f build/cli.Dockerfile -t $(IMAGE_PREFIX):$(VERSION) .
+	$(DOCKER_BUILD) -f build/cli.Dockerfile -t $(IMAGE_PREFIX):$(VERSION) .
