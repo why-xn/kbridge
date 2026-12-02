@@ -494,8 +494,14 @@ kubectl -n kbridge logs deploy/kbridge-connector -f
 **Back up first** ([Backup](#backup)). `helm uninstall kbridge-control-plane`
 keeps the control plane's PVC, `kbridge-control-plane-data`, which holds every
 user, token and audit row: the chart marks it `helm.sh/resource-policy: keep`.
-A reinstall with the same release name in the same namespace uses it again,
-data included. Deleting the PVC, or the namespace it is in, deletes the data.
+A reinstall with the same release name in the same namespace uses it again:
+users, their passwords and the audit log come back. The chart's own Secret
+does not stay, so give the reinstall the same `auth.jwtSecret` (and
+`auth.tokenPepper`, if set), or keep them in an `auth.existingSecret`: with a
+new one every connector token and user token stops working, and the
+connectors go into `CrashLoopBackOff` with `invalid connector token`.
+`auth.adminPassword` is ignored on a reinstall; the admin keeps the password
+it had. Deleting the PVC, or the namespace it is in, deletes the data.
 
 In each target cluster, remove the connector and the bindings it made. Helm
 does not remove those bindings, and a cluster-admin binding left for a

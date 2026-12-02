@@ -332,7 +332,9 @@ The admin can also open the [admin console](console.md) at `http://localhost:808
 [operations.md](operations.md#uninstall) has the commands, and what each
 cluster keeps unless you delete it. Back up first. The control plane's data
 volume is kept when it is uninstalled, and a reinstall with the same release
-name and namespace uses it again; deleting the namespace deletes it.
+name and namespace uses it again; deleting the namespace deletes it. Reinstall
+with the same `auth.jwtSecret`, or every connector token and user token stops
+working.
 
 ## Connector chart values
 
