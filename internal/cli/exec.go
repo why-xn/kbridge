@@ -54,7 +54,7 @@ func parseExecArgs(args []string) (execTarget, bool, error) {
 			return execTarget{}, true, &failure{kindUsage, fmt.Sprintf("flag %s is not supported by an interactive kb exec: %s", f.Name, execUsage)}
 		}
 	}
-	if len(line.Words) != 1 {
+	if len(line.Words) != 1 || len(tgt.command) == 0 {
 		return execTarget{}, true, &failure{kindUsage, "kb exec needs one pod, and the command after --: " + execUsage}
 	}
 	tgt.pod = line.Words[0]

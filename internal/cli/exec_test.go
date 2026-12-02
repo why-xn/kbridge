@@ -36,6 +36,8 @@ func TestParseExecArgs(t *testing.T) {
 			"flag --quiet is not supported by an interactive kb exec"},
 		{"no pod", "exec -it -- sh", execTarget{}, true, "kb exec needs one pod, and the command after --"},
 		{"command without --", "exec -it web sh", execTarget{}, true, "kb exec needs one pod, and the command after --"},
+		{"no command at all", "exec -i web", execTarget{}, true, "kb exec needs one pod, and the command after --"},
+		{"nothing after --", "exec -it web --", execTarget{}, true, "kb exec needs one pod, and the command after --"},
 		{"non-interactive exec is not handled here", "exec p -- ls", execTarget{}, false, ""},
 		{"not an exec command", "get pods", execTarget{}, false, ""},
 	}
