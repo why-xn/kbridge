@@ -84,7 +84,7 @@ tokens; see [docs/console.md](docs/console.md).
 
 kbridge is self-hosted: you run the control plane and a connector in each
 cluster. The [Helm quick start](docs/installation.md#quick-start-helm-one-cluster)
-puts both on one cluster (kind works) in about 20 minutes, and ends on a
+puts both on one cluster (kind works), and ends on a
 refused command and its audit entry.
 
 ### You are taking it to production

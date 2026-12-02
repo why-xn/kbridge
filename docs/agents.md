@@ -23,8 +23,8 @@ it may do, and reads a refusal.
 
 ## Create the account
 
-Pick one email per AI agent or job, so the audit log tells them apart. It
-takes about two minutes, in the CLI or in the console.
+Pick one email per AI agent or job, so the audit log tells them apart. You
+can do it in the CLI or in the console.
 
 ### With the CLI
 
