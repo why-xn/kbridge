@@ -209,9 +209,10 @@ func walkShortCluster(tok, next, verb string) error {
 	return nil
 }
 
-// longValueFlags are the long forms of the short value letters.
-// The policy treats any other long flag before the resource as a value flag, unless IsBoolFlag knows it.
-var longValueFlags = []string{"--output", "--selector", "--container", "--label-columns", "--filename"}
+// longValueFlags are the long forms of the short value letters, and --image (run, debug, create), whose
+// value often has a "/". The policy treats any other long flag before the resource as a value flag,
+// unless IsBoolFlag knows it, and also checks that value if it names a resource.
+var longValueFlags = []string{"--output", "--selector", "--container", "--label-columns", "--filename", "--image"}
 
 // TakesValue reports whether flag, written without "=", takes the next token as its value.
 // A short cluster takes it when its first value letter is its last, as in -itn.

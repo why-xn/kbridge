@@ -11,27 +11,172 @@ var podScopedVerbs = map[string]bool{
 	"logs": true, "exec": true, "attach": true, "port-forward": true, "cp": true,
 }
 
-// pairVerbs take KEY=VALUE and KEY- arguments after their resources.
-var pairVerbs = map[string]bool{"label": true, "annotate": true, "taint": true}
+// nodeScopedVerbs operate on the nodes they name.
+var nodeScopedVerbs = map[string]bool{"cordon": true, "uncordon": true, "drain": true}
 
-// commandResources lists the distinct resources a command names, in order. It
-// is never empty: a command that names none checks "", which only a "*"
-// pattern admits.
+// subcommands are the subcommands of verbs whose resource follows a
+// subcommand. A subcommand not listed checks "", which only "*" admits.
+var subcommands = map[string]map[string]bool{
+	"rollout": {"status": true, "restart": true, "undo": true, "history": true, "pause": true, "resume": true},
+	"set": {"image": true, "env": true, "resources": true, "selector": true, "serviceaccount": true,
+		"sa": true, "subject": true},
+}
+
+// pairVerbs, and the "verb subcommand" pairs listed, take KEY=VALUE and KEY-
+// arguments after their resources.
+var pairVerbs = map[string]bool{"label": true, "annotate": true, "taint": true, "set image": true, "set env": true}
+
+// builtinResources maps each Kubernetes built-in resource to the other names
+// kubectl accepts for it: the singular and the short names (kubectl
+// api-resources, v1.31). Kinds are the singular in another case.
+var builtinResources = map[string][]string{
+	"pods":                            {"pod", "po"},
+	"services":                        {"service", "svc"},
+	"deployments":                     {"deployment", "deploy"},
+	"replicasets":                     {"replicaset", "rs"},
+	"statefulsets":                    {"statefulset", "sts"},
+	"daemonsets":                      {"daemonset", "ds"},
+	"jobs":                            {"job"},
+	"cronjobs":                        {"cronjob", "cj"},
+	"configmaps":                      {"configmap", "cm"},
+	"secrets":                         {"secret"},
+	"namespaces":                      {"namespace", "ns"},
+	"nodes":                           {"node", "no"},
+	"persistentvolumeclaims":          {"persistentvolumeclaim", "pvc"},
+	"persistentvolumes":               {"persistentvolume", "pv"},
+	"serviceaccounts":                 {"serviceaccount", "sa"},
+	"endpoints":                       {"ep"},
+	"endpointslices":                  {"endpointslice"},
+	"events":                          {"event", "ev"},
+	"ingresses":                       {"ingress", "ing"},
+	"ingressclasses":                  {"ingressclass"},
+	"networkpolicies":                 {"networkpolicy", "netpol"},
+	"horizontalpodautoscalers":        {"horizontalpodautoscaler", "hpa"},
+	"poddisruptionbudgets":            {"poddisruptionbudget", "pdb"},
+	"storageclasses":                  {"storageclass", "sc"},
+	"roles":                           {"role"},
+	"rolebindings":                    {"rolebinding"},
+	"clusterroles":                    {"clusterrole"},
+	"clusterrolebindings":             {"clusterrolebinding"},
+	"customresourcedefinitions":       {"customresourcedefinition", "crd", "crds"},
+	"limitranges":                     {"limitrange", "limits"},
+	"resourcequotas":                  {"resourcequota", "quota"},
+	"replicationcontrollers":          {"replicationcontroller", "rc"},
+	"certificatesigningrequests":      {"certificatesigningrequest", "csr"},
+	"priorityclasses":                 {"priorityclass", "pc"},
+	"leases":                          {"lease"},
+	"componentstatuses":               {"componentstatus", "cs"},
+	"controllerrevisions":             {"controllerrevision"},
+	"podtemplates":                    {"podtemplate"},
+	"runtimeclasses":                  {"runtimeclass"},
+	"volumeattachments":               {"volumeattachment"},
+	"csidrivers":                      {"csidriver"},
+	"csinodes":                        {"csinode"},
+	"mutatingwebhookconfigurations":   {"mutatingwebhookconfiguration"},
+	"validatingwebhookconfigurations": {"validatingwebhookconfiguration"},
+	"apiservices":                     {"apiservice"},
+}
+
+// resourceNames maps every lowercased spelling in builtinResources to its plural.
+var resourceNames = func() map[string]string {
+	m := map[string]string{}
+	for plural, aliases := range builtinResources {
+		m[plural] = plural
+		for _, a := range aliases {
+			m[a] = plural
+		}
+	}
+	return m
+}()
+
+// canonicalResource is the plural of a built-in resource, matched without
+// case. Any other word (a custom resource, a dotted name, "all", a pattern) is
+// returned as typed: kbridge never guesses what it names.
+func canonicalResource(word string) string {
+	if plural, ok := resourceNames[strings.ToLower(word)]; ok {
+		return plural
+	}
+	return word
+}
+
+// commandResources lists the distinct resources a command names, in order, by
+// their canonical names. It is never empty: a command that names none checks
+// "", which only a "*" pattern admits.
 func commandResources(verb string, w argWords) []string {
 	switch {
 	case verb == "auth":
 		return []string{firstType(w.positional)}
-	case podScopedVerbs[verb]:
+	case podScopedVerbs[verb] || verb == "run":
 		return []string{"pods"}
+	case nodeScopedVerbs[verb]:
+		return []string{"nodes"}
 	}
-	res := argResources(dropPairs(verb, w.positional))
+	res := namedResources(verb, w.positional)
 	if len(res) == 0 {
 		res = []string{""}
 	}
 	for _, r := range w.refs {
-		res = append(res, typedResources(r)...)
+		res = append(res, refResources(r)...)
 	}
 	return distinct(res)
+}
+
+// namedResources reads the resources from the positional words, after the
+// subcommand for verbs that take one.
+func namedResources(verb string, words []string) []string {
+	switch {
+	case verb == "top":
+		return topResource(words)
+	case verb == "certificate":
+		if len(words) > 0 && (words[0] == "approve" || words[0] == "deny") {
+			return []string{"certificatesigningrequests"}
+		}
+		return nil
+	case verb == "debug":
+		return debugResource(words)
+	case subcommands[verb] != nil:
+		if len(words) == 0 || !subcommands[verb][words[0]] {
+			return nil
+		}
+		return argResources(dropPairs(verb+" "+words[0], words[1:]))
+	}
+	return argResources(dropPairs(verb, words))
+}
+
+// topResource is pods or nodes, from "top pod" or "top node".
+func topResource(words []string) []string {
+	if len(words) > 0 {
+		if r := canonicalResource(words[0]); r == "pods" || r == "nodes" {
+			return []string{r}
+		}
+	}
+	return nil
+}
+
+// debugResource is what kubectl debug's one argument names: NAME is a pod.
+func debugResource(words []string) []string {
+	if len(words) == 0 {
+		return nil
+	}
+	if strings.Contains(words[0], "/") {
+		return typedResources(words[0])
+	}
+	return []string{"pods"}
+}
+
+// refResources reads a flag value that may name objects: a TYPE/NAME, or a
+// bare word every part of which is a built-in resource name. Any other word is
+// taken for the flag's value only, as the flag rules always have.
+func refResources(word string) []string {
+	if strings.Contains(word, "/") {
+		return typedResources(word)
+	}
+	for _, part := range strings.Split(word, ",") {
+		if _, ok := resourceNames[strings.ToLower(part)]; !ok {
+			return nil
+		}
+	}
+	return splitTypes(word)
 }
 
 // firstType is the resource as kbridge read it before every resource was
@@ -53,7 +198,7 @@ func argResources(words []string) []string {
 		return nil
 	}
 	if !strings.Contains(words[0], "/") {
-		return []string{words[0]}
+		return splitTypes(words[0])
 	}
 	var out []string
 	for _, w := range words {
@@ -74,7 +219,16 @@ func typedResources(word string) []string {
 	if !ok || typ == "" || name == "" || strings.Contains(name, "/") || !typeChars.MatchString(typ) {
 		return nil
 	}
-	return []string{typ}
+	return splitTypes(typ)
+}
+
+// splitTypes canonicalises each type of a comma list such as "pods,svc".
+func splitTypes(types string) []string {
+	var out []string
+	for _, t := range strings.Split(types, ",") {
+		out = append(out, canonicalResource(t))
+	}
+	return out
 }
 
 // dropPairs removes the KEY=VALUE and KEY- words of a pair verb, as kubectl

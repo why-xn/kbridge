@@ -98,6 +98,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connector token, or an invalid or expired token), and to set a new user
   token in `KBRIDGE_TOKEN`. It used to say to run `kb login`, which does not
   apply. Still exit 11, `unauthenticated`.
+- **The policy knows kubectl's resource names.** A role's `resources` and the
+  command's resource are both read by the resource's plural, so a role that
+  lists `deployments` now admits `kb get deploy`, `kb get deployment` and
+  `kb get Deployment`, and one that lists `deploy` or `po` keeps working and
+  admits the other spellings. A `*` pattern is matched against the plural:
+  `deploy*` matches, `sv*` no longer matches `svc`. Custom resources, dotted
+  names such as `deployments.apps`, and `all` still match only as written.
+  `kb get pods,svc` checks pods and services. Denials name the plural. The
+  policy file, `kb whoami` and the console show the rules as written.
+- **The policy reads past a subcommand.** `rollout status|restart|undo|history|pause|resume`
+  and `set image|env|resources|selector|serviceaccount|subject` check the
+  resource after the subcommand; `top pod|node` checks pods or nodes,
+  `certificate approve|deny` checks certificatesigningrequests, `cordon`,
+  `uncordon` and `drain` check nodes, `run` checks pods, and `debug NAME`
+  checks pods (`debug TYPE/NAME` the type). The policy verb is still the
+  first word. They used to be checked against the subcommand or the name
+  (`status`, `image`, `node-1`), which only `resources: ["*"]` admitted; an
+  unknown subcommand still needs `*`.
 
 ### Security
 

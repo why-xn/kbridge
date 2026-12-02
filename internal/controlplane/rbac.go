@@ -148,7 +148,7 @@ func scanArgs(req *AccessRequest, args []string) (w argWords, all bool) {
 		case strings.HasPrefix(a, "--"):
 			if kubeargs.TakesValue(a) {
 				i++
-			} else if len(w.positional) == 0 && unknownTakesNext(a, next) {
+			} else if beforeResource(req.Verb, w.positional) && unknownTakesNext(a, next) {
 				req.FlagHidResource = true
 				w.refs = append(w.refs, next)
 				i++
@@ -165,6 +165,12 @@ func scanArgs(req *AccessRequest, args []string) (w argWords, all bool) {
 		}
 	}
 	return w, all
+}
+
+// beforeResource reports whether no resource word has been read yet: none, or
+// only the subcommand of a verb that takes one.
+func beforeResource(verb string, positional []string) bool {
+	return len(positional) == 0 || (len(positional) == 1 && subcommands[verb] != nil)
 }
 
 // unknownTakesNext fails closed on a long flag kbridge does not know: before
