@@ -808,7 +808,7 @@ func TestHeartbeat_ReconnectsAfterStreamDrop(t *testing.T) {
 // fakeTransportStream names the method a fake server stream was called for.
 type fakeTransportStream struct{ grpc.ServerTransportStream }
 
-func (fakeTransportStream) Method() string { return "/kbridge.agent.v1.AgentService/Register" }
+func (fakeTransportStream) Method() string { return "/kbridge.agent.v1.AgentService/Register" } // pre-rename: the 0.3.1 service
 
 // A 0.3.1 agent calls a service that no longer exists; the control plane
 // says so in its log instead of answering Unimplemented in silence.
@@ -821,7 +821,7 @@ func TestUnknownServiceIsLogged(t *testing.T) {
 	if status.Code(err) != codes.Unimplemented {
 		t.Fatalf("err = %v, want Unimplemented", err)
 	}
-	if !strings.Contains(buf.String(), "kbridge agent of 0.3.1 or older called /kbridge.agent.v1.AgentService/Register: replace it with kbridge-connector") {
+	if !strings.Contains(buf.String(), "kbridge agent of 0.3.1 or older called /kbridge.agent.v1.AgentService/Register: replace it with kbridge-connector") { // pre-rename
 		t.Errorf("log = %q", buf.String())
 	}
 }
