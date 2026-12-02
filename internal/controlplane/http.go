@@ -123,7 +123,7 @@ func (s *HTTPServer) setupRoutes() {
 		api.GET("/clusters", s.handleListClusters)
 		api.POST("/clusters/:name/exec", bodyLimitMiddleware(1<<20), s.handleExecCommand)
 		if s.sessions != nil {
-			api.POST("/clusters/:name/stream", s.handleStreamCommand)
+			api.POST("/clusters/:name/stream", bodyLimitMiddleware(1<<20), s.handleStreamCommand)
 			api.POST("/clusters/:name/exec/attach", s.handleExecAttach)
 			api.POST("/clusters/:name/port-forward", s.handlePortForward)
 		}
@@ -519,6 +519,7 @@ func (s *HTTPServer) handleStreamCommand(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, KindUsage, "command is required")
 		return
 	}
+	req.Stdin = "" // a stream starts kubectl without stdin, so stdin must not shape the check
 	connector, ok := s.connectedConnector(c, clusterName, req)
 	if !ok {
 		return
@@ -618,7 +619,8 @@ func accessLogMiddleware() gin.HandlerFunc {
 	}
 }
 
-// bodyLimitMiddleware caps the request body size for non-streaming routes.
+// bodyLimitMiddleware caps the request body size. /stream streams its response,
+// but its request is one JSON command like /exec's.
 func bodyLimitMiddleware(max int64) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, max)
