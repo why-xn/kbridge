@@ -609,7 +609,7 @@ func (a *Connector) runCommandPollLoop(ctx, cmdCtx context.Context) error {
 	for {
 		select {
 		case <-ticker.C:
-			if err := a.pollAndExecuteCommands(ctx, cmdCtx); err != nil {
+			if err := a.pollAndExecuteCommands(cmdCtx); err != nil {
 				return err
 			}
 
@@ -629,7 +629,7 @@ func (a *Connector) runCommandPollLoop(ctx, cmdCtx context.Context) error {
 
 // pollAndExecuteCommands polls for pending commands and executes them. It
 // returns errReplaced when a newer connector replaced this one.
-func (a *Connector) pollAndExecuteCommands(ctx, cmdCtx context.Context) error {
+func (a *Connector) pollAndExecuteCommands(cmdCtx context.Context) error {
 	a.mu.RLock()
 	connectorID := a.connectorID
 	client := a.client
@@ -639,8 +639,9 @@ func (a *Connector) pollAndExecuteCommands(ctx, cmdCtx context.Context) error {
 		return nil
 	}
 
-	// Poll for pending commands
-	pollCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	// The control plane marks a command running as it answers, so a poll that
+	// shutdown cancelled mid-call would lose it: only a revocation (cmdCtx) may.
+	pollCtx, cancel := context.WithTimeout(cmdCtx, 5*time.Second)
 	defer cancel()
 
 	resp, err := client.GetPendingCommands(pollCtx, &connectorpb.GetPendingCommandsRequest{

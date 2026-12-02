@@ -104,7 +104,7 @@ func TestPoll_HungCommandDoesNotDelayAnother(t *testing.T) {
 	if err := a.register(ctx); err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	if err := a.pollAndExecuteCommands(ctx, ctx); err != nil {
+	if err := a.pollAndExecuteCommands(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := waitSubmit(t, svc.submitted); got != "quick" {

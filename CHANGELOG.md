@@ -193,6 +193,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   container still keeps running. A connector before v0.4.0 ignores the cancel
   and still runs one at a time. See
   [docs/cli.md](docs/cli.md#running-commands).
+- **A connector told to stop no longer drops a command it was being handed.**
+  A command the connector was fetching as it got SIGTERM (the old pod of a
+  rollout) was already marked running by the control plane but never ran, so
+  its caller waited for the connector to go away; the connector now finishes
+  the fetch and runs the command before it exits.
 - **Setup mistakes are not reported as outages.** The control plane URL
   (`KBRIDGE_URL`, the config file, the `kb login` prompt) loses trailing
   slashes, and one without `http://` or `https://` is a usage error (exit 10)
