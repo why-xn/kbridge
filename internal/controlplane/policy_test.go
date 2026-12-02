@@ -350,6 +350,8 @@ func TestPolicyView(t *testing.T) {
 		{"default policy", readFile(t, "../../configs/rbac.yaml")},
 		{"docs example", docExample},
 		{"sample", samplePolicy},
+		// matching canonicalises "deploy" and "po"; the view shows what the admin wrote
+		{"short names", "default: r\nroles:\n  - name: r\n    rules:\n      - {clusters: [\"*\"], namespaces: [\"*\"], resources: [deploy, po, Widgets], verbs: [get]}\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

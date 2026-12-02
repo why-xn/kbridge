@@ -20,8 +20,8 @@ func TestMatchPattern(t *testing.T) {
 		{"*-prod", "us-prod", true},
 		{"*-prod", "us-prod-1", false},
 		{"app-*-svc", "app-web-svc", true},
-		{"app-*-svc", "app--svc", true},  // '*' matches empty
-		{"app-*-svc", "app-svc", false},  // missing the second '-'
+		{"app-*-svc", "app--svc", true}, // '*' matches empty
+		{"app-*-svc", "app-svc", false}, // missing the second '-'
 		{"app-*-svc", "app-web-api", false},
 		{"", "", true},
 		{"", "x", false},
@@ -42,7 +42,7 @@ func TestVerbAllowed(t *testing.T) {
 		{"get,list,logs", "list", true},
 		{"get,list,logs", "delete", false},
 		{"get, list , logs", "list", true}, // tolerate spaces
-		{"GET,LIST", "get", true},           // case-insensitive
+		{"GET,LIST", "get", true},          // case-insensitive
 		{"get", "GET", true},
 		{"", "get", false},
 	}
@@ -55,17 +55,17 @@ func TestVerbAllowed(t *testing.T) {
 
 func TestParseAccessRequest(t *testing.T) {
 	tests := []struct {
-		name      string
-		command   []string
-		fallback  string
-		wantVerb  string
-		wantRes   string
-		wantNS    string
+		name     string
+		command  []string
+		fallback string
+		wantVerb string
+		wantRes  string
+		wantNS   string
 	}{
 		{"simple get", []string{"get", "pods"}, "", "get", "pods", "default"},
 		{"fallback namespace", []string{"get", "pods"}, "app", "get", "pods", "app"},
 		{"-n flag overrides fallback", []string{"get", "pods", "-n", "kube-system"}, "app", "get", "pods", "kube-system"},
-		{"--namespace= form", []string{"get", "svc", "--namespace=infra"}, "", "get", "svc", "infra"},
+		{"--namespace= form", []string{"get", "svc", "--namespace=infra"}, "", "get", "services", "infra"},
 		{"all namespaces -A", []string{"get", "pods", "-A"}, "", "get", "pods", "*"},
 		{"all namespaces long", []string{"get", "pods", "--all-namespaces"}, "", "get", "pods", "*"},
 		{"resource/name strips name", []string{"delete", "pods/web-1"}, "", "delete", "pods", "default"},
@@ -110,6 +110,7 @@ func TestDenialMessage(t *testing.T) {
 		{"namespaced", []string{"delete", "pods", "-n", "team-b"}, `permission denied: delete pods in namespace "team-b"` + tail},
 		{"all namespaces", []string{"get", "pods", "-A"}, `permission denied: get pods in all namespaces` + tail},
 		{"no resource", []string{"apply", "-f", "-"}, `permission denied: apply in namespace "default"` + tail},
+		{"canonical name", []string{"get", "deploy", "-n", "team-b"}, `permission denied: get deployments in namespace "team-b"` + tail},
 		{"flag hid the resource", []string{"get", "--no-headers", "pods"},
 			`permission denied: get in namespace "default"` + tail + " (write flags as --flag=value or put them after the resource)"},
 	}
@@ -176,7 +177,7 @@ func TestParseAccessRequest_SkipsFlagValues(t *testing.T) {
 		{"-o= form", []string{"get", "-o=json", "secrets"}, "secrets", "default"},
 		{"global value flag", []string{"get", "--request-timeout", "pods", "secrets"}, "secrets", "default"},
 		{"pod-scoped verb", []string{"logs", "-c", "app", "web"}, "pods", "default"},
-		{"no aliasing", []string{"get", "--output", "wide", "-n", "dev", "deploy"}, "deploy", "dev"},
+		{"no aliasing", []string{"get", "--output", "wide", "-n", "dev", "deploy"}, "deployments", "dev"},
 		{"short cluster ending in n", []string{"exec", "-itn", "dev", "web", "--", "sh"}, "pods", "dev"},
 		{"short cluster with attached n", []string{"get", "-wndev", "secrets"}, "secrets", "dev"},
 		{"logs -f is follow", []string{"logs", "-f", "-n", "dev", "web"}, "pods", "dev"},
@@ -194,6 +195,45 @@ func TestParseAccessRequest_SkipsFlagValues(t *testing.T) {
 			got := parseAccessRequest("c1", tt.command, "")
 			if got.Resource != tt.wantRes || got.Namespace != tt.wantNS {
 				t.Errorf("got res=%q ns=%q; want res=%q ns=%q", got.Resource, got.Namespace, tt.wantRes, tt.wantNS)
+			}
+		})
+	}
+}
+
+func TestParseAccessRequests_EveryResource(t *testing.T) {
+	tests := []struct {
+		name    string
+		command []string
+		want    []string
+	}{
+		{"one type, names", []string{"get", "pods", "a", "b"}, []string{"pods"}},
+		{"typed arguments", []string{"get", "pod/a", "secret/b"}, []string{"pods", "secrets"}},
+		{"same type twice", []string{"delete", "pod/a", "pod/b"}, []string{"pods"}},
+		{"bare word after a typed one", []string{"get", "pod/a", "pods"}, []string{"pods"}},
+		{"names after a bare type", []string{"get", "pods", "web", "secret/b"}, []string{"pods"}},
+		{"unknown flag's value is checked too", []string{"get", "--show-kind", "secret/x", "pod/y"}, []string{"pods", "secrets"}},
+		{"unknown flag's value alone", []string{"get", "--show-kind", "secret/x"}, []string{"", "secrets"}},
+		{"--from value", []string{"create", "job", "j", "--from=cronjob/c"}, []string{"jobs", "cronjobs"}},
+		{"--from value spaced", []string{"create", "job", "j", "--from", "cronjob/c"}, []string{"jobs", "cronjobs"}},
+		{"several slashes is no argument", []string{"get", "pod/a", "a/b/c"}, []string{"pods"}},
+		{"empty parts are no argument", []string{"get", "pod/a", "/b", "c/"}, []string{"pods"}},
+		{"json patch value", []string{"patch", "deploy/web", "-p", `{"metadata":{"annotations":{"a.io/b":"c"}}}`}, []string{"deployments"}},
+		{"label pairs", []string{"label", "pod/a", "example.com/team=x", "example.com/old-"}, []string{"pods"}},
+		{"annotate pairs", []string{"annotate", "deploy/web", "kubernetes.io/change-cause=x"}, []string{"deployments"}},
+		{"get does not read pairs", []string{"get", "pod/a", "clusterrole/x=y"}, []string{"pods", "clusterroles"}},
+		{"nothing after --", []string{"get", "pod/a", "--", "secret/b"}, []string{"pods"}},
+		{"pod-scoped verb", []string{"logs", "deploy/web", "secret/b"}, []string{"pods"}},
+		{"auth unchanged", []string{"auth", "can-i", "get", "secret/x"}, []string{"can-i"}},
+		{"no resource", []string{"apply", "-f", "-"}, []string{""}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			for _, r := range parseAccessRequests("c1", tt.command, "") {
+				got = append(got, r.Resource)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("resources = %q, want %q", got, tt.want)
 			}
 		})
 	}

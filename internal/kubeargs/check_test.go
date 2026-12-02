@@ -206,6 +206,7 @@ func TestTakesValue(t *testing.T) {
 		{"--selector", true},        // long form of a short value letter
 		{"--output", true},
 		{"--output=json", false},
+		{"--image", true},
 		{"--watch", false},
 		{"--insecure-skip-tls-verify", false}, // global bool
 		{"-n", true},

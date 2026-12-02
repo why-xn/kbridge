@@ -109,3 +109,27 @@ bindings:
 		t.Fatalf("want 403 for exec in kube-system, got %d: %s", w.Code, w.Body.String())
 	}
 }
+
+// A command that names several objects is allowed only if every one is.
+func TestExecHandler_RBACChecksEveryResource(t *testing.T) {
+	srv, jm := newRBACTestServer(t, `
+roles:
+  - name: pods-only
+    rules:
+      - clusters: ["*"]
+        namespaces: ["*"]
+        resources: ["pod"]
+        verbs: ["get"]
+bindings:
+  - subject: dev@x.com
+    roles: ["pods-only"]
+`)
+	token, err := jm.GenerateAccessToken(&auth.UserClaims{UserID: "u1", Email: "dev@x.com"})
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	w := execRequest(t, srv, token, []string{"get", "pod/a", "secret/b"})
+	if w.Code != http.StatusForbidden || !bytes.Contains(w.Body.Bytes(), []byte("get secret")) {
+		t.Fatalf("want 403 naming secret, got %d: %s", w.Code, w.Body.String())
+	}
+}

@@ -55,7 +55,7 @@ type Policy struct {
 func (r PolicyRule) allows(req AccessRequest) bool {
 	return anyMatch(r.Clusters, req.Cluster) &&
 		anyMatch(r.Namespaces, req.Namespace) &&
-		anyMatch(r.Resources, req.Resource) &&
+		anyResource(r.Resources, req.Resource) &&
 		anyVerb(r.Verbs, req.Verb)
 }
 
@@ -139,6 +139,18 @@ func (p *Policy) validate() error {
 func anyMatch(patterns []string, value string) bool {
 	for _, p := range patterns {
 		if matchPattern(p, value) {
+			return true
+		}
+	}
+	return false
+}
+
+// anyResource matches resource, already canonical, against each pattern by its
+// canonical name, so a rule listing "deploy" admits "deployments". The policy
+// file is left as written.
+func anyResource(patterns []string, resource string) bool {
+	for _, p := range patterns {
+		if matchPattern(canonicalResource(p), resource) {
 			return true
 		}
 	}

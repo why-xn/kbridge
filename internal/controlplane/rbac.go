@@ -80,46 +80,49 @@ func verbAllowed(verbs, verb string) bool {
 	return false
 }
 
-// podScopedVerbs are kubectl verbs that operate on pods implicitly rather than
-// naming a resource type as their first argument.
-var podScopedVerbs = map[string]bool{
-	"logs": true, "exec": true, "attach": true, "port-forward": true, "cp": true,
+// parseAccessRequest is the first of parseAccessRequests: the namespace is the
+// same in all of them.
+func parseAccessRequest(cluster string, command []string, fallbackNamespace string) AccessRequest {
+	return parseAccessRequests(cluster, command, fallbackNamespace)[0]
 }
 
-// parseAccessRequest derives an AccessRequest from a kubectl command (the args
-// after "kubectl"). The verb is the first token; the resource is the first
-// positional token after it, skipping flag values (with any "/name" suffix
-// stripped), or "pods" for pod-scoped verbs. The namespace comes from the last
-// -n/--namespace, "*" for --all-namespaces/-A, else fallbackNamespace, else
-// "default". Only tokens before a real "--" count: kubectl reads the rest as
-// arguments, so the namespace checked is the one kubectl runs in.
-func parseAccessRequest(cluster string, command []string, fallbackNamespace string) AccessRequest {
+// parseAccessRequests derives one AccessRequest per distinct resource a kubectl
+// command (the args after "kubectl") names; see commandResources. The verb is
+// the first token. The namespace comes from the last -n/--namespace, "*" for
+// --all-namespaces/-A, else fallbackNamespace, else "default". Only tokens
+// before a real "--" count: kubectl reads the rest as arguments, so the
+// namespace checked is the one kubectl runs in.
+func parseAccessRequests(cluster string, command []string, fallbackNamespace string) []AccessRequest {
 	req := AccessRequest{Cluster: cluster, Namespace: fallbackNamespace}
 	if req.Namespace == "" {
 		req.Namespace = "default"
 	}
 	if len(command) == 0 {
-		return req
+		return []AccessRequest{req}
 	}
 	req.Verb = command[0]
-	positional, all := scanArgs(&req, command[1:])
+	words, all := scanArgs(&req, command[1:])
 	if all { // kubectl's -A wins over any -n
 		req.Namespace = "*"
 	}
-	req.Resource = positional
-	if podScopedVerbs[req.Verb] {
-		req.Resource = "pods"
+	var out []AccessRequest
+	for _, res := range commandResources(req.Verb, words) {
+		r := req
+		r.Resource = res
+		out = append(out, r)
 	}
-	if idx := strings.IndexByte(req.Resource, '/'); idx >= 0 {
-		req.Resource = req.Resource[:idx]
-	}
-	return req
+	return out
 }
 
-// scanArgs sets req.Namespace from the namespace flags and returns the first
-// positional token and whether -A was given. A flag value is never taken for
-// the resource: "get -l pods secrets" reads secrets.
-func scanArgs(req *AccessRequest, args []string) (positional string, all bool) {
+// argWords are the words of a command that may name objects: its positional
+// words, and flag values that may name one (the value an unknown flag took, or
+// --from's, which set env and create job read an object from).
+type argWords struct{ positional, refs []string }
+
+// scanArgs sets req.Namespace from the namespace flags and returns the words
+// that may name objects and whether -A was given. A flag value is never taken
+// for a positional word: "get -l pods secrets" reads secrets.
+func scanArgs(req *AccessRequest, args []string) (w argWords, all bool) {
 	for i := 0; i < len(args); i++ {
 		a, next := args[i], ""
 		if i+1 < len(args) {
@@ -127,11 +130,9 @@ func scanArgs(req *AccessRequest, args []string) (positional string, all bool) {
 		}
 		switch {
 		case a == "--" && kubeargs.EndsFlags(args[:i], req.Verb):
-			return positional, all
+			return w, all
 		case !strings.HasPrefix(a, "-"):
-			if positional == "" {
-				positional = a
-			}
+			w.positional = append(w.positional, a)
 		case a == "--all-namespaces":
 			all = true
 		case a == "--namespace":
@@ -139,11 +140,17 @@ func scanArgs(req *AccessRequest, args []string) (positional string, all bool) {
 			i++
 		case strings.HasPrefix(a, "--namespace="):
 			req.Namespace = strings.TrimPrefix(a, "--namespace=")
+		case a == "--from":
+			w.refs = append(w.refs, next)
+			i++
+		case strings.HasPrefix(a, "--from="):
+			w.refs = append(w.refs, strings.TrimPrefix(a, "--from="))
 		case strings.HasPrefix(a, "--"):
 			if kubeargs.TakesValue(a) {
 				i++
-			} else if positional == "" && unknownTakesNext(a, next) {
+			} else if beforeResource(req.Verb, w.positional) && unknownTakesNext(a, next) {
 				req.FlagHidResource = true
+				w.refs = append(w.refs, next)
 				i++
 			}
 		default:
@@ -157,7 +164,13 @@ func scanArgs(req *AccessRequest, args []string) (positional string, all bool) {
 			}
 		}
 	}
-	return positional, all
+	return w, all
+}
+
+// beforeResource reports whether no resource word has been read yet: none, or
+// only the subcommand of a verb that takes one.
+func beforeResource(verb string, positional []string) bool {
+	return len(positional) == 0 || (len(positional) == 1 && subcommands[verb] != nil)
 }
 
 // unknownTakesNext fails closed on a long flag kbridge does not know: before
@@ -196,23 +209,25 @@ var manifestVerbs = map[string]bool{
 	"apply": true, "create": true, "replace": true, "delete": true, "patch": true,
 }
 
-// accessRequests lists every check a command needs: the flag namespace, plus
-// each namespace its stdin manifests write to. The flag namespace is skipped
+// accessRequests lists every check a command needs: each resource it names in
+// the flag namespace, plus in each namespace its stdin manifests write to. The flag namespace is skipped
 // only when every manifest names its own, since kubectl then never uses it.
 func accessRequests(cluster string, req ExecRequest) []AccessRequest {
-	base := parseAccessRequest(cluster, req.Command, req.Namespace)
-	if !manifestVerbs[base.Verb] || req.Stdin == "" {
-		return []AccessRequest{base}
+	base := parseAccessRequests(cluster, req.Command, req.Namespace)
+	if !manifestVerbs[base[0].Verb] || req.Stdin == "" {
+		return base
 	}
 	namespaces, unnamed := manifestNamespaces([]byte(req.Stdin))
 	var out []AccessRequest
-	if unnamed {
-		out = append(out, base)
-	}
-	for _, ns := range namespaces {
-		r := base
-		r.Namespace = ns
-		out = append(out, r)
+	for _, b := range base {
+		if unnamed {
+			out = append(out, b)
+		}
+		for _, ns := range namespaces {
+			r := b
+			r.Namespace = ns
+			out = append(out, r)
+		}
 	}
 	return out
 }
