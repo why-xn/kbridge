@@ -47,7 +47,8 @@ func TestParseAccessRequests_Resources(t *testing.T) {
 		{"rollout status", []string{"rollout", "status", "deployments/web"}, []string{"deployments"}},
 		{"rollout type name", []string{"rollout", "restart", "deploy", "web"}, []string{"deployments"}},
 		{"rollout flag value", []string{"rollout", "status", "--timeout", "30s", "deploy/web"}, []string{"deployments"}},
-		{"rollout unknown flag's typed value", []string{"rollout", "restart", "--show-managed-fields", "ds/a", "deploy/b"}, []string{"deployments", "daemonsets"}},
+		{"rollout unknown flag value", []string{"rollout", "status", "--frob", "30s", "deploy/web"}, []string{"deployments", ""}},
+		{"rollout unknown flag's typed value", []string{"rollout", "restart", "--show-managed-fields", "ds/a", "deploy/b"}, []string{"deployments", "", "daemonsets"}},
 		{"rollout words after --", []string{"rollout", "status", "deploy/web", "--", "secret/x"}, []string{"deployments", "secrets"}},
 		{"rollout unknown subcommand", []string{"rollout", "frobnicate", "deploy/web"}, []string{""}},
 		{"rollout alone", []string{"rollout"}, []string{""}},
@@ -71,8 +72,9 @@ func TestParseAccessRequests_Resources(t *testing.T) {
 		{"debug image first", []string{"debug", "--image", "docker.io/busybox", "web"}, []string{"pods"}},
 		{"run", []string{"run", "deploy", "--image=nginx"}, []string{"pods"}},
 		{"taint", []string{"taint", "no/n1", "example.com/k=v:NoSchedule"}, []string{"nodes"}},
-		{"unknown flag took a built-in name", []string{"get", "--output-watch-events", "secrets", "pods"}, []string{"pods", "secrets"}},
-		{"unknown flag took another word", []string{"get", "--sort-by", ".metadata.name", "pods"}, []string{"pods"}},
+		{"unknown flag took a built-in name", []string{"get", "--output-watch-events", "secrets", "pods"}, []string{"pods", "", "secrets"}},
+		{"unknown flag took a dotted name", []string{"get", "--output-watch-events", "secrets.v1.", "pods", "db2"}, []string{"pods", ""}},
+		{"known value flag took a word", []string{"get", "--sort-by", ".metadata.name", "pods"}, []string{"pods"}},
 		{"auth unchanged", []string{"auth", "can-i", "get", "pods"}, []string{"can-i"}},
 		{"exec attach", buildExecArgs("web", "app", []string{"cat", "secret/x"}, true), []string{"pods"}},
 		{"port-forward", []string{"port-forward", "svc/web"}, []string{"pods"}},
@@ -115,6 +117,8 @@ func TestPolicy_AllowsByResourceName(t *testing.T) {
 		{"set env reads the secret", `["deployments"]`, []string{"set", "env", "deploy/web", "--from=secret/s"}, false},
 		{"unknown subcommand needs *", `["deployments"]`, []string{"rollout", "frob", "deploy/web"}, false},
 		{"unknown subcommand under *", `["*"]`, []string{"rollout", "frob", "deploy/web"}, true},
+		{"dotted type behind an unknown flag", `["pods"]`, []string{"get", "--output-watch-events", "secrets.v1.", "pods", "db2"}, false},
+		{"unknown flag under *", `["*"]`, []string{"get", "--output-watch-events", "secrets.v1.", "pods", "db2"}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

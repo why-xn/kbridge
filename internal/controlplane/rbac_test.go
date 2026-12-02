@@ -222,7 +222,7 @@ func TestParseAccessRequests_EveryResource(t *testing.T) {
 		{"bare word after a typed one", []string{"get", "pod/a", "pods"}, []string{"pods"}},
 		{"names after a bare type", []string{"get", "pods", "web", "secret/b"}, []string{"pods"}},
 		{"known bool takes no value", []string{"get", "--show-kind", "secret/x", "pod/y"}, []string{"secrets", "pods"}},
-		{"unknown flag's value is checked too", []string{"get", "--output-watch-events", "secret/x", "pod/y"}, []string{"pods", "secrets"}},
+		{"unknown flag's value is checked too", []string{"get", "--output-watch-events", "secret/x", "pod/y"}, []string{"pods", "", "secrets"}},
 		{"unknown flag's value alone", []string{"get", "--output-watch-events", "secret/x"}, []string{"", "secrets"}},
 		{"--from value", []string{"create", "job", "j", "--from=cronjob/c"}, []string{"jobs", "cronjobs"}},
 		{"--from value spaced", []string{"create", "job", "j", "--from", "cronjob/c"}, []string{"jobs", "cronjobs"}},

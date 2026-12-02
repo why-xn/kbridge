@@ -100,8 +100,9 @@ func canonicalResource(word string) string {
 }
 
 // commandResources lists the distinct resources a command names, in order, by
-// their canonical names. It is never empty: a command that names none checks
-// "", which only a "*" pattern admits.
+// their canonical names. It is never empty: a command that names none, or whose
+// resource an unknown flag may have taken, also checks "", which only a "*"
+// pattern admits.
 func commandResources(verb string, w argWords) []string {
 	switch {
 	case verb == "auth":
@@ -112,8 +113,8 @@ func commandResources(verb string, w argWords) []string {
 		return []string{"nodes"}
 	}
 	res := namedResources(verb, w.positional)
-	if len(res) == 0 {
-		res = []string{""}
+	if len(res) == 0 || w.hid { // "" is admitted only by "*"
+		res = append(res, "")
 	}
 	for _, r := range w.refs {
 		res = append(res, refResources(r)...)

@@ -117,7 +117,12 @@ func parseAccessRequests(cluster string, command []string, fallbackNamespace str
 // argWords are the words of a command that may name objects: its positional
 // words, and flag values that may name one (the value an unknown flag took, or
 // --from's, which set env and create job read an object from).
-type argWords struct{ positional, refs []string }
+// hid is set when an unknown flag took a word before the resource: that word
+// may be the resource, under a name kbridge cannot read (such as secrets.v1.).
+type argWords struct {
+	positional, refs []string
+	hid              bool
+}
 
 // scanArgs sets req.Namespace from the namespace flags and returns the words
 // that may name objects and whether -A was given. A flag value is never taken
@@ -152,7 +157,7 @@ func scanArgs(req *AccessRequest, args []string) (w argWords, all bool) {
 			if kubeargs.TakesValue(a) {
 				i++
 			} else if beforeResource(req.Verb, w.positional) && unknownTakesNext(a, next) {
-				req.FlagHidResource = true
+				req.FlagHidResource, w.hid = true, true
 				w.refs = append(w.refs, next)
 				i++
 			}
