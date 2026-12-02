@@ -334,4 +334,4 @@ Every setting `kb` reads from the environment, highest precedence first: the
 | `KBRIDGE_TIMEOUT` | one-shot command timeout, `1s` to `5m` |
 | `KBRIDGE_ERROR_FORMAT` | `json` for the JSON error; unset for text |
 
-See the [CLI reference](cli.md) and [configuration](configuration.md#cli-environment-variables).
+See the [CLI reference](cli.md) and [configuration](configuration.md#cli-kbridgeconfigyaml).

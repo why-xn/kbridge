@@ -1,9 +1,26 @@
 # Configuration Reference
 
-All components follow the same pattern: `DefaultConfig() → LoadConfig(path) →
-Validate()`. Configs are YAML; the control plane and the connector also honour the
-environment variables listed under each component. The CLI reads its config
-file and the `KBRIDGE_*` variables listed under [CLI](#cli-kbridgeconfigyaml).
+This page is the one list of every setting. Other pages link here rather than
+repeating it.
+
+## Three ways to set a value
+
+| Way | Where it applies | How |
+|-----|------------------|-----|
+| Config file | control plane, connector, CLI | YAML; the control plane and connector read the file named by `--config` (or `KBRIDGE_CONFIG`), the CLI reads `~/.kbridge/config.yaml` (or `KBRIDGE_CLI_CONFIG`) |
+| Environment variable | control plane, connector, CLI | the variables in each table below |
+| Helm value | control plane chart, connector chart | the chart renders the config file from its values; with `auth.existingSecret` or `controlPlane.existingSecret` it also sets the `*_FILE` variables |
+
+Precedence, highest first: environment variable, then config file, then the
+built-in default. For a secret (the JWT secret, the token pepper, the admin
+password, the connector token) the order is the `_FILE` environment variable,
+the plain environment variable, the `*_file` config key, then the inline value.
+A Helm install sets everything through values, which end up in the config
+file; the chart sets no other environment variables. The CLI puts its
+`--cluster` flag above all of these.
+
+All components load configuration the same way: `DefaultConfig() →
+LoadConfig(path) → Validate()`.
 
 ## Control Plane (`control-plane.yaml`)
 
@@ -18,7 +35,7 @@ database:
 
 auth:
   jwt_secret: "..."        # REQUIRED; use a long random value in production
-  token_pepper: ""         # HMAC key for connector tokens at rest; empty = reuse jwt_secret
+  token_pepper: ""         # HMAC key for connector and user tokens at rest; empty = reuse jwt_secret
   access_token_expiry: 1h
   refresh_token_expiry: 168h
   admin_email: admin@kbridge.local    # seeded on first start if set
@@ -48,28 +65,34 @@ ui:
   enabled: true            # serve the admin console at /
 ```
 
-| Key | Required | Notes |
-|-----|----------|-------|
-| `auth.jwt_secret` | yes | Signing key for access tokens; at least 32 characters, and published placeholders are refused |
-| `auth.admin_password` | no | Seeds the admin account on first start only. Not held to the API's 12-character minimum: below 8 characters, or `admin123`, the server only logs a warning. Change it after the first login |
-| `auth.token_pepper` | no | HMAC key for connector tokens and user tokens at rest; when empty, falls back to `jwt_secret`. Set a dedicated value for key separation. Changing it invalidates existing connector tokens and user tokens (re-issue them, and rotate each token user's) |
-| `database.path` | yes | SQLite file path |
-| `bootstrap.*` | no | Seeds one connector token at startup; prefer the admin API |
-| `rbac.policy_file` | no | When empty, all authenticated users are allowed |
-| `tls.*` | no | When `enabled`, `cert_file` + `key_file` are required |
-| `streams.max_concurrent` | no | Cap on concurrent streaming sessions; `0`/unset → default 50 |
-| `ui.enabled` | no | Serve the admin console at `/` (default `true`); `KBRIDGE_UI_ENABLED=false` turns it off |
-| `auth.jwt_secret_file` / `auth.token_pepper_file` / `auth.admin_password_file` | no | Read the secret from a file instead of the key above; the Helm chart uses these for `auth.existingSecret` |
+| Key | Env var | Helm value | Default | What it does |
+|-----|---------|------------|---------|--------------|
+| config file path | `KBRIDGE_CONFIG` (`--config` wins) | set by the chart | none: with neither, the control plane runs on built-in defaults, with RBAC off and no seeded admin, so `KBRIDGE_JWT_SECRET` is required | Which YAML file to read |
+| `server.http_port` | — | `service.httpPort` | `8080` | REST API, console and `/health` |
+| `server.grpc_port` | — | `service.grpcPort` | `9090` | gRPC port connectors dial |
+| `database.driver` | — | — | `sqlite` | SQLite only (PostgreSQL is not yet supported) |
+| `database.path` | — | `persistence.dbPath` | `kbridge.db` (chart: `/data/kbridge.db`) | SQLite file path |
+| `auth.jwt_secret` | `KBRIDGE_JWT_SECRET` | `auth.jwtSecret` | none, required | Signing key for access tokens; at least 32 characters, and published placeholders are refused |
+| `auth.jwt_secret_file` | `KBRIDGE_JWT_SECRET_FILE` | `auth.existingSecret` (key `jwt_secret`) | — | Read the JWT secret from a file |
+| `auth.token_pepper` | `KBRIDGE_TOKEN_PEPPER` | `auth.tokenPepper` | empty: falls back to `jwt_secret` | HMAC key for connector tokens and user tokens at rest. Set a dedicated value for key separation. Changing it invalidates existing connector tokens and user tokens (re-issue them, and rotate each token user's) |
+| `auth.token_pepper_file` | `KBRIDGE_TOKEN_PEPPER_FILE` | `auth.existingSecret` (key `token_pepper`) | — | Read the pepper from a file |
+| `auth.access_token_expiry` | — | `auth.accessTokenExpiry` | `1h` | Access token lifetime |
+| `auth.refresh_token_expiry` | — | `auth.refreshTokenExpiry` | `168h` | Refresh token lifetime; also ends a console session |
+| `auth.admin_email` | — | `auth.adminEmail` | empty (chart: `admin@kbridge.local`) | The admin account seeded on first start, when both email and password are set |
+| `auth.admin_password` | `KBRIDGE_ADMIN_PASSWORD` | `auth.adminPassword` | empty (chart: `change-me`) | That account's first password. Only seeds: once the account exists, changing it does nothing. Not held to the API's 12-character minimum: below 8 characters, or `admin123`, the server only logs a warning. [Change it](cli.md#change-your-password) after the first login |
+| `auth.admin_password_file` | `KBRIDGE_ADMIN_PASSWORD_FILE` | `auth.existingSecret` (key `admin_password`) | — | Read the admin password from a file |
+| `auth.admin_name` | — | `auth.adminName` | `Admin` | Display name of the seeded admin |
+| `audit.retention_days` | — | `audit.retentionDays` | `90` | Audit rows older than this are pruned |
+| `audit.cleanup_interval` | — | `audit.cleanupInterval` | `24h` | How often the prune job runs |
+| `bootstrap.connector_token` / `bootstrap.connector_cluster` | — | `bootstrap.connectorToken` / `bootstrap.connectorCluster` | empty | Seeds one connector token at startup, for development; prefer `kb admin connector-tokens create` |
+| `rbac.policy_file` | — | `rbac.policy` (the policy itself; the chart writes it to a file) | empty: all authenticated users are allowed (chart: a policy with `admin` and `viewer`) | The [RBAC policy](rbac.md) |
+| `tls.enabled` / `tls.cert_file` / `tls.key_file` | — | `tls.enabled` / `tls.secretName` (a `kubernetes.io/tls` Secret) | `false` | When `enabled`, `cert_file` + `key_file` are required; see [TLS](#tls) |
+| `streams.max_concurrent` | — | `streams.maxConcurrent` | `50` (`0`/unset → 50) | Cap on concurrent streaming sessions |
+| `ui.enabled` | `KBRIDGE_UI_ENABLED` | `ui.enabled` | `true` | Serve the [admin console](console.md) at `/` |
 
-### Control plane environment variables
-
-| Variable | Overrides | Default |
-|----------|-----------|---------|
-| `KBRIDGE_CONFIG` | config file path (`--config` wins) | none: with neither, the control plane runs on built-in defaults, with RBAC off and no seeded admin, so `KBRIDGE_JWT_SECRET` is required |
-| `KBRIDGE_JWT_SECRET` / `KBRIDGE_JWT_SECRET_FILE` | `auth.jwt_secret` / `auth.jwt_secret_file` | — |
-| `KBRIDGE_TOKEN_PEPPER` / `KBRIDGE_TOKEN_PEPPER_FILE` | `auth.token_pepper` / `auth.token_pepper_file` | — |
-| `KBRIDGE_ADMIN_PASSWORD` / `KBRIDGE_ADMIN_PASSWORD_FILE` | `auth.admin_password` / `auth.admin_password_file` | — |
-| `KBRIDGE_UI_ENABLED` | `ui.enabled` | `true` |
+Chart values that are not config keys (image, persistence, ingress,
+resources) are described in the chart's
+[values.yaml](../charts/control-plane/values.yaml).
 
 ## Connector (`connector.yaml`)
 
@@ -99,61 +122,78 @@ sync:
 health_file: /tmp/kbridge-connector-healthy   # set in the file only; no env var
 ```
 
-| Key | Env var | Default | Meaning |
-|-----|---------|---------|---------|
-| `control_plane.token_file` | `KBRIDGE_CONNECTOR_TOKEN_FILE` | empty | File holding the connector token; the Helm chart sets it for `controlPlane.existingSecret`. Precedence: `KBRIDGE_CONNECTOR_TOKEN_FILE`, `KBRIDGE_CONNECTOR_TOKEN`, `CONNECTOR_TOKEN`, `token_file`, `token` |
-| `health_file` | — | `/tmp/kbridge-connector-healthy` | Touched while the connector is connected; the chart's exec probe reads it |
-| `kubernetes.server` | `KBRIDGE_KUBERNETES_SERVER` | `https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT` (port `443` if unset; empty outside a pod) | API server the connector's kubectl is pointed at |
-| `kubernetes.ca_file` | `KBRIDGE_KUBERNETES_CA_FILE` | `/var/run/kbridge/sa/ca.crt` | CA that verifies the API server |
-| `kubernetes.token_file` | `KBRIDGE_KUBERNETES_TOKEN_FILE` | `/var/run/kbridge/sa/token` | ServiceAccount token the connector uses for impersonation and binding sync |
-| `kubernetes.kubeconfig` | `KBRIDGE_KUBECONFIG` | empty | Kubeconfig to use instead of the three keys above. Development and e2e only: reads the current context, with a token or client certificate; `exec` and `auth-provider` users are not supported. `~` is not expanded, so use an absolute path |
-| `protected_namespaces` | `KBRIDGE_PROTECTED_NAMESPACES` (comma-separated) | empty | Namespaces the connector refuses to run commands in, in addition to its own |
-| `sync.interval` | `KBRIDGE_SYNC_INTERVAL` | `60s` | Full re-check period for RoleBinding sync (Go duration); must be positive, an unparsable env value fails validation |
+| Key | Env var | Helm value | Default | What it does |
+|-----|---------|------------|---------|--------------|
+| config file path | `KBRIDGE_CONFIG` (`--config` wins) | set by the chart | `configs/connector.yaml`, then `/etc/kbridge/connector.yaml`, else built-in defaults | Which YAML file to read |
+| `control_plane.url` | `KBRIDGE_CONTROL_PLANE_URL` | `controlPlane.url` | `localhost:9090` (chart: `kbridge-control-plane:9090`) | Control plane gRPC address |
+| `control_plane.token` | `KBRIDGE_CONNECTOR_TOKEN` / `CONNECTOR_TOKEN` | `controlPlane.token` | none, required | Connector token, bound to one cluster |
+| `control_plane.token_file` | `KBRIDGE_CONNECTOR_TOKEN_FILE` | `controlPlane.existingSecret` (key `token`) | empty | File holding the connector token. Precedence: `KBRIDGE_CONNECTOR_TOKEN_FILE`, `KBRIDGE_CONNECTOR_TOKEN`, `token_file`, `token`; `CONNECTOR_TOKEN` is read only when none of those is set |
+| `control_plane.tls.enabled` | — | `controlPlane.tls.enabled` | `false` | TLS on the gRPC connection |
+| `control_plane.tls.ca_file` | — | `controlPlane.tls.caCert` (the PEM itself; mounted as `/etc/kbridge/ca.crt`) | empty: system roots | CA that verifies the control plane |
+| `control_plane.tls.insecure` | — | `controlPlane.tls.insecure` | `false` | Skip certificate verification; development only, never in production |
+| `cluster.name` | `KBRIDGE_CLUSTER_NAME` | `cluster.name` | `default` (chart: `my-cluster`) | Cluster identifier; must match the token's `--cluster` |
+| `kubernetes.server` | `KBRIDGE_KUBERNETES_SERVER` | — | `https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT` (port `443` if unset; empty outside a pod) | API server the connector's kubectl is pointed at |
+| `kubernetes.ca_file` | `KBRIDGE_KUBERNETES_CA_FILE` | — | `/var/run/kbridge/sa/ca.crt` | CA that verifies the API server |
+| `kubernetes.token_file` | `KBRIDGE_KUBERNETES_TOKEN_FILE` | — | `/var/run/kbridge/sa/token` | ServiceAccount token the connector uses for impersonation and binding sync |
+| `kubernetes.kubeconfig` | `KBRIDGE_KUBECONFIG` | — | empty | Kubeconfig to use instead of the three keys above. Development and e2e only: reads the current context, with a token or client certificate; `exec` and `auth-provider` users are not supported. `~` is not expanded, so use an absolute path |
+| `protected_namespaces` | `KBRIDGE_PROTECTED_NAMESPACES` (comma-separated) | `protectedNamespaces` | empty | Namespaces the connector refuses every request for by path (exec, logs, port-forward, reads, writes), in addition to its own. A cluster-wide list such as `kb get pods -A` still shows their objects, except Secrets. The chart always adds the release namespace; add the control plane's namespace when it runs in the same cluster. Adding one does not remove bindings already made there; see [Known limits](security.md#known-limits) |
+| `sync.interval` | `KBRIDGE_SYNC_INTERVAL` | `sync.interval` | `60s` | Full re-check period for RoleBinding sync when nothing else triggers one, e.g. after a namespace is labelled for Pod Security (Go duration); must be positive, an unparsable env value fails validation |
+| `health_file` | — | — | `/tmp/kbridge-connector-healthy` | Touched while the connector is connected; the chart's exec probe reads it. Set in the file only |
 
 Validation: `kubernetes.server` and `kubernetes.token_file` are required unless
 `kubernetes.kubeconfig` is set.
 
-### Connector environment variables
+### Connector chart values
 
-| Variable | Overrides | Default |
-|----------|-----------|---------|
-| `KBRIDGE_CONFIG` | config file path | `configs/connector.yaml` |
-| `KBRIDGE_CONTROL_PLANE_URL` | `control_plane.url` | `localhost:9090` |
-| `KBRIDGE_CONNECTOR_TOKEN_FILE` | `control_plane.token_file` | — |
-| `KBRIDGE_CONNECTOR_TOKEN` / `CONNECTOR_TOKEN` | `control_plane.token` | — |
-| `KBRIDGE_CLUSTER_NAME` | `cluster.name` | `default` |
-| `KBRIDGE_KUBERNETES_SERVER`, `KBRIDGE_KUBERNETES_CA_FILE`, `KBRIDGE_KUBERNETES_TOKEN_FILE`, `KBRIDGE_KUBECONFIG`, `KBRIDGE_PROTECTED_NAMESPACES`, `KBRIDGE_SYNC_INTERVAL` | see the table above | see the table above |
+These chart values have no config key: they shape the connector's Kubernetes
+permissions and network access. The chart's other values (image,
+`replicaCount`, `serviceAccount`, `rbac.create`) are described in its
+[values.yaml](../charts/connector/values.yaml).
+
+The connector never hands its ServiceAccount token to kubectl. The chart turns off
+the default token mount and projects the token, CA and namespace read-only
+at `/var/run/kbridge/sa` (`defaultMode: 0400`; the kubelet adds group read for
+the pod's `fsGroup: 10001`, the connector user).
+
+| Value | Default | Purpose |
+|---|---|---|
+| `accessCeiling.clusterRoles` | `[view, edit, cluster-admin]` | ClusterRoles the connector may bind for kbridge users. Must not be empty. Lowering it does not remove bindings already made; see [Known limits](security.md#known-limits). |
+| `accessCeiling.namespaces` | `[]` | Namespaces the connector may write RoleBindings in; empty means any. Must not include the release namespace. |
+| `accessCeiling.clusterWide` | `true` | Allow ClusterRoleBindings (`clusterWide: true` in policy). |
+| `serviceAccountToken.expirationSeconds` | `600` | Lifetime of the projected token; the kubelet rotates it. |
+| `networkPolicy.enabled` | `false` | Render an egress NetworkPolicy (recommended). Requires `apiServerCIDRs` and `controlPlaneTo`; rendering fails without them. |
+| `networkPolicy.apiServerCIDRs` | `[]` | API server endpoint IPs, e.g. `kubectl -n default get endpointslice kubernetes -o jsonpath='{.endpoints[*].addresses[*]}'` as `/32`s. |
+| `networkPolicy.apiServerPorts` | `[443, 6443]` | API server ports. |
+| `networkPolicy.controlPlaneTo` | `[]` | NetworkPolicyPeer list for the control plane, e.g. `[{ipBlock: {cidr: 203.0.113.10/32}}]`. |
+| `networkPolicy.controlPlanePort` | `9090` | Control plane gRPC port. |
+
+With the policy on, the connector can reach only the API server, the control plane
+and `kube-dns` in `kube-system` (53/UDP and TCP).
 
 ## CLI (`~/.kbridge/config.yaml`)
 
 ```yaml
 control_plane_url: https://control-plane.example.com
-current_cluster: production-us-east
+current_cluster: prod-us-east
 token: ""                  # set by `kb login`
 refresh_token: ""
 insecure_skip_verify: false   # skip TLS verification for self-signed dev certs
 ```
 
-`kb login` writes `control_plane_url`, `token` and `refresh_token`;
-`kb clusters use` writes `current_cluster`. The stored session is sent only to
-`control_plane_url`: with `KBRIDGE_URL` set to another URL, `kb` reports not
-signed in.
+The CLI has no Helm value. Precedence, highest first: the `--cluster` flag,
+the environment variable, the config file.
 
-### CLI environment variables
-
-Precedence, highest first: the `--cluster` flag, these variables, the config
-file.
-
-| Variable | Overrides | Default |
-|----------|-----------|---------|
-| `KBRIDGE_URL` | `control_plane_url` | — |
-| `KBRIDGE_TOKEN` | the stored session | — |
-| `KBRIDGE_TOKEN_FILE` | the stored session, read from a file (surrounding whitespace trimmed); set this or `KBRIDGE_TOKEN`, not both | — |
-| `KBRIDGE_CLUSTER` | `current_cluster` (`--cluster` wins) | — |
-| `KBRIDGE_CLI_CONFIG` | config file path (the control plane and connector read `KBRIDGE_CONFIG`; `kb` does not) | `~/.kbridge/config.yaml` |
-| `KBRIDGE_TIMEOUT` | one-shot command timeout, a duration from `1s` to `5m`; streams have none | `5m` |
-| `KBRIDGE_ERROR_FORMAT` | `json`: a failure kbridge produced is one JSON object on stderr | text |
-| `KUBE_EDITOR`, `EDITOR`, `VISUAL` | editor for `kb edit` | `vi` |
+| Key | Env var | Default | What it does |
+|-----|---------|---------|--------------|
+| config file path | `KBRIDGE_CLI_CONFIG` | `~/.kbridge/config.yaml` | Which YAML file to read and write. Not `KBRIDGE_CONFIG`, which the control plane and connector read for their own file |
+| `control_plane_url` | `KBRIDGE_URL` | empty | Control plane URL; the first `kb login` asks for it and saves it. The stored session is sent only to this URL: with `KBRIDGE_URL` set to another one, `kb` reports not signed in |
+| `current_cluster` | `KBRIDGE_CLUSTER` (`--cluster` wins) | empty | Cluster commands run on; set by `kb clusters use` |
+| `token` / `refresh_token` | `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE` (a file holding the token, surrounding whitespace trimmed; set one, not both) | empty | The session, set by `kb login`, cleared by `kb logout`; the file is written `0600`. Either variable replaces it with a [user token](agents.md) |
+| `insecure_skip_verify` | — | `false` | Skip TLS verification, against a development control plane only |
+| — | `KBRIDGE_TIMEOUT` | `5m` | One-shot command timeout, a duration from `1s` to `5m`; streams have none |
+| — | `KBRIDGE_ERROR_FORMAT` | text | `json`: a failure kbridge produced is one JSON object on stderr; see [exit codes](cli.md#exit-codes) |
+| — | `KUBE_EDITOR`, `EDITOR`, `VISUAL` | `vi` | Editor for `kb edit`, first one set wins; see [cli.md](cli.md#running-commands) |
+| — | `SSL_CERT_FILE` | system roots | On Linux, a CA file to trust for a control plane with a private CA; see [security.md](security.md#4-trust-the-control-planes-ca-on-the-cli-keep-insecure_skip_verify-off) |
 
 With `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE` set, `kb` does not read or write
 the config file at all, so the URL must come from `KBRIDGE_URL` and the
@@ -176,9 +216,8 @@ and the CLI.
 3. On the connector, set `control_plane.tls.enabled: true` and either `ca_file: certs/tls.crt`
    (verify) or `insecure: true` (skip — dev only).
 4. For the CLI, use an `https://` `control_plane_url`. With a certificate from a
-   private CA, add the CA to the system trust store or, on Linux, run the CLI
-   with `SSL_CERT_FILE=/path/to/ca.crt`. Set `insecure_skip_verify: true` only
-   against a development control plane (see
-   [security.md](security.md#4-trust-the-control-planes-ca-on-the-cli-keep-insecure_skip_verify-off)).
+   private CA, give the CLI the CA as
+   [security.md](security.md#4-trust-the-control-planes-ca-on-the-cli-keep-insecure_skip_verify-off)
+   describes.
 
 The same certificate secures both the HTTP and gRPC servers.
