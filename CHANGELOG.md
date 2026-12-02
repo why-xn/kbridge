@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.1] - 2026-12-01
+
 ### Added
 
 - **AI agents and CI jobs run `kb` with a user token.** A token user is an
@@ -122,31 +124,108 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrading from 0.3.1-alpha.1
 
-To be completed before the release. So far:
+Follow these steps in order.
 
-- **The agent is now the connector; upgrade both sides together.** A v0.3.1
-  agent cannot talk to this control plane, and there are no aliases for the
-  old names. Upgrade the control plane, then in each cluster run
-  `helm uninstall kbridge-agent -n kbridge` and install the
-  `kbridge-connector` chart (see [docs/installation.md](docs/installation.md)).
-  Existing tokens keep working, `kbat_` ones included, or create one with
-  `kb admin connector-tokens create`. Renamed: `kb admin agent-tokens` to
-  `kb admin connector-tokens`, `/api/v1/admin/agent-tokens` to
-  `/api/v1/admin/connector-tokens`, `KBRIDGE_AGENT_TOKEN[_FILE]` to
-  `KBRIDGE_CONNECTOR_TOKEN[_FILE]`, `bootstrap.agent_token` and
-  `agent_cluster` to `bootstrap.connector_token` and `connector_cluster`
-  (chart values `bootstrap.agentToken` and `agentCluster` to
-  `connectorToken` and `connectorCluster`), `configs/agent.yaml` to
-  `configs/connector.yaml`, and the image `ghcr.io/why-xn/kbridge-agent` to
-  `ghcr.io/why-xn/kbridge-connector`.
+**What breaks.** The in-cluster component is renamed from agent to connector:
+its chart, image, command, gRPC service, environment variables and wire
+protocol. A 0.3.1 agent cannot talk to a 0.4.0 control plane, so there is no
+in-place upgrade of the in-cluster part: upgrade the control plane, then
+replace the agent with the connector in each cluster. Each cluster is
+unreachable through kbridge from the control plane upgrade until its
+connector is installed.
 
-- **Scripts that test for exit code 1** when kbridge refuses a command, times
-  it out or cannot reach a cluster now get 10 to 16; see
-  [docs/cli.md](docs/cli.md#exit-codes).
-- **A new password must have at least 12 characters**, also when an admin
-  resets one or a user changes their own. Existing passwords keep working.
-- **`kb edit` needs a terminal.** Scripts that drove it through a pipe should
-  use `kb apply -f -`.
+1. **Back up `kbridge.db`** ([docs/operations.md](docs/operations.md#backup)).
+   On first start the control plane renames the `agent_tokens` table to
+   `connector_tokens` and the `clusters.agent_id` column to `connector_id`,
+   keeping every row. A 0.3.1 control plane cannot open the database
+   afterwards; going back means restoring the backup.
+
+2. **Upgrade the control plane** with the values you set, never with
+   `--reuse-values`, which keeps the old chart's defaults, its image tag
+   included:
+
+   ```bash
+   # Production install: pass your values file again
+   helm upgrade kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
+     -n kbridge --version 0.4.0-alpha.1 -f values-control-plane.yaml
+
+   # Quick start (installed with --set only): save the values you set, then pass them
+   helm get values kbridge-control-plane -n kbridge -o yaml > cp-values.yaml
+   helm upgrade kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
+     -n kbridge --version 0.4.0-alpha.1 -f cp-values.yaml
+   rm cp-values.yaml   # it holds the JWT secret and admin password
+   ```
+
+   If your values set `bootstrap.agentToken` or `bootstrap.agentCluster`,
+   rename them to `bootstrap.connectorToken` and `bootstrap.connectorCluster`
+   first: the new chart ignores the old names. Outside Helm, the config keys
+   `bootstrap.agent_token` and `bootstrap.agent_cluster` are now
+   `bootstrap.connector_token` and `bootstrap.connector_cluster`. Keep
+   `jwt_secret` and `token_pepper` as they were.
+
+3. **In each cluster, replace the agent with the connector.** Save the agent's
+   values, remove it, and install the connector with the same values:
+
+   ```bash
+   helm get values kbridge-agent -n kbridge -o yaml > connector-values.yaml
+   helm uninstall kbridge-agent -n kbridge
+   helm install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
+     -n kbridge --version 0.4.0-alpha.1 -f connector-values.yaml
+   kb clusters list   # STATUS back to connected
+   rm connector-values.yaml
+   ```
+
+   - **The existing token keeps working.** The control plane finds a token by
+     its HMAC, not by its prefix, so a `kbat_` token minted by 0.3.1 still
+     connects its cluster, as long as `jwt_secret` and `token_pepper` are
+     unchanged. A new `kbc_` token (`kb admin connector-tokens create`) is
+     optional.
+   - **The chart's values keep their names**, so the saved values apply as
+     they are. Only the image changes, from `ghcr.io/why-xn/kbridge-agent` to
+     `ghcr.io/why-xn/kbridge-connector`: delete `image` from the saved values
+     if you set it.
+   - **A Secret you created for `controlPlane.existingSecret`**
+     (`kbridge-agent-secrets` in the 0.3.1 production guide) is not removed by
+     `helm uninstall` and keeps working. The docs now call it
+     `kbridge-connector-secrets`; renaming it is optional.
+   - **The role bindings the agent made stay.** `helm uninstall` does not
+     remove them, and the connector adopts the same ones: those labelled
+     `app.kubernetes.io/managed-by=kbridge`, with the same names. Nothing to
+     do.
+   - **Outside Helm:** the binary and command are `kbridge-connector`, the
+     config file is `configs/connector.yaml`, and `KBRIDGE_AGENT_TOKEN` and
+     `KBRIDGE_AGENT_TOKEN_FILE` are `KBRIDGE_CONNECTOR_TOKEN` and
+     `KBRIDGE_CONNECTOR_TOKEN_FILE` (`AGENT_TOKEN` is `CONNECTOR_TOKEN`).
+
+4. **Install the 0.4.0 `kb`** ([docs/installation.md](docs/installation.md#cli-installation)).
+   Renamed for admins and scripts, with no aliases: `kb admin agent-tokens` is
+   `kb admin connector-tokens`, `/api/v1/admin/agent-tokens` is
+   `/api/v1/admin/connector-tokens`, and the console's Agent Tokens screen is
+   Connector Tokens.
+
+**Behaviour that can break scripts:**
+
+- **Exit codes.** A refusal, a timeout or a cluster kbridge cannot reach used
+  to exit 1; `kb` now exits 10 `usage`, 11 `unauthenticated`, 12 `denied`,
+  13 `refused`, 14 `cluster_unavailable`, 15 `timeout`, 16 `unavailable`
+  ([docs/cli.md](docs/cli.md#exit-codes)). A command that ran keeps its own
+  exit code.
+- **`kb edit` needs a terminal**; a script that piped into it should use
+  `kb apply -f -`. `kb exec -it` with no terminal on stdin runs as `-i`, with
+  a warning.
+- **A first or changed password needs at least 12 characters**, also when an
+  admin sets or resets one. Existing passwords keep working.
+- **The admin console can now change things**: an admin signed in there can
+  create and delete users and create, rotate and revoke tokens. Check who can
+  reach it, or turn it off ([docs/console.md](docs/console.md#turn-it-off)).
+- **`--cluster` is now kb's flag**: before a `--`, it picks the kbridge
+  cluster and is no longer passed to kubectl
+  ([docs/cli.md](docs/cli.md#--cluster-and-kbridge_cluster)).
+- **Rotating `jwt_secret` while `token_pepper` is empty** now also invalidates
+  every user token, as it already did connector tokens: after such a
+  rotation, rotate each token user's token as well as re-issuing every
+  connector token. Setting `token_pepper` later has the same effect
+  ([docs/security.md](docs/security.md#2-set-a-dedicated-token_pepper)).
 
 ## [0.3.1-alpha.1] - 2026-11-19
 
@@ -284,7 +363,7 @@ granting access until removed), e.g.
   Arguments after `--` are checked too, except a container command after
   `exec`, `attach`, `run` or `debug`; there a value flag just before `--` must
   be written `--flag=value`. See
-  [docs/security.md](docs/security.md#layer-2--the-agent-what-kubectl-can-actually-do)
+  [docs/security.md](docs/security.md#layer-2--the-connector-what-kubectl-can-actually-do)
   for what this does and does not cover.
 - **The agent chart mounts its token at `/var/run/kbridge/sa`** as a projected
   volume (10 minute expiry) and nothing at the default ServiceAccount path. A
@@ -532,7 +611,8 @@ paths — may still change before 1.0.0.
 - **Agent token storage** — tokens are stored only as HMAC-SHA256 digests keyed by a server-side pepper; a stolen database alone cannot be used to verify guessed tokens.
 - mTLS between agents and control plane is planned but deferred; the channel is currently protected by server-authenticated TLS only.
 
-[Unreleased]: https://github.com/why-xn/kbridge/compare/v0.3.1-alpha.1...HEAD
+[Unreleased]: https://github.com/why-xn/kbridge/compare/v0.4.0-alpha.1...HEAD
+[0.4.0-alpha.1]: https://github.com/why-xn/kbridge/compare/v0.3.1-alpha.1...v0.4.0-alpha.1
 [0.3.1-alpha.1]: https://github.com/why-xn/kbridge/compare/v0.3.0-alpha.1...v0.3.1-alpha.1
 [0.3.0-alpha.1]: https://github.com/why-xn/kbridge/compare/v0.2.2-alpha.1...v0.3.0-alpha.1
 [0.2.2-alpha.1]: https://github.com/why-xn/kbridge/compare/v0.2.1-alpha.1...v0.2.2-alpha.1

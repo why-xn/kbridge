@@ -269,7 +269,7 @@ function mount(node) {
 const NAV = [['clusters', 'Clusters'], ['audit', 'Audit Log'], ['tokens', 'Connector Tokens'], ['users', 'Users'], ['roles', 'Roles']];
 
 // Documentation links point at this build's release, so they describe what it does.
-const DOCS = 'https://github.com/why-xn/kbridge/blob/v0.3.1-alpha.1/docs/';
+const DOCS = 'https://github.com/why-xn/kbridge/blob/v0.4.0-alpha.1/docs/';
 
 function shell(active, content) {
   return h('div', { class: 'shell' },
@@ -581,7 +581,7 @@ function waitingIssue(name) {
 // The connector chart version moves with each release (see the release skill).
 function installCommand(name) {
   return 'helm install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \\\n' +
-    '  -n kbridge --create-namespace --version 0.3.1-alpha.1 \\\n' +
+    '  -n kbridge --create-namespace --version 0.4.0-alpha.1 \\\n' +
     '  --set controlPlane.url=<control-plane-host>:9090 \\\n' +
     '  --set controlPlane.token=<token from step 1> \\\n' +
     '  --set cluster.name=' + name;

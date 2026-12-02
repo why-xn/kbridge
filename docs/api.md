@@ -27,7 +27,7 @@ admin endpoints and `/api/v1/me` answer `{"error"}` only.
 ## Health
 
 ### `GET /health`
-Unauthenticated. Returns `{"status":"healthy","version":"v0.3.1-alpha.1"}`;
+Unauthenticated. Returns `{"status":"healthy","version":"v0.4.0-alpha.1"}`;
 `version` is the release tag, or `dev` for an unstamped build.
 
 ## Auth

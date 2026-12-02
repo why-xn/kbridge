@@ -140,7 +140,7 @@ rbac:
 
 ```bash
 helm install kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
-  -n kbridge --version 0.3.1-alpha.1 -f values-control-plane.yaml
+  -n kbridge --version 0.4.0-alpha.1 -f values-control-plane.yaml
 ```
 
 With `tls.enabled` the pod serves HTTPS on 8080 and TLS on 9090 with the same
@@ -197,7 +197,7 @@ Verify control plane is up:
 
 ```bash
 curl https://control-plane.example.com/health
-# {"status":"healthy","version":"v0.3.1-alpha.1"}
+# {"status":"healthy","version":"v0.4.0-alpha.1"}
 ```
 
 With a private CA, curl needs the CA: add `--cacert ca.crt`. A cert-manager
@@ -234,7 +234,7 @@ ends TLS:
 
    ```bash
    helm upgrade kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
-     -n kbridge --version 0.3.1-alpha.1 -f values-control-plane.yaml
+     -n kbridge --version 0.4.0-alpha.1 -f values-control-plane.yaml
    ```
 
 4. **Users** keep their `https://` URL. If the certificate's CA changed, they
@@ -245,7 +245,7 @@ ends TLS:
 
    ```bash
    helm upgrade kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
-     -n kbridge --version 0.3.1-alpha.1 --reuse-values \
+     -n kbridge --version 0.4.0-alpha.1 --reuse-values \
      --set controlPlane.url=control-plane.example.com:9090 \
      --set controlPlane.tls.enabled=true --set controlPlane.tls.caCert="$(cat ca.crt)" \
      --set 'networkPolicy.controlPlaneTo[0].ipBlock.cidr=<EXTERNAL-IP>/32'
@@ -415,7 +415,7 @@ at `/etc/kbridge-token/token`, passing it via `KBRIDGE_CONNECTOR_TOKEN_FILE`.
 ```bash
 # Still in the target cluster context
 helm install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
-  -n kbridge --version 0.3.1-alpha.1 \
+  -n kbridge --version 0.4.0-alpha.1 \
   --set controlPlane.url=control-plane.example.com:9090 \
   --set controlPlane.existingSecret=kbridge-connector-secrets \
   --set controlPlane.tls.enabled=true \

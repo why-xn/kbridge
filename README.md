@@ -15,7 +15,7 @@ A lightweight access gateway that lets you manage multiple Kubernetes clusters f
   <img src="docs/assets/demo-light.gif" alt="A developer logs in, sees two clusters, lists and scales pods in team-a, is refused secrets in kube-system and told who can help; the admin sees both clusters in sync, reads the same secrets, and audits every attempt">
 </picture>
 
-> **Status: alpha** (`v0.3.1-alpha.1`). Config keys, the RBAC policy schema,
+> **Status: alpha** (`v0.4.0-alpha.1`). Config keys, the RBAC policy schema,
 > and REST API paths may change between releases, and it is not yet recommended
 > for unattended production use.
 

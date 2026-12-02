@@ -41,7 +41,7 @@ kubectl label namespace kbridge pod-security.kubernetes.io/enforce=restricted
 # Change the secrets for any real deployment; note the admin password
 ADMIN_PASSWORD="$(openssl rand -hex 12)"; echo "admin password: $ADMIN_PASSWORD"
 helm install kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
-  -n kbridge --version 0.3.1-alpha.1 \
+  -n kbridge --version 0.4.0-alpha.1 \
   --set auth.jwtSecret="$(openssl rand -hex 32)" \
   --set auth.adminPassword="$ADMIN_PASSWORD"
 kubectl -n kbridge rollout status deploy/kbridge-control-plane
@@ -82,7 +82,7 @@ seeded through the control plane's `bootstrap` config (see the
 
 ```bash
 helm install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
-  -n kbridge --version 0.3.1-alpha.1 \
+  -n kbridge --version 0.4.0-alpha.1 \
   --set controlPlane.url=kbridge-control-plane.kbridge.svc:9090 \
   --set controlPlane.token=kbc_xxxxxxxxxxxxxxxxxxxx \
   --set cluster.name=prod-us-east
@@ -161,7 +161,7 @@ See [console.md](console.md).
 With the port-forward from step 2 still running:
 
 ```bash
-curl http://localhost:8080/health   # {"status":"healthy","version":"v0.3.1-alpha.1"}
+curl http://localhost:8080/health   # {"status":"healthy","version":"v0.4.0-alpha.1"}
 kb clusters list                    # prod-us-east  connected
 kb clusters use prod-us-east
 kb get pods                         # runs as kbridge:admin@kbridge.local
@@ -201,7 +201,7 @@ case while kbridge is in alpha. To pin a version:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/why-xn/kbridge/master/install.sh \
-  | KBRIDGE_VERSION=v0.3.1-alpha.1 sh
+  | KBRIDGE_VERSION=v0.4.0-alpha.1 sh
 ```
 
 The default directory is `/usr/local/bin`, which usually needs `sudo`; the
@@ -249,7 +249,7 @@ Multi-stage, CGO-free images (the connector image bundles `kubectl`):
 
 ```bash
 make docker                                  # builds all three images
-make docker IMAGE_PREFIX=ghcr.io/acme VERSION=v0.3.1-alpha.1
+make docker IMAGE_PREFIX=ghcr.io/acme VERSION=v0.4.0-alpha.1
 ```
 
 Images are tagged with `git describe` (`dev` outside a git checkout), never
@@ -278,8 +278,8 @@ docker run -p 8080:8080 -p 9090:9090 \
   -v kbridge-data:/home/kbridge \
   -v "$PWD/control-plane.docker.yaml:/etc/kbridge/control-plane.yaml:ro" \
   -v "$PWD/configs/rbac.yaml:/etc/kbridge/rbac.yaml:ro" \
-  ghcr.io/why-xn/kbridge-control-plane:v0.3.1-alpha.1
-curl http://localhost:8080/health   # {"status":"healthy","version":"v0.3.1-alpha.1"}
+  ghcr.io/why-xn/kbridge-control-plane:v0.4.0-alpha.1
+curl http://localhost:8080/health   # {"status":"healthy","version":"v0.4.0-alpha.1"}
 ```
 
 Sign in as `admin@kbridge.local` with the password saved in

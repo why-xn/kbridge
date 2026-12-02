@@ -53,7 +53,7 @@ Five steps take a new person from nothing to running commands.
 
    ```bash
    helm upgrade kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
-     -n kbridge --version 0.3.1-alpha.1 --reuse-values -f values-control-plane.yaml
+     -n kbridge --version 0.4.0-alpha.1 --reuse-values -f values-control-plane.yaml
    ```
 
    `--reuse-values` keeps what you set with `--set` at install, such as

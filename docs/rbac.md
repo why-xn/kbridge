@@ -258,7 +258,7 @@ restart:
 
   ```bash
   helm upgrade kbridge-control-plane oci://ghcr.io/why-xn/charts/kbridge-control-plane \
-    -n kbridge --version 0.3.1-alpha.1 --reuse-values --set-file rbac.policy=policy.yaml
+    -n kbridge --version 0.4.0-alpha.1 --reuse-values --set-file rbac.policy=policy.yaml
   ```
 
   or pass `--reuse-values -f` with your values file, as in
