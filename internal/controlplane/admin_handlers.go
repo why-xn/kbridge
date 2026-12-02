@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/mail"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -31,10 +33,16 @@ type AdminHandlers struct {
 	connectors *ConnectorStore
 	policy     *PolicyEngine
 	tokens     *UserTokens
+	// seededAdmin is auth.admin_email: the account seeding creates, which
+	// the API never deletes or disables.
+	seededAdmin string
 }
 
 // SetPolicy gives the users list the RBAC policy; nil leaves roles out.
 func (h *AdminHandlers) SetPolicy(p *PolicyEngine) { h.policy = p }
+
+// SetSeededAdmin names the seeded admin account; "" when none is seeded.
+func (h *AdminHandlers) SetSeededAdmin(email string) { h.seededAdmin = email }
 
 // NewAdminHandlers creates a new AdminHandlers instance. pepper is the
 // server-side secret used to HMAC connector tokens at rest; connectors is the live
@@ -87,6 +95,10 @@ func (h *AdminHandlers) HandleCreateConnectorToken(c *gin.Context) {
 
 	ctx := c.Request.Context()
 	cluster, err := h.findOrCreateCluster(ctx, req.ClusterName)
+	if errors.Is(err, errClusterName) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
@@ -164,7 +176,7 @@ func (h *AdminHandlers) HandleListConnectorTokens(c *gin.Context) {
 }
 
 type createUserRequest struct {
-	Email         string `json:"email" binding:"required,email"`
+	Email         string `json:"email"`
 	Name          string `json:"name" binding:"required"`
 	Password      string `json:"password"`
 	IsActive      *bool  `json:"is_active"`
@@ -176,9 +188,25 @@ type createUserRequest struct {
 // and change-password.
 const MinPasswordLength = 12
 
-func checkPasswordLength(password string) error {
+func checkPassword(password string) error {
 	if len(password) < MinPasswordLength {
 		return fmt.Errorf("password must be at least %d characters", MinPasswordLength)
+	}
+	if strings.TrimSpace(password) == "" {
+		return errors.New("password cannot be only spaces")
+	}
+	return nil
+}
+
+// normalEmail is the form an email is stored in: trimmed and lower-cased,
+// so two spellings of one address are one account.
+func normalEmail(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
+
+// checkEmail accepts a bare address with a dotted domain, as name@example.com.
+func checkEmail(email string) error {
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email || !strings.Contains(email[strings.LastIndex(email, "@"):], ".") {
+		return errors.New("email must look like name@example.com")
 	}
 	return nil
 }
@@ -187,8 +215,11 @@ func checkPasswordLength(password string) error {
 // bcrypt hash, so no password ever matches it.
 const unusablePasswordHash = "!token-only"
 
-// check refuses a body that mixes the two ways of signing in.
+// check refuses a bad email and a body that mixes the two ways of signing in.
 func (r createUserRequest) check() error {
+	if err := checkEmail(r.Email); err != nil {
+		return err
+	}
 	switch {
 	case r.Token && r.Password != "":
 		return errors.New("a token user has no password: leave password out")
@@ -198,7 +229,7 @@ func (r createUserRequest) check() error {
 	case r.ExpiresInDays != 0:
 		return errors.New("expires_in_days applies only to a token user: add \"token\": true")
 	}
-	return checkPasswordLength(r.Password)
+	return checkPassword(r.Password)
 }
 
 type updateUserRequest struct {
@@ -326,6 +357,7 @@ func (h *AdminHandlers) HandleCreateUser(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 		return
 	}
+	req.Email = normalEmail(req.Email)
 	if err := req.check(); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": refusalText(err)})
 		return
@@ -525,6 +557,9 @@ func (h *AdminHandlers) HandleUpdateUser(c *gin.Context) {
 	if req.Name != nil {
 		user.Name = *req.Name
 	}
+	if req.IsActive != nil && !*req.IsActive && h.refuseAdminRemoval(c, user) {
+		return
+	}
 	if req.IsActive != nil {
 		user.IsActive = *req.IsActive
 	}
@@ -533,7 +568,7 @@ func (h *AdminHandlers) HandleUpdateUser(c *gin.Context) {
 		return
 	}
 	if req.Password != nil {
-		if err := checkPasswordLength(*req.Password); err != nil {
+		if err := checkPassword(*req.Password); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
@@ -555,6 +590,14 @@ func (h *AdminHandlers) HandleUpdateUser(c *gin.Context) {
 // HandleDeleteUser deletes a user by ID.
 func (h *AdminHandlers) HandleDeleteUser(c *gin.Context) {
 	ctx := c.Request.Context()
+	target, err := h.store.GetUserByID(ctx, c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+	if target != nil && h.refuseAdminRemoval(c, target) {
+		return
+	}
 	user := h.userLabel(ctx, c.Param("id"))
 	if err := h.store.DeleteUser(ctx, c.Param("id")); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
@@ -562,6 +605,41 @@ func (h *AdminHandlers) HandleDeleteUser(c *gin.Context) {
 	}
 	log.Printf("user deleted: user=%q by=%q", user, actor(c))
 	c.JSON(http.StatusOK, gin.H{"message": "user deleted"})
+}
+
+// refuseAdminRemoval answers 409 when deleting or disabling u would lock
+// admins out: u is the seeded admin, or the last active admin.
+// shortcut: check-then-act, so two admins removing each other at the same
+// instant can both pass; add a transaction if admins are ever created by API.
+func (h *AdminHandlers) refuseAdminRemoval(c *gin.Context, u *User) bool {
+	msg, err := h.adminRemovalRefusal(c.Request.Context(), u)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return true
+	}
+	if msg != "" {
+		c.JSON(http.StatusConflict, gin.H{"error": msg})
+	}
+	return msg != ""
+}
+
+func (h *AdminHandlers) adminRemovalRefusal(ctx context.Context, u *User) (string, error) {
+	if h.seededAdmin != "" && strings.EqualFold(u.Email, h.seededAdmin) {
+		return u.Email + " is the seeded admin account and cannot be deleted or disabled; change its password instead", nil
+	}
+	if !u.IsAdmin || !u.IsActive {
+		return "", nil
+	}
+	users, err := h.store.ListUsers(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, o := range users {
+		if o.ID != u.ID && o.IsAdmin && o.IsActive {
+			return "", nil
+		}
+	}
+	return u.Email + " is the last active admin account; deleting or disabling it would lock every admin out", nil
 }
 
 // defaultAuditPerPage and maxAuditPerPage bound audit query page sizes.
@@ -682,12 +760,21 @@ func (h *AdminHandlers) findOrCreateCluster(ctx context.Context, name string) (*
 	if cluster != nil {
 		return cluster, nil
 	}
+	if !clusterNameRE.MatchString(name) {
+		return nil, errClusterName
+	}
 	cluster = &Cluster{Name: name, Status: ClusterStatusPending}
 	if err := h.store.CreateCluster(ctx, cluster); err != nil {
 		return nil, err
 	}
 	return cluster, nil
 }
+
+// clusterNameRE is a DNS label: it goes into chart values, kubectl contexts
+// and shell commands unquoted.
+var clusterNameRE = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+
+var errClusterName = errors.New("cluster name must be 1-63 lowercase letters, digits and '-', starting and ending with a letter or digit, such as prod-us-east")
 
 // generateConnectorToken returns a new plaintext token and its display prefix.
 func generateConnectorToken() (plaintext, prefix string, err error) {

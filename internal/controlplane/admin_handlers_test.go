@@ -925,8 +925,6 @@ func TestAdminActionsAreLogged(t *testing.T) {
 	call(ah.HandleDeleteUser, "DELETE", "/u/:id", "/u/"+pw["id"].(string), nil)
 	ct := call(ah.HandleCreateConnectorToken, "POST", "/t", "/t", map[string]any{"cluster_name": "prod"})
 	call(ah.HandleRevokeConnectorToken, "DELETE", "/t/:id", "/t/"+ct["id"].(string), nil)
-	forged := "\nuser token revoked: user=x by=y"
-	evil := call(ah.HandleCreateConnectorToken, "POST", "/t", "/t", map[string]any{"cluster_name": "prod" + forged})
 	call(ah.HandleDeleteUser, "DELETE", "/u/:id", "/u/nobody%0Auser%20token%20revoked:%20user=x%20by=y", nil)
 
 	got := buf.String()
@@ -944,7 +942,6 @@ func TestAdminActionsAreLogged(t *testing.T) {
 		`user deleted: user="p@x.io" by="root@x.io"`,
 		`connector token created: cluster="prod" prefix=` + ct["token_prefix"].(string) + ` by="root@x.io"`,
 		`connector token revoked: cluster="prod" prefix=` + ct["token_prefix"].(string) + ` by="root@x.io"`,
-		`connector token created: cluster="prod\nuser token revoked: user=x by=y" prefix=` + evil["token_prefix"].(string),
 		`user deleted: user="nobody\nuser token revoked: user=x by=y" by="root@x.io"`,
 	} {
 		if !strings.Contains(got, want) {
@@ -955,5 +952,161 @@ func TestAdminActionsAreLogged(t *testing.T) {
 		if strings.Contains(got, s) {
 			t.Errorf("log contains a token value %q", s)
 		}
+	}
+}
+
+// An admin must not be able to lock every admin out: the seeded admin is
+// never deleted or disabled, and neither is the last active admin.
+func TestAdminLockout(t *testing.T) {
+	tests := []struct {
+		name     string
+		seeded   string // the configured admin email, "" when none is seeded
+		others   []*User
+		target   string
+		method   string
+		body     any
+		wantCode int
+		wantText string
+	}{
+		{"seeded admin deleted", "root@x.io", nil, "root@x.io", "DELETE", nil, http.StatusConflict, "seeded admin account"},
+		{"seeded admin disabled", "root@x.io", nil, "root@x.io", "PUT", map[string]any{"is_active": false}, http.StatusConflict, "seeded admin account"},
+		{"seeded admin deleted beside another admin", "Root@X.io", []*User{{Email: "two@x.io", IsAdmin: true, IsActive: true}}, "root@x.io", "DELETE", nil, http.StatusConflict, "seeded admin account"},
+		{"seeded admin renamed", "root@x.io", nil, "root@x.io", "PUT", map[string]any{"name": "Root"}, http.StatusOK, ""},
+		{"last active admin deleted", "", nil, "root@x.io", "DELETE", nil, http.StatusConflict, "last active admin"},
+		{"last active admin disabled", "", []*User{{Email: "off@x.io", IsAdmin: true}}, "root@x.io", "PUT", map[string]any{"is_active": false}, http.StatusConflict, "last active admin"},
+		{"second admin deleted", "root@x.io", []*User{{Email: "two@x.io", IsAdmin: true, IsActive: true}}, "two@x.io", "DELETE", nil, http.StatusOK, ""},
+		{"second admin disabled", "root@x.io", []*User{{Email: "two@x.io", IsAdmin: true, IsActive: true}}, "two@x.io", "PUT", map[string]any{"is_active": false}, http.StatusOK, ""},
+		{"non-admin deleted", "root@x.io", []*User{{Email: "dev@x.io", IsActive: true}}, "dev@x.io", "DELETE", nil, http.StatusOK, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ah, store := newTestAdminHandlers(t)
+			ah.SetSeededAdmin(tt.seeded)
+			ids := map[string]string{}
+			for _, u := range append([]*User{{Email: "root@x.io", IsAdmin: true, IsActive: true}}, tt.others...) {
+				u.Name, u.PasswordHash = u.Email, "h"
+				if err := store.CreateUser(context.Background(), u); err != nil {
+					t.Fatalf("seed %s: %v", u.Email, err)
+				}
+				ids[u.Email] = u.ID
+			}
+			handler := ah.HandleDeleteUser
+			if tt.method == "PUT" {
+				handler = ah.HandleUpdateUser
+			}
+			w := postJSON(t, asAdmin(handler), tt.method, "/u/:id", "/u/"+ids[tt.target], tt.body)
+			if w.Code != tt.wantCode || !strings.Contains(w.Body.String(), tt.wantText) {
+				t.Fatalf("want %d with %q, got %d: %s", tt.wantCode, tt.wantText, w.Code, w.Body.String())
+			}
+			got, _ := store.GetUserByID(context.Background(), ids[tt.target])
+			if tt.wantCode == http.StatusConflict && (got == nil || !got.IsActive) {
+				t.Fatalf("a refused change still removed the admin: %+v", got)
+			}
+		})
+	}
+}
+
+// Emails are one identity whatever their case, and a bad one is named.
+func TestCreateUserEmail(t *testing.T) {
+	tests := []struct {
+		name     string
+		existing string
+		email    string
+		wantCode int
+		wantText string
+		stored   string
+	}{
+		{"stored lower-cased", "", " New@Example.COM ", http.StatusCreated, "", "new@example.com"},
+		{"duplicate differing by case", "", "DEV@Example.com", http.StatusConflict, "email already in use", ""},
+		{"duplicate of a legacy mixed-case row", "Old@Example.com", "old@example.com", http.StatusConflict, "email already in use", ""},
+		{"no domain dot", "", "a@b", http.StatusBadRequest, "email must look like name@example.com", ""},
+		{"not an address", "", "not-an-email", http.StatusBadRequest, "email must look like name@example.com", ""},
+		{"display name form", "", "Dev <dev2@example.com>", http.StatusBadRequest, "email must look like name@example.com", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ah, store := newTestAdminHandlers(t)
+			store.CreateUser(context.Background(), &User{Email: "dev@example.com", Name: "d", PasswordHash: "h", IsActive: true})
+			if tt.existing != "" {
+				store.CreateUser(context.Background(), &User{Email: tt.existing, Name: "o", PasswordHash: "h", IsActive: true})
+			}
+			w := postJSON(t, ah.HandleCreateUser, "POST", "/u", "/u",
+				map[string]any{"email": tt.email, "name": "n", "password": "long-enough-pass"})
+			if w.Code != tt.wantCode || !strings.Contains(w.Body.String(), tt.wantText) {
+				t.Fatalf("want %d with %q, got %d: %s", tt.wantCode, tt.wantText, w.Code, w.Body.String())
+			}
+			if tt.stored != "" && decode(t, w)["email"] != tt.stored {
+				t.Errorf("stored email = %v, want %s", decode(t, w)["email"], tt.stored)
+			}
+		})
+	}
+}
+
+func TestBlankPasswordRefused(t *testing.T) {
+	ah, store := newTestAdminHandlers(t)
+	u := &User{Email: "u@x.com", Name: "U", PasswordHash: "h", IsActive: true}
+	store.CreateUser(context.Background(), u)
+	blank := strings.Repeat(" ", 12)
+	tests := []struct {
+		name    string
+		handler gin.HandlerFunc
+		method  string
+		route   string
+		path    string
+		body    any
+	}{
+		{"create", ah.HandleCreateUser, "POST", "/u", "/u", map[string]any{"email": "sp@x.com", "name": "s", "password": blank}},
+		{"create, tabs", ah.HandleCreateUser, "POST", "/u", "/u", map[string]any{"email": "sp@x.com", "name": "s", "password": strings.Repeat("\t", 12)}},
+		{"update", ah.HandleUpdateUser, "PUT", "/u/:id", "/u/" + u.ID, map[string]any{"password": blank}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := postJSON(t, tt.handler, tt.method, tt.route, tt.path, tt.body)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "password cannot be only spaces") {
+				t.Fatalf("want 400 naming the blank password, got %d: %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+// A cluster name is first accepted when its connector token is created, so
+// that is where it must be a DNS label; a name that already exists keeps working.
+func TestConnectorTokenClusterName(t *testing.T) {
+	tests := []struct {
+		name     string
+		cluster  string
+		wantCode int
+	}{
+		{"dns label", "prod-us-east", http.StatusCreated},
+		{"digits", "1", http.StatusCreated},
+		{"63 characters", strings.Repeat("a", 63), http.StatusCreated},
+		{"existing legacy name", "Legacy_Name", http.StatusCreated},
+		{"space and bang", "Bad Name!", http.StatusBadRequest},
+		{"html", "<b>x</b>", http.StatusBadRequest},
+		{"upper case", "Prod", http.StatusBadRequest},
+		{"64 characters", strings.Repeat("a", 64), http.StatusBadRequest},
+		{"300 characters", strings.Repeat("a", 300), http.StatusBadRequest},
+		{"leading dash", "-prod", http.StatusBadRequest},
+		{"trailing dash", "prod-", http.StatusBadRequest},
+		{"dot", "prod.us", http.StatusBadRequest},
+		{"newline", "prod\nx", http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ah, store := newTestAdminHandlers(t)
+			store.CreateCluster(context.Background(), &Cluster{Name: "Legacy_Name", Status: ClusterStatusPending})
+			w := postJSON(t, ah.HandleCreateConnectorToken, "POST", "/t", "/t", map[string]any{"cluster_name": tt.cluster})
+			if w.Code != tt.wantCode {
+				t.Fatalf("want %d, got %d: %s", tt.wantCode, w.Code, w.Body.String())
+			}
+			if tt.wantCode == http.StatusBadRequest {
+				if !strings.Contains(w.Body.String(), "lowercase letters, digits and '-'") {
+					t.Errorf("refusal does not state the rule: %s", w.Body.String())
+				}
+				if cl, _ := store.GetClusterByName(context.Background(), tt.cluster); cl != nil {
+					t.Error("a refused name registered a cluster")
+				}
+			}
+		})
 	}
 }

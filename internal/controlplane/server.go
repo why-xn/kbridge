@@ -106,6 +106,7 @@ func NewServer(cfg *Config) (*Server, error) {
 	grpcHandler := NewGRPCServer(connectorStore, commandQueue, authenticator, sessionManager)
 	grpcHandler.policy = policy
 	adminHandlers.SetPolicy(policy)
+	adminHandlers.SetSeededAdmin(cfg.Auth.AdminEmail)
 
 	grpcOpts, err := grpcServerOptions(cfg.TLS)
 	if err != nil {

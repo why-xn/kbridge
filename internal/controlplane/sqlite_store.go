@@ -98,10 +98,12 @@ func (s *SQLiteStore) GetUserByID(ctx context.Context, id string) (*User, error)
 		 FROM users WHERE id = ?`, id))
 }
 
+// GetUserByEmail ignores case. Rows from before emails were stored
+// lower-cased may differ only by case; the exact spelling then wins.
 func (s *SQLiteStore) GetUserByEmail(ctx context.Context, email string) (*User, error) {
 	return s.scanUser(s.db.QueryRowContext(ctx,
 		`SELECT id, email, password_hash, name, is_active, is_admin, sign_in, created_at, updated_at
-		 FROM users WHERE email = ?`, email))
+		 FROM users WHERE email = ? COLLATE NOCASE ORDER BY email = ? DESC LIMIT 1`, email, email))
 }
 
 func (s *SQLiteStore) scanUser(row *sql.Row) (*User, error) {
@@ -680,7 +682,7 @@ func buildAuditFilter(f AuditLogFilter) (string, []any) {
 	var clauses []string
 	var args []any
 	if f.UserEmail != "" {
-		clauses = append(clauses, "user_email = ?")
+		clauses = append(clauses, "user_email = ? COLLATE NOCASE")
 		args = append(args, f.UserEmail)
 	}
 	if f.ClusterName != "" {
@@ -692,7 +694,7 @@ func buildAuditFilter(f AuditLogFilter) (string, []any) {
 		args = append(args, f.Status)
 	}
 	if f.Namespace != "" {
-		clauses = append(clauses, "namespace = ?")
+		clauses = append(clauses, "namespace = ? COLLATE NOCASE")
 		args = append(args, f.Namespace)
 	}
 	if f.Command != "" {

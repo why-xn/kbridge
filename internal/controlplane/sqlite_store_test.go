@@ -653,6 +653,8 @@ func TestListAuditLogs_FiltersByNamespaceAndCommand(t *testing.T) {
 		want   string
 	}{
 		{"namespace exact", AuditLogFilter{Namespace: "team-a"}, "get pods -n team-a"},
+		{"namespace case-insensitive", AuditLogFilter{Namespace: "TEAM-A"}, "get pods -n team-a"},
+		{"user case-insensitive", AuditLogFilter{UserEmail: "U@Test.com", Namespace: "default"}, "get 100%_done"},
 		{"command case-insensitive", AuditLogFilter{Command: "SECRETS"}, "get secrets -n kube-system"},
 		{"percent is literal", AuditLogFilter{Command: "%"}, "get 100%_done"},
 		{"underscore is literal", AuditLogFilter{Command: "_"}, "get 100%_done"},
@@ -825,5 +827,39 @@ func TestMigrateAddsSignIn(t *testing.T) {
 	u, err := store.GetUserByID(context.Background(), "u1")
 	if err != nil || u.SignIn != SignInPassword {
 		t.Fatalf("got %+v, %v", u, err)
+	}
+}
+
+// A user is found by email whatever its case; of two legacy rows that differ
+// only by case, the exact one wins.
+func TestGetUserByEmailIgnoresCase(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	for _, e := range []string{"Dev@Example.com", "dev@example.com", "Solo@Example.com"} {
+		if err := store.CreateUser(ctx, &User{Email: e, Name: e, PasswordHash: "h", IsActive: true}); err != nil {
+			t.Fatalf("create %s: %v", e, err)
+		}
+	}
+	tests := []struct{ lookup, want string }{
+		{"Dev@Example.com", "Dev@Example.com"},
+		{"dev@example.com", "dev@example.com"},
+		{"solo@example.com", "Solo@Example.com"},
+		{"SOLO@EXAMPLE.COM", "Solo@Example.com"},
+		{"nobody@example.com", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.lookup, func(t *testing.T) {
+			u, err := store.GetUserByEmail(ctx, tt.lookup)
+			if err != nil {
+				t.Fatalf("lookup: %v", err)
+			}
+			got := ""
+			if u != nil {
+				got = u.Email
+			}
+			if got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

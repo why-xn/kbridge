@@ -155,7 +155,7 @@ func (h *AuthHandlers) HandleChangePassword(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 		return
 	}
-	if err := checkPasswordLength(req.NewPassword); err != nil {
+	if err := checkPassword(req.NewPassword); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
