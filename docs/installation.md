@@ -17,20 +17,17 @@ one cluster; [Other ways to install](#other-ways-to-install) covers the rest.
 >   `curl -fsSL https://raw.githubusercontent.com/why-xn/kbridge/master/install.sh | sh`
 >   (see [CLI installation](#cli-installation) for other ways).
 
-Charts are published as OCI artifacts to `oci://ghcr.io/why-xn/charts` on every
-release, so no `helm repo add` is needed; Helm 3.8+ installs them straight from
-the URL. Pin `--version` to the release you want (the chart version is the
-release tag without the `v`).
-
-From a clone of this repository, the same commands work with the local charts:
-replace the `oci://…` reference with `./charts/control-plane` or `./charts/connector`
-and drop `--version`.
-
 This quick start installs the control plane and a connector into one cluster, in
-the namespace `kbridge`. The connector authenticates to the control plane with an
+the namespace `kbridge`. The connector authenticates to the control plane with a
 **connector token**. There is one per cluster, and the connector will not register
 without it, so the order is: install the control plane, create the token, then
 install the connector with it.
+
+Charts are published as OCI artifacts to `oci://ghcr.io/why-xn/charts` on every
+release, so no `helm repo add` is needed: Helm 3.8+ installs them from the URL. Pin `--version` to the release you
+want: the chart version is the release tag without the `v`. From a clone of
+this repository, replace the `oci://…` reference with `./charts/control-plane`
+or `./charts/connector` and drop `--version`.
 
 ### Step 1: Install the control plane
 
@@ -87,21 +84,22 @@ helm install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
   --set cluster.name=prod-us-east
 ```
 
-`cluster.name` must match the `--cluster` the token was created for. For a
-production install, keep the token in a Kubernetes Secret and point the chart at
-it with `controlPlane.existingSecret` instead of `--set controlPlane.token`; the
-[production guide](production-install.md) shows that flow, and so does the
-[admin console](console.md): a cluster waiting for its connector, and a token
-created on its Connector Tokens screen, come with the `kubectl create secret`
-and `helm install … --set controlPlane.existingSecret=kbridge-connector-secrets`
-commands to copy.
+`cluster.name` must match the `--cluster` the token was created for.
 
-The connector always protects its own namespace, so users cannot exec into, read
-logs of, port-forward to or read Secrets in `kbridge` through kbridge (a
-cluster-wide list such as `kb get pods -A` still shows its pods). For a connector in another
-cluster, create and label the `kbridge` namespace there first and set
-`controlPlane.url` to an address that cluster can reach (see the
-[production guide](production-install.md)).
+- **In production**, keep the token in a Kubernetes Secret and point the chart
+  at it with `controlPlane.existingSecret` instead of `--set controlPlane.token`.
+  The [production guide](production-install.md) shows that flow. The
+  [admin console](console.md) gives the same commands to copy
+  (`kubectl create secret` and
+  `helm install … --set controlPlane.existingSecret=kbridge-connector-secrets`)
+  for a cluster waiting for its connector and for a token created on its
+  Connector Tokens screen.
+- **The connector always protects its own namespace**: users cannot exec into,
+  read logs of, port-forward to or read Secrets in `kbridge` through kbridge.
+  A cluster-wide list such as `kb get pods -A` still shows its pods.
+- **For a connector in another cluster**, create and label the `kbridge`
+  namespace there first, and set `controlPlane.url` to an address that cluster
+  can reach (see the [production guide](production-install.md)).
 
 ### Step 4: Label namespaces where kbridge grants `edit`
 
@@ -118,14 +116,13 @@ shows the command to fix it.
 
 ### Step 5: See a refusal and the audit trail
 
-Create a developer. Nothing in the policy binds them, so they get the
-default role, `viewer`, which may read but not change anything:
+Create a developer with a password of at least 12 characters. Nothing in the
+policy binds them, so they get the default role, `viewer`, which may read but
+not change anything:
 
 ```bash
 kb admin users create --email dev@example.com --name Dev --password <pw>
 ```
-
-The password needs at least 12 characters.
 
 Log in as them (`kb login` asks for the email, `dev@example.com`, and the
 password) and try to delete a pod:
@@ -257,15 +254,19 @@ Images are tagged with `git describe` (`dev` outside a git checkout), never
 `latest`; set `VERSION` to choose. `make docker VERSION=local` produces
 `kbridge-control-plane:local`, `kbridge-connector:local` and `kbridge:local`.
 
-Run the published control plane image. The example config's paths do not
-exist in the image, so point the database at the `kbridge` user's home on a
-volume and mount the policy file next to the config. The example config also
-seeds a connector token, `dev-token`, which anyone who reads the file could use;
-the sed below clears it so you create real tokens with
-`kb admin connector-tokens create`. The example config also seeds the admin
-`admin@kbridge.local` with the password `admin123`, and only while no user
-with that email exists, so the `docker run` below sets a random one on first
-start:
+To run the published control plane image, start from the example config and
+change three things, which the commands below do:
+
+- **Paths.** The example config's paths do not exist in the image, so the
+  `sed` points the database at the `kbridge` user's home on a volume, and the
+  policy file is mounted next to the config.
+- **The connector token.** The example config seeds a connector token,
+  `dev-token`, which anyone who reads the file could use. The `sed` clears it,
+  so you create real tokens with `kb admin connector-tokens create`.
+- **The admin password.** The example config seeds the admin
+  `admin@kbridge.local` with the password `admin123`, only while no user with
+  that email exists. The `docker run` sets a random one on first start and
+  saves it in `admin-password.txt`.
 
 ```bash
 sed -e 's#path: kbridge.db#path: /home/kbridge/kbridge.db#' \
