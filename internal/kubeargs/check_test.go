@@ -188,7 +188,7 @@ func assertBoolFlagsBoolean(t *testing.T, bin string) {
 }
 
 func TestIsBoolFlag(t *testing.T) {
-	for flag, want := range map[string]bool{"--warnings-as-errors": true, "--no-headers": false, "--server": false} {
+	for flag, want := range map[string]bool{"--warnings-as-errors": true, "--no-headers": true, "--all": true, "--watch": true, "--containers": false, "--output-watch-events": false, "--server": false} {
 		if got := IsBoolFlag(flag); got != want {
 			t.Errorf("IsBoolFlag(%q) = %v, want %v", flag, got, want)
 		}
@@ -207,6 +207,18 @@ func TestTakesValue(t *testing.T) {
 		{"--output", true},
 		{"--output=json", false},
 		{"--image", true},
+		{"--timeout", true},
+		{"--sort-by", true},
+		{"--field-selector", true},
+		{"--for", true},
+		{"--replicas", true},
+		{"--to-revision", true},
+		{"--revision", true},
+		{"--chunk-size", true},
+		{"--type", true},
+		{"--patch", true},
+		{"--subresource", true},
+		{"--all", false},
 		{"--watch", false},
 		{"--insecure-skip-tls-verify", false}, // global bool
 		{"-n", true},

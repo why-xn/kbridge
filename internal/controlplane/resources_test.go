@@ -71,7 +71,7 @@ func TestParseAccessRequests_Resources(t *testing.T) {
 		{"debug image first", []string{"debug", "--image", "docker.io/busybox", "web"}, []string{"pods"}},
 		{"run", []string{"run", "deploy", "--image=nginx"}, []string{"pods"}},
 		{"taint", []string{"taint", "no/n1", "example.com/k=v:NoSchedule"}, []string{"nodes"}},
-		{"unknown flag took a built-in name", []string{"get", "--no-headers", "secrets", "pods"}, []string{"pods", "secrets"}},
+		{"unknown flag took a built-in name", []string{"get", "--output-watch-events", "secrets", "pods"}, []string{"pods", "secrets"}},
 		{"unknown flag took another word", []string{"get", "--sort-by", ".metadata.name", "pods"}, []string{"pods"}},
 		{"auth unchanged", []string{"auth", "can-i", "get", "pods"}, []string{"can-i"}},
 		{"exec attach", buildExecArgs("web", "app", []string{"cat", "secret/x"}, true), []string{"pods"}},

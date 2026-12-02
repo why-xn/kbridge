@@ -215,10 +215,17 @@ func walkShortCluster(tok, next, verb string) error {
 	return nil
 }
 
-// longValueFlags are the long forms of the short value letters, and --image (run, debug, create), whose
-// value often has a "/". The policy treats any other long flag before the resource as a value flag,
-// unless IsBoolFlag knows it, and also checks that value if it names a resource.
-var longValueFlags = []string{"--output", "--selector", "--container", "--label-columns", "--filename", "--image"}
+// longValueFlags are the long forms of the short value letters, and long flags that take a value on
+// every verb that has them (kubectl v1.30 help); kubectl refuses them on any other verb. The policy
+// treats any other long flag before the resource as a value flag, unless IsBoolFlag knows it, and
+// also checks that value if it names a resource.
+var longValueFlags = []string{"--output", "--selector", "--container", "--label-columns", "--filename", "--image",
+	"--timeout", "--sort-by", "--field-selector", "--for", "--replicas", "--to-revision", "--revision",
+	"--chunk-size", "--type", "--patch", "--subresource"}
+
+// commonBoolFlags are boolean on every verb that has them (kubectl v1.30 help). --containers is not:
+// it is boolean for top pod and takes a value for set env.
+var commonBoolFlags = []string{"--all", "--no-headers", "--show-kind", "--show-labels", "--watch", "--ignore-not-found"}
 
 // TakesValue reports whether flag, written without "=", takes the next token as its value.
 // A short cluster takes it when its first value letter is its last, as in -itn.
@@ -239,9 +246,9 @@ func TakesValue(flag string) bool {
 	return false
 }
 
-// IsBoolFlag reports whether flag is one of kubectl's boolean global options.
+// IsBoolFlag reports whether flag is one of kubectl's boolean global options or commonBoolFlags.
 func IsBoolFlag(flag string) bool {
-	return slices.Contains(globalBoolFlags, flag)
+	return slices.Contains(globalBoolFlags, flag) || slices.Contains(commonBoolFlags, flag)
 }
 
 func valueLetter(c byte) bool {

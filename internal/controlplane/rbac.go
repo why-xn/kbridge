@@ -190,7 +190,8 @@ func shortFlag(tok, next, verb string) (ns string, all, takesNext bool) {
 	for i := 1; i < len(tok); i++ {
 		c := tok[i]
 		all = all || c == 'A'
-		if (c == 'f' && verb == "logs") || !kubeargs.TakesValue("-"+string(c)) {
+		takes := kubeargs.TakesValue("-"+string(c)) || (c == 'p' && verb == "patch") // patch -p is --patch
+		if (c == 'f' && verb == "logs") || !takes {
 			continue // logs -f is --follow
 		}
 		value := strings.TrimPrefix(tok[i+1:], "=")
