@@ -57,7 +57,7 @@ roles:
         namespaces:  ["<namespace>", ...]   # or clusterWide: true, not both
 
 bindings:
-  - subject: <email-or-pattern>   # matched against the JWT email
+  - subject: <email-or-pattern>   # matched against the account's email, ignoring case
     roles: ["<role-name>", ...]
 ```
 
@@ -197,6 +197,10 @@ some objects, nothing is sent, and one denial (exit 12) lists each of them:
 ```text
 Error: permission denied: the manifest has objects the role of deploy-bot@example.com does not cover on cluster "prod-us-east": apply secrets in namespace "team-a", apply roles in namespace "team-a"; nothing was applied: remove these objects from the manifest, or ask a kbridge admin to extend your role
 ```
+
+For `delete -f` the tail reads `nothing was deleted: …`; for a read such as
+`get -f` or `diff -f` it is only `remove these objects from the manifest, or
+ask a kbridge admin to extend your role`.
 
 A resource the command line itself names keeps its own check, and is
 reported first. `kb edit` needs `get` and `apply` on the object's kind.
