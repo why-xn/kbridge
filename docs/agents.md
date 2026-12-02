@@ -71,10 +71,12 @@ requests, even reads, with kubectl's own error and exit code 1:
 Error from server (Forbidden): pods is forbidden: User "kbridge:deploy-bot@example.com" cannot list resource "pods" in API group "" in the namespace "default"
 ```
 
-`kb admin rbac status` shows `in sync` once the bindings are there. A
-Forbidden that stays after that minute is the cluster's own RBAC (the role's
-[`clusterAccess`](rbac.md#cluster-bindings-clusteraccess)) refusing: the AI
-agent should report it, not retry.
+`kb admin rbac status` shows `in sync` once the bindings are there. The AI
+agent cannot tell this Forbidden from a lasting one by its message, so the
+instruction file says: within a minute of the account's creation, wait 30 s
+and retry once; any other Forbidden is permanent (the cluster's own RBAC, the
+role's [`clusterAccess`](rbac.md#cluster-bindings-clusteraccess)): stop and
+report it.
 
 ## Hand over two variables
 
@@ -122,9 +124,11 @@ KBRIDGE_CLUSTER=staging kb get pods -n team-a
 after it the words belong to the remote command, so
 `kb exec web -- tool --cluster x` passes `--cluster x` to `tool`. Because
 nothing is shared on disk, several AI agents, or one AI agent on several tasks,
-can run `kb` at the same time against different clusters. `kb clusters list`
-shows the cluster names; when a task names no cluster and there are several,
-the AI agent should ask which. `kb clusters use` writes the config file, so with a
+can run `kb` at the same time against different clusters. When a task names
+no cluster, the AI agent runs `kb clusters list -o json`: if exactly one
+cluster is `connected` it uses that one and says so in its report; otherwise
+it stops and reports the names. A `disconnected` cluster cannot be used: every
+command on it exits 14. `kb clusters use` writes the config file, so with a
 token it is refused and tells you to use `--cluster` instead. When `--cluster`
 is given twice, the last one wins.
 

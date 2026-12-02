@@ -12,14 +12,16 @@ cluster credential, and you do not need one.
   `kb version`, `kb api-resources` and `kb explain` work for any role.
 - Name the cluster on every command with `--cluster <name>`, or set
   `KBRIDGE_CLUSTER`. If the task names none, run `kb clusters list -o json`:
-  use the only one, or ask the human which when there are several.
+  if exactly one is `connected`, use it and say so in your report; otherwise
+  stop and report the names. A `disconnected` cluster cannot be used.
 - Set `KBRIDGE_ERROR_FORMAT=json`: when kbridge stops a command, the last line
   of stderr is `{"error":{"kind":"denied","message":"...","retryable":false}}`.
 - Warnings and errors are on stderr, so `-o json` output parses; streams
   (`logs -f`, `get -w`) mix both on stdout. A pipe hides `kb`'s exit code:
   use `set -o pipefail`, or write the output to a file and read it after.
-- Output is byte for byte: `kb exec <pod> -- cat <file> > <file>` copies a
-  file out (`kb cp` is refused).
+- Copy a file out with `kb exec -i <pod> -- cat <file> > <file>`, byte for
+  byte (`kb cp` is refused). A command without `-i` that prints more than
+  3 MiB is stopped with exit 13: use `-i`, or narrow the query.
 
 `kb whoami -o json` shows your roles and where kbridge's policy lets you act
 (`read-write` means some writes, not every one). `kb auth can-i <verb>
@@ -43,10 +45,9 @@ command can exit 10 to 16 itself: trust the JSON error there.
 
 Know these limits:
 
-- In the first minute after your account is created, the cluster may answer
-  `Error from server (Forbidden)` (exit 1) while it sets up your access: wait
-  a minute and retry once. If it stays, the cluster does not allow it: report
-  it, do not retry again. On streams a Forbidden can also be a refusal.
+- Within a minute of your account's creation the cluster may answer
+  `Error from server (Forbidden)` (exit 1): wait 30 s and retry once. Any
+  other Forbidden is permanent: stop and report it.
 - One-shot commands return no partial output on a timeout or refusal. Run
   anything slow or endless with `kb exec -i <pod> -- <command>`; never raise
   `KBRIDGE_TIMEOUT` to get past a hang. A process you start in a container
