@@ -210,8 +210,9 @@ client IP. A token user's commands are recorded under its email, like
 anyone's. The namespace is the one kbridge enforced: the command's
 `-n`/`--namespace`, else `default`, and `*` for `-A`. A command refused because
 the cluster's connector is disconnected is recorded as `failed` with the error
-`connector is disconnected` and no exit code; one that hits its timeout, or that
-the connector did not answer within its timeout plus 5 s, is `timeout`. A command
+`connector is disconnected` and no exit code; one that hits its timeout (exit
+code `-1`), or that the connector did not answer within its timeout plus 5 s,
+is `timeout`. A command
 refused by a rule kbridge applies to everyone (a protected namespace, a
 blocked flag) is `denied`. The CLI table shows time, user, cluster, status, exit code
 and command; the namespace, duration, client IP and error message are in the

@@ -56,7 +56,7 @@ A role that lists the `auth` verb shows as `read-write`, because
 ### Change your password
 There is no `kb` command for it yet; call the API with the access token
 `kb login` saved in `~/.kbridge/config.yaml`. Do it after your first login if
-an admin chose your password:
+an admin chose your password. The new one needs at least 12 characters:
 
 ```bash
 TOKEN=$(awk '/^token:/{print $2}' ~/.kbridge/config.yaml)
@@ -360,12 +360,9 @@ kb admin audit --cluster prod --limit 100
 | `--status` | `success` / `failed` / `denied` / `timeout` / `canceled` | — |
 | `--limit` | Max entries | 50 |
 
-A command that hits its timeout is recorded as `timeout` with exit code `-1`,
-and so is one the connector did not answer within the command's timeout plus 5 s.
-A command refused by a rule kbridge applies to everyone is `denied`. `-o json`
-prints the API response.
-The table shows time, user, cluster, status, exit code and command; the
-namespace, duration and client IP are in the API response only.
+What each status means, and which fields only the API returns, is in the
+[admin guide](admin.md#audit-logs).
+`-o json` prints the API response.
 
 ### `kb admin rbac status`
 Shows, per cluster, whether the RoleBindings the connector manages match the
