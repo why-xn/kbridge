@@ -110,10 +110,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The policy reads past a subcommand.** `rollout status|restart|undo|history|pause|resume`
   and `set image|env|resources|selector|serviceaccount|subject` check the
   resource after the subcommand; `top pod|node` checks pods or nodes,
-  `certificate approve|deny` checks certificatesigningrequests, `cordon`,
-  `uncordon` and `drain` check nodes, `run` checks pods, and `debug NAME`
-  checks pods (`debug TYPE/NAME` the type). The policy verb is still the
-  first word. They used to be checked against the subcommand or the name
+  `certificate approve|deny` checks certificatesigningrequests, `cordon` and
+  `uncordon` check nodes, `drain` checks nodes and pods in every namespace
+  (`*`), `run` checks pods (and services with `--expose`), `debug` checks
+  pods (and the type of `debug TYPE/NAME`), `set env --resolve` also checks
+  secrets and configmaps, `expose` also services and `autoscale` also
+  horizontalpodautoscalers. The policy verb is still the first word. They used to be checked against the subcommand or the name
   (`status`, `image`, `node-1`), which only `resources: ["*"]` admitted; an
   unknown subcommand still needs `*`.
 
@@ -139,13 +141,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--expires-in-days` (connector-token create, user create, token rotate), so a
   negative value is refused instead of silently meaning "never" or the
   default.
-- **The policy checks every object a command names.** `kb get pod/a secret/b`
-  was checked as `pods` only, so a role without `secrets` let the secret
-  through kbridge's own check; the cluster's RBAC, which every command runs
-  under as the user, still applied. Now each `TYPE/NAME` argument, the
-  object a `--from` value names (`set env`, `create job`) and a `TYPE/NAME`
-  an unknown flag may have taken as its value are each checked, and the
-  command is denied with the first one the role does not allow.
+- **The policy checks every object a command names.** In every case below
+  the cluster's own RBAC still applied, because every command runs as the
+  user; what was bypassed is kbridge's own policy check.
+  - `kb get pod/a secret/b` was checked as `pods` only. Now each `TYPE/NAME`
+    argument is checked, and the command is denied naming the first one the
+    role does not allow.
+  - The words after `--` were not checked, though kubectl reads them as
+    resources for every verb but `exec`, `attach`, `run` and `debug`:
+    `get pod/a -- secret/db` printed the secret and `delete pod/a --
+    secret/db` deleted it. They are checked now; no flag after `--` is read.
+  - A word an unknown flag may have taken as its value before the resource
+    was not checked: `get --show-kind secrets.v1. pods db2` printed the
+    secret. Such a command now also needs `resources: ["*"]`, and the denial
+    says to write the flag as `--flag=value`. kbridge now knows kubectl's
+    common value flags (`--timeout`, `--sort-by`, `--field-selector`,
+    `--for`, `--replicas`, `--to-revision`, `--revision`, `--chunk-size`,
+    `--type`, `--patch`, `--subresource`, and `-p` for `patch`) and boolean
+    flags (`--all`, `--no-headers`, `--show-kind`, `--show-labels`,
+    `--watch`, `--ignore-not-found`, `--expose`, `--resolve`).
+  - The object a `--from` value names (`set env`, `create job`) is checked.
+  - `get --raw`, any verb's `--raw`, reached any API path whatever the
+    namespace; `create token` returned a service account token, a cluster
+    credential; `cluster-info dump` read other namespaces' objects and logs.
+    All three are refused now.
+  - Stdin manifests (`-f -`, and the files `kb` uploads) had their namespaces
+    checked only for `apply`, `create`, `replace`, `delete` and `patch`. They
+    are checked for every verb now (`get`, `describe`, `label`, `diff`, …).
+
+  The `--` words, `--raw`, `create token`, `cluster-info dump` and stdin
+  manifests on other verbs affect v0.3.0-alpha.1 and v0.3.1-alpha.1 as
+  well.
 
 ### Upgrading from 0.3.1-alpha.1
 
