@@ -68,8 +68,10 @@ func Check(args []string) error {
 	if refusedVerbs[verb] {
 		return fmt.Errorf("kubectl %s is not supported through kbridge", verb)
 	}
-	if err := checkSubcommand(verb, args[at+1:]); err != nil {
-		return err
+	if verb != "" {
+		if err := checkSubcommand(verb, args[at+1:]); err != nil {
+			return err
+		}
 	}
 	for i, tok := range args {
 		if tok == "--" {

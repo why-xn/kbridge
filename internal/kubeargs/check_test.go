@@ -114,6 +114,7 @@ func TestCheck(t *testing.T) {
 		"cluster-info", "create secret generic token --from-literal=a=b", "create sa token",
 		"get secret token", "create configmap dump",
 	}
+	allowed = append(allowed, "", "-n dev") // no verb at all
 	for _, a := range allowed {
 		if err := Check(strings.Fields(a)); err != nil {
 			t.Errorf("Check(%q) = %v, want nil", a, err)
