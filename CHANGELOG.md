@@ -91,7 +91,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still looks like kubectl's own failure.
 - **A local error in `kb` exits 10**, not 1.
 - **A command whose connector went away mid-command exits 14**
-  (`cluster_unavailable`).
+  (`cluster_unavailable`), with `Error: connector disconnected` or its JSON
+  object: a one-shot command, a stream, an interactive `kb exec` or
+  `kb attach`, and `kb port-forward` alike. An interactive session cut
+  without an exit status exits 16 (`unavailable`); it used to exit 0.
 - **`kb edit` needs a terminal**, and says to use `kb apply -f -` without one.
   `kb exec -it` with no terminal on stdin runs as `-i` with a warning, and
   `kb login` with no terminal and no input fails at once.

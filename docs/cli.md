@@ -468,7 +468,7 @@ command ran. When kbridge stopped it, the code says why:
 | 11 | `unauthenticated` | not signed in, or the token is wrong, expired or revoked |
 | 12 | `denied` | the kbridge policy does not allow it |
 | 13 | `refused` | a rule kbridge applies to everyone |
-| 14 | `cluster_unavailable` | unknown cluster, or its connector is not connected |
+| 14 | `cluster_unavailable` | unknown cluster, or its connector is not connected or went away during the command, a stream, an interactive session or a port-forward |
 | 15 | `timeout` | the command ran out of time |
 | 16 | `unavailable` | the control plane cannot be reached or failed |
 

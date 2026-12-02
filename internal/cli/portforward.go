@@ -196,7 +196,7 @@ func runPortForward(controlPlaneURL, cluster, token string, tgt pfTarget, insecu
 	case <-readyCh:
 	case <-reg.done:
 		if reg.sessErr != "" {
-			return connectorFailed("port-forward failed: " + reg.sessErr)
+			return pfSessionFailed("port-forward failed: ", reg.sessErr)
 		}
 		return nil
 	}
@@ -214,9 +214,18 @@ func runPortForward(controlPlaneURL, cluster, token string, tgt pfTarget, insecu
 	// Block until the stream ends.
 	<-reg.done
 	if reg.sessErr != "" {
-		return connectorFailed("port-forward ended: " + reg.sessErr)
+		return pfSessionFailed("port-forward ended: ", reg.sessErr)
 	}
 	return nil
+}
+
+// pfSessionFailed reports a port-forward session error: a connector that went
+// away is cluster_unavailable, as for a stream; anything else is connectorFailed.
+func pfSessionFailed(prefix, msg string) error {
+	if msg == connectorGone {
+		return &failure{kindClusterUnavailable, msg}
+	}
+	return connectorFailed(prefix + msg)
 }
 
 // connectorFailed reports a session error from the connector as the command's own

@@ -86,3 +86,27 @@ func TestExecDropsTTY(t *testing.T) {
 		})
 	}
 }
+
+// A session cut short reports why as kbridge's own failure, like a cut stream;
+// a command that ran keeps its own exit code.
+func TestSessionEnd(t *testing.T) {
+	cases := []struct {
+		name string
+		code int32
+		msg  string
+		want error
+	}{
+		{"clean exit", 0, "", nil},
+		{"command failed", 2, "", exitCode(2)},
+		{"connector went away", -1, "connector disconnected", &failure{kindClusterUnavailable, "connector disconnected"}},
+		{"cut for another reason", -1, "canceled", &failure{kindUnavailable, "canceled"}},
+		{"cut with no reason", -1, "", &failure{kindUnavailable, "the session ended before the command finished; run it again"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := sessionEnd(c.code, c.msg); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("sessionEnd(%d, %q) = %#v, want %#v", c.code, c.msg, got, c.want)
+			}
+		})
+	}
+}

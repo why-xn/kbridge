@@ -67,3 +67,10 @@ func TestPortForward_NeverFallsThrough(t *testing.T) {
 		}
 	}
 }
+
+func TestPortForwardSessionError(t *testing.T) {
+	err := pfSessionFailed("port-forward ended: ", "connector disconnected")
+	if want := (&failure{kindClusterUnavailable, "connector disconnected"}); !reflect.DeepEqual(err, want) {
+		t.Errorf("got %#v, want %#v", err, want)
+	}
+}

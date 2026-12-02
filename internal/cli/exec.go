@@ -244,7 +244,7 @@ func runExecInteractive(controlPlaneURL, cluster, token string, tgt execTarget, 
 	for {
 		t, payload, derr := execframe.Decode(resp.Body)
 		if derr != nil {
-			return nil // stream closed
+			return sessionEnd(-1, "") // closed without an exit frame
 		}
 		switch t {
 		case execframe.Stdout:
@@ -256,15 +256,32 @@ func runExecInteractive(controlPlaneURL, cluster, token string, tgt execTarget, 
 			if restore != nil {
 				restore()
 			}
-			if msg != "" {
+			if code >= 0 && msg != "" {
 				fmt.Fprintln(os.Stderr, msg)
 			}
-			if code != 0 {
-				return exitCode(code)
-			}
-			return nil
+			return sessionEnd(code, msg)
 		}
 	}
+}
+
+// connectorGone is the control plane's reason for a session or stream whose
+// connector went away, its one cluster_unavailable reason.
+const connectorGone = "connector disconnected"
+
+// sessionEnd is the result of an interactive session's exit code and message.
+// A session that never finished (-1) failed as a cut stream does.
+func sessionEnd(code int32, msg string) error {
+	switch {
+	case code == 0:
+		return nil
+	case code > 0:
+		return exitCode(code)
+	case msg == connectorGone:
+		return &failure{kindClusterUnavailable, msg}
+	case msg == "":
+		return &failure{kindUnavailable, "the session ended before the command finished; run it again"}
+	}
+	return &failure{kindUnavailable, msg}
 }
 
 func execURL(controlPlaneURL, cluster string, tgt execTarget, rows, cols uint16) string {
