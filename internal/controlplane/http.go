@@ -36,7 +36,8 @@ type ExecRequest struct {
 
 // ExecResponse represents a command execution response.
 type ExecResponse struct {
-	Output   string `json:"output"`
+	Output   string `json:"output"`           // kubectl's stdout
+	Stderr   string `json:"stderr,omitempty"` // kubectl's stderr; a control plane before v0.4.0 merged it into output
 	ExitCode int32  `json:"exit_code"`
 	Error    string `json:"error,omitempty"`
 	Kind     string `json:"kind,omitempty"` // set only when the command did not run to its own end
@@ -378,16 +379,8 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 		ExitCode: result.ExitCode,
 	}
 
-	// Combine stdout and stderr for output
-	if len(result.Stdout) > 0 {
-		response.Output = string(result.Stdout)
-	}
-	if len(result.Stderr) > 0 {
-		if response.Output != "" {
-			response.Output += "\n"
-		}
-		response.Output += string(result.Stderr)
-	}
+	// kubectl's stderr stays apart from its stdout, so -o json output parses.
+	response.Output, response.Stderr = string(result.Stdout), string(result.Stderr)
 
 	if result.ErrorMessage != "" {
 		response.Error = result.ErrorMessage

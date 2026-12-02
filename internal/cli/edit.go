@@ -180,12 +180,12 @@ func (h *EditHandler) fetchResource() (string, error) {
 		if resp.Error != "" {
 			return "", fmt.Errorf("%s", resp.Error)
 		}
-		if resp.Output != "" {
-			return "", fmt.Errorf("%s", strings.TrimSpace(resp.Output))
+		if msg := strings.TrimSpace(resp.Stderr + resp.Output); msg != "" {
+			return "", fmt.Errorf("%s", msg)
 		}
 		return "", fmt.Errorf("command failed with exit code %d", resp.ExitCode)
 	}
-
+	fmt.Fprint(os.Stderr, resp.Stderr) // warnings are shown, never put in the editor's buffer
 	return resp.Output, nil
 }
 
@@ -284,10 +284,7 @@ func (h *EditHandler) applyChanges(content []byte) error {
 		return err
 	}
 
-	// Print output
-	if resp.Output != "" {
-		fmt.Print(resp.Output)
-	}
+	resp.print()
 
 	if resp.ExitCode != 0 {
 		if resp.Error != "" {

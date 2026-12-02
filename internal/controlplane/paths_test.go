@@ -101,3 +101,44 @@ func TestPortForwardRoute_PassesTheCheck(t *testing.T) {
 		t.Errorf("got 403 %s, want the port-forward allowed", w.Body.String())
 	}
 }
+
+const fullAccess = `
+default: dev
+roles:
+  - name: dev
+    rules:
+      - clusters: ["*"]
+        namespaces: ["*"]
+        resources: ["*"]
+        verbs: ["*"]
+`
+
+// runOneShot sends cmd to the one-shot route and completes it as the connector would.
+func (f routeFixture) runOneShot(t *testing.T, result CommandResult, cmd ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	done := make(chan *httptest.ResponseRecorder)
+	go func() { done <- f.post(t, "/api/v1/clusters/prod/exec", execBody("", cmd...)) }()
+	for {
+		select {
+		case w := <-done:
+			return w
+		default:
+		}
+		if pending := f.queue.GetPendingForConnector("a1"); len(pending) > 0 {
+			result.RequestID = pending[0].RequestID
+			f.queue.Complete(pending[0].RequestID, &result)
+			return <-done
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// kubectl's stderr comes back apart from its stdout, so -o json output parses.
+func TestOneShot_KeepsStderrApart(t *testing.T) {
+	f := newRouteFixture(t, fullAccess)
+	w := f.runOneShot(t, CommandResult{Stdout: []byte(`{"items":[]}`), Stderr: []byte("Warning: v1 is deprecated\n")}, "get", "pods", "-o", "json")
+	var resp ExecResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.Output != `{"items":[]}` || resp.Stderr != "Warning: v1 is deprecated\n" {
+		t.Errorf("got %d %s, want stdout and stderr apart", w.Code, w.Body.String())
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -42,11 +43,29 @@ func runKB(t *testing.T, reply string, args ...string) kbResult {
 	defer srv.Close()
 	var stderr bytes.Buffer
 	var run1 kbResult
-	run1.stdout = captureStdout(t, func() {
-		run1.code = run(args, tokenEnv(t, srv.URL, map[string]string{"KBRIDGE_CLUSTER": "c"}), &stderr)
+	osStderr := captureStderr(t, func() {
+		run1.stdout = captureStdout(t, func() {
+			run1.code = run(args, tokenEnv(t, srv.URL, map[string]string{"KBRIDGE_CLUSTER": "c"}), &stderr)
+		})
 	})
-	run1.stderr, run1.sent = stderr.String(), sent
+	run1.stderr, run1.sent = osStderr+stderr.String(), sent
 	return run1
+}
+
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	done := make(chan string)
+	go func() { b, _ := io.ReadAll(r); done <- string(b) }()
+	fn()
+	os.Stderr = old
+	w.Close()
+	return <-done
 }
 
 const okReply = `{"output":"ok\n","exit_code":0}`
@@ -92,6 +111,22 @@ func TestContainerCommandIsSentUntouched(t *testing.T) {
 			r := runKB(t, okReply, strings.Fields(args)...)
 			if r.code != 0 || len(r.sent) != 1 || strings.Join(r.sent[0].Command, " ") != args || r.sent[0].Stdin != "" {
 				t.Errorf("exit %d sent %+v stdout %q, want %q sent untouched with no stdin", r.code, r.sent, r.stdout, args)
+			}
+		})
+	}
+}
+
+// kubectl's stderr goes to kb's stderr, so `kb get -o json | jq` parses.
+func TestStderrStaysOnStderr(t *testing.T) {
+	tests := []struct{ name, reply, stdout, stderr string }{
+		{"apart", `{"output":"{}\n","stderr":"Warning: deprecated\n","exit_code":0}`, "{}\n", "Warning: deprecated\n"},
+		{"control plane before v0.4.0 merged them", `{"output":"{}\nWarning: deprecated\n","exit_code":0}`, "{}\nWarning: deprecated\n", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := runKB(t, tt.reply, "get", "pods", "-o", "json")
+			if r.code != 0 || r.stdout != tt.stdout || r.stderr != tt.stderr {
+				t.Errorf("exit %d stdout %q stderr %q, want %q and %q", r.code, r.stdout, r.stderr, tt.stdout, tt.stderr)
 			}
 		})
 	}

@@ -2,12 +2,16 @@ package cli
 
 import (
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIsEditCommand(t *testing.T) {
@@ -363,5 +367,20 @@ func TestEditNoTerminal(t *testing.T) {
 	var f *failure
 	if !errors.As(err, &f) || f.Kind != kindUsage || !strings.Contains(f.Message, "kb apply -f -") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// kubectl's warnings are shown on stderr and never put in the editor's buffer.
+func TestEditFetch_KeepsWarningsOutOfTheBuffer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"output":"kind: ConfigMap\n","stderr":"Warning: deprecated\n","exit_code":0}`)
+	}))
+	defer srv.Close()
+	h := &EditHandler{client: NewControlPlaneClient(srv.URL), clusterName: "c", resourceType: "cm", resourceName: "x", timeout: time.Second}
+	var got string
+	var err error
+	stderr := captureStderr(t, func() { got, err = h.fetchResource() })
+	if err != nil || got != "kind: ConfigMap\n" || stderr != "Warning: deprecated\n" {
+		t.Errorf("buffer %q err %v stderr %q", got, err, stderr)
 	}
 }

@@ -516,7 +516,8 @@ type ExecRequest struct {
 
 // ExecResponse represents a command execution response.
 type ExecResponse struct {
-	Output   string `json:"output"`
+	Output   string `json:"output"`           // kubectl's stdout; a control plane before v0.4.0 adds its stderr
+	Stderr   string `json:"stderr,omitempty"` // kubectl's stderr
 	ExitCode int32  `json:"exit_code"`
 	Error    string `json:"error,omitempty"`
 	Kind     string `json:"kind,omitempty"` // set only when the command did not run to its own end

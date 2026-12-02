@@ -128,10 +128,7 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Print output
-	if resp.Output != "" {
-		fmt.Print(resp.Output)
-	}
+	resp.print()
 
 	// Print error message if present
 	if resp.Error != "" {
@@ -144,6 +141,12 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+// print writes kubectl's stdout to stdout and its stderr to stderr.
+func (r *ExecResponse) print() {
+	fmt.Print(r.Output)
+	fmt.Fprint(os.Stderr, r.Stderr)
 }
 
 // runStreamingKubectl streams a follow/watch command and exits with the remote
