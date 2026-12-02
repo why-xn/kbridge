@@ -408,6 +408,8 @@ func (a *Connector) register(ctx context.Context) error {
 		ConnectorToken: a.config.ControlPlane.Token,
 		ClusterName:    a.config.Cluster.Name,
 		Capabilities:   []string{"impersonation", "rbac-sync"},
+		// The window refuses these; the control plane says so before policy does.
+		ProtectedNamespaces: windowProtected(a.config),
 	}
 
 	// Add timeout for registration

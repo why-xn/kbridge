@@ -32,10 +32,10 @@ var connectorKeepalive = []grpc.ServerOption{
 // GRPCServer handles gRPC requests from connectors.
 type GRPCServer struct {
 	connectorpb.UnimplementedConnectorServiceServer
-	connectors   *ConnectorStore
-	cmdQueue *CommandQueue
-	authn    *ConnectorAuthenticator
-	sessions *SessionManager
+	connectors *ConnectorStore
+	cmdQueue   *CommandQueue
+	authn      *ConnectorAuthenticator
+	sessions   *SessionManager
 	// policy computes desired cluster bindings; nil means no policy is loaded.
 	policy *PolicyEngine
 }
@@ -46,10 +46,10 @@ type GRPCServer struct {
 // sessions for connectors that have opened a persistent stream.
 func NewGRPCServer(connectors *ConnectorStore, cmdQueue *CommandQueue, authn *ConnectorAuthenticator, sessions *SessionManager) *GRPCServer {
 	return &GRPCServer{
-		connectors:   connectors,
-		cmdQueue: cmdQueue,
-		authn:    authn,
-		sessions: sessions,
+		connectors: connectors,
+		cmdQueue:   cmdQueue,
+		authn:      authn,
+		sessions:   sessions,
 	}
 }
 
@@ -89,11 +89,12 @@ func (s *GRPCServer) Register(ctx context.Context, req *connectorpb.RegisterRequ
 
 	// Build connector info from request
 	info := &ConnectorInfo{
-		ID:          connectorID,
-		ClusterName: cluster.Name,
-		Token:       req.GetConnectorToken(),
-		TokenID:     tokenID,
-		Capabilities: req.GetCapabilities(),
+		ID:                  connectorID,
+		ClusterName:         cluster.Name,
+		Token:               req.GetConnectorToken(),
+		TokenID:             tokenID,
+		Capabilities:        req.GetCapabilities(),
+		ProtectedNamespaces: req.GetProtectedNamespaces(),
 	}
 
 	// Persist the cluster's connected state, then track the connector in memory
@@ -111,7 +112,7 @@ func (s *GRPCServer) Register(ctx context.Context, req *connectorpb.RegisterRequ
 	}
 
 	return &connectorpb.RegisterResponse{
-		Success: true,
+		Success:     true,
 		ConnectorId: connectorID,
 	}, nil
 }
@@ -212,7 +213,7 @@ func (s *GRPCServer) GetPendingCommands(ctx context.Context, req *connectorpb.Ge
 
 		commands = append(commands, &connectorpb.CommandRequest{
 			RequestId:      cmd.RequestID,
-			ConnectorId:        cmd.ConnectorID,
+			ConnectorId:    cmd.ConnectorID,
 			Command:        cmd.Command,
 			Namespace:      cmd.Namespace,
 			TimeoutSeconds: cmd.TimeoutSeconds,

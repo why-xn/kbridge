@@ -135,9 +135,13 @@ type RegisterRequest struct {
 	// cluster_name is the unique name identifying this cluster.
 	ClusterName string `protobuf:"bytes,2,opt,name=cluster_name,json=clusterName,proto3" json:"cluster_name,omitempty"`
 	// capabilities lists optional connector features: "impersonation", "rbac-sync".
-	Capabilities  []string `protobuf:"bytes,4,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Capabilities []string `protobuf:"bytes,4,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// protected_namespaces are the namespaces the connector refuses every command
+	// in, so the control plane can refuse them first. A connector before v0.4.0
+	// sends none, and its own refusal still applies.
+	ProtectedNamespaces []string `protobuf:"bytes,5,rep,name=protected_namespaces,json=protectedNamespaces,proto3" json:"protected_namespaces,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *RegisterRequest) Reset() {
@@ -187,6 +191,13 @@ func (x *RegisterRequest) GetClusterName() string {
 func (x *RegisterRequest) GetCapabilities() []string {
 	if x != nil {
 		return x.Capabilities
+	}
+	return nil
+}
+
+func (x *RegisterRequest) GetProtectedNamespaces() []string {
+	if x != nil {
+		return x.ProtectedNamespaces
 	}
 	return nil
 }
@@ -2308,11 +2319,12 @@ var File_connector_proto protoreflect.FileDescriptor
 
 const file_connector_proto_rawDesc = "" +
 	"\n" +
-	"\x0fconnector.proto\x12\x14kbridge.connector.v1\"\x87\x01\n" +
+	"\x0fconnector.proto\x12\x14kbridge.connector.v1\"\xba\x01\n" +
 	"\x0fRegisterRequest\x12'\n" +
 	"\x0fconnector_token\x18\x01 \x01(\tR\x0econnectorToken\x12!\n" +
 	"\fcluster_name\x18\x02 \x01(\tR\vclusterName\x12\"\n" +
-	"\fcapabilities\x18\x04 \x03(\tR\fcapabilitiesJ\x04\b\x03\x10\x04\"\x1e\n" +
+	"\fcapabilities\x18\x04 \x03(\tR\fcapabilities\x121\n" +
+	"\x14protected_namespaces\x18\x05 \x03(\tR\x13protectedNamespacesJ\x04\b\x03\x10\x04\"\x1e\n" +
 	"\bIdentity\x12\x12\n" +
 	"\x04user\x18\x01 \x01(\tR\x04user\"t\n" +
 	"\x10RegisterResponse\x12\x18\n" +

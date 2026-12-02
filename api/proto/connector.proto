@@ -48,6 +48,11 @@ message RegisterRequest {
 
   // capabilities lists optional connector features: "impersonation", "rbac-sync".
   repeated string capabilities = 4;
+
+  // protected_namespaces are the namespaces the connector refuses every command
+  // in, so the control plane can refuse them first. A connector before v0.4.0
+  // sends none, and its own refusal still applies.
+  repeated string protected_namespaces = 5;
 }
 
 // Identity is the person a command runs as; user is already prefixed "kbridge:".

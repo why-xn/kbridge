@@ -12,12 +12,14 @@ type ConnectorInfo struct {
 	Token       string
 	// TokenID is the id of the connector token it registered with, so revoking
 	// the token can find and drop it.
-	TokenID     string
-	Status      string
+	TokenID      string
+	Status       string
 	RegisteredAt time.Time
-	LastSeen    time.Time
+	LastSeen     time.Time
 	// Capabilities the connector advertised at registration, e.g. "impersonation".
 	Capabilities []string
+	// ProtectedNamespaces are the namespaces its window refuses every command in.
+	ProtectedNamespaces []string
 	// SyncStatus is the connector's last binding sync report; nil until it reports.
 	SyncStatus *SyncStatus
 }
@@ -45,7 +47,7 @@ type replacedConnector struct {
 
 // ConnectorStore manages registered connectors in memory.
 type ConnectorStore struct {
-	mu     sync.RWMutex
+	mu         sync.RWMutex
 	connectors map[string]*ConnectorInfo
 	// validTokens holds pre-configured connector tokens for validation.
 	// In production, this would be stored in a database.
@@ -65,7 +67,7 @@ type ConnectorStore struct {
 // NewConnectorStore creates a new connector store.
 func NewConnectorStore() *ConnectorStore {
 	return &ConnectorStore{
-		connectors:      make(map[string]*ConnectorInfo),
+		connectors:  make(map[string]*ConnectorInfo),
 		validTokens: make(map[string]bool),
 		revoked:     make(map[string]bool),
 		replaced:    make(map[string]replacedConnector),

@@ -320,7 +320,7 @@ func (s *HTTPServer) handleExecCommand(c *gin.Context) {
 	}
 
 	// Enforce RBAC before routing the command to the connector.
-	if !requireImpersonation(c, connector) || !s.authorizeExec(c, clusterName, &req) {
+	if !requireImpersonation(c, connector) || !s.authorizeExec(c, connector, clusterName, &req) {
 		return
 	}
 
@@ -434,8 +434,12 @@ func checkCommand(req *ExecRequest) error {
 // must be rejected. When no authorizer is configured it allows the request.
 // On success it sets req.User from the verified claims, so the connector runs the
 // command as that user.
-func (s *HTTPServer) authorizeExec(c *gin.Context, clusterName string, req *ExecRequest) bool {
-	if err := checkCommand(req); err != nil {
+func (s *HTTPServer) authorizeExec(c *gin.Context, connector *ConnectorInfo, clusterName string, req *ExecRequest) bool {
+	err := checkCommand(req)
+	if err == nil {
+		err = reservedNamespace(connector, accessRequests(clusterName, *req))
+	}
+	if err != nil {
 		s.recordExecAudit(c, clusterName, *req, AuditStatusDenied, nil, nil, err.Error())
 		respondError(c, http.StatusForbidden, KindRefused, err.Error())
 		return false
@@ -448,6 +452,18 @@ func (s *HTTPServer) authorizeExec(c *gin.Context, clusterName string, req *Exec
 		req.User = claims.Email
 	}
 	return true
+}
+
+// reservedNamespace refuses a check in a namespace the connector refuses every
+// command in, with the connector's own message: no role can unblock it, so the
+// policy must not answer first and send the user to an admin.
+func reservedNamespace(connector *ConnectorInfo, checks []AccessRequest) error {
+	for _, access := range checks {
+		if slices.Contains(connector.ProtectedNamespaces, access.Namespace) {
+			return fmt.Errorf("namespace %q is reserved for the kbridge connector", access.Namespace)
+		}
+	}
+	return nil
 }
 
 // policyAllows enforces the RBAC policy for an authenticated caller, writing the
@@ -539,7 +555,7 @@ func (s *HTTPServer) handleStreamCommand(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !requireImpersonation(c, connector) || !s.authorizeExec(c, clusterName, &req) {
+	if !requireImpersonation(c, connector) || !s.authorizeExec(c, connector, clusterName, &req) {
 		return
 	}
 

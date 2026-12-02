@@ -100,7 +100,7 @@ func (s *HTTPServer) handlePortForward(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !requireImpersonation(c, connector) || !s.authorizeExec(c, clusterName, &req) {
+	if !requireImpersonation(c, connector) || !s.authorizeExec(c, connector, clusterName, &req) {
 		return
 	}
 

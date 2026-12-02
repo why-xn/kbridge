@@ -27,7 +27,7 @@ func newRouteFixture(t *testing.T, policy string) routeFixture {
 	eng := &PolicyEngine{}
 	eng.current.Store(mustParse(t, policy))
 	connectors := NewConnectorStore()
-	connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}})
+	connectors.Register(&ConnectorInfo{ID: "a1", ClusterName: "prod", Capabilities: []string{capImpersonation}, ProtectedNamespaces: []string{"kbridge"}})
 	queue, sm := NewCommandQueue(), NewSessionManager(10)
 	store := newTestStore(t)
 	srv := NewHTTPServer(connectors, queue, NewAuthHandlers(store, jm, time.Hour), NewAdminHandlers(store, testPepper, nil), eng, nil, sm, jm)
@@ -236,3 +236,31 @@ roles:
         resources: ["configmaps"]
         verbs: ["get", "apply"]
 `
+
+// No role unblocks a namespace the connector refuses, so it is refused for
+// everyone (exit 13) before the policy, which would send the user to an admin.
+func TestReservedNamespace_IsRefusedBeforePolicy(t *testing.T) {
+	const reserved = `namespace "kbridge" is reserved for the kbridge connector`
+	cases := []struct {
+		name, policy, path string
+		body               []byte
+	}{
+		{"one-shot, no role there", teamAPods, "/api/v1/clusters/prod/exec", execBody("", "delete", "pod", "x", "-n", "kbridge")},
+		{"one-shot, full access", fullAccess, "/api/v1/clusters/prod/exec", execBody("", "get", "secrets", "-n", "kbridge")},
+		{"stream", teamAPods, "/api/v1/clusters/prod/stream", execBody("", "logs", "-f", "web", "-n", "kbridge")},
+		{"port-forward", teamAPods, "/api/v1/clusters/prod/port-forward?pod=web&port=80&namespace=kbridge", nil},
+		{"attach", teamAPods, "/api/v1/clusters/prod/exec/attach?pod=web&command=sh&namespace=kbridge", nil},
+		{"a manifest object", fullAccess, "/api/v1/clusters/prod/exec", execBody("kind: Secret\nmetadata: {name: s, namespace: kbridge}\n", "apply", "-f", "-")},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newRouteFixture(t, c.policy)
+			w := f.post(t, c.path, c.body)
+			var got struct{ Error, Kind string }
+			_ = json.Unmarshal(w.Body.Bytes(), &got)
+			if w.Code != http.StatusForbidden || got.Kind != "refused" || got.Error != reserved || f.routed() {
+				t.Errorf("got %d %s, want 403 refused %q and nothing routed", w.Code, w.Body.String(), reserved)
+			}
+		})
+	}
+}

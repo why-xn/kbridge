@@ -23,20 +23,21 @@ import (
 // mockConnectorService implements the ConnectorService for testing.
 type mockConnectorService struct {
 	connectorpb.UnimplementedConnectorServiceServer
-	registerCalled   int
-	heartbeatCalled  int
-	rejectRegister   bool
-	rejectHeartbeat  bool
+	registerCalled  int
+	heartbeatCalled int
+	rejectRegister  bool
+	rejectHeartbeat bool
 	// heartbeatCode / pollCode, when set, fail every heartbeat / poll with it.
-	heartbeatCode    codes.Code
-	pollCode         codes.Code
+	heartbeatCode codes.Code
+	pollCode      codes.Code
 	// rejectAfter / unavailableAfter, when set, refuse every registration
 	// after that many with a rejection / a transport error.
-	rejectAfter      int
-	unavailableAfter int
-	lastClusterName  string
-	lastConnectorToken   string
-	lastCapabilities []string
+	rejectAfter        int
+	unavailableAfter   int
+	lastClusterName    string
+	lastConnectorToken string
+	lastCapabilities   []string
+	lastProtected      []string
 }
 
 func (m *mockConnectorService) Register(ctx context.Context, req *connectorpb.RegisterRequest) (*connectorpb.RegisterResponse, error) {
@@ -44,6 +45,7 @@ func (m *mockConnectorService) Register(ctx context.Context, req *connectorpb.Re
 	m.lastClusterName = req.GetClusterName()
 	m.lastConnectorToken = req.GetConnectorToken()
 	m.lastCapabilities = req.GetCapabilities()
+	m.lastProtected = req.GetProtectedNamespaces()
 
 	if m.unavailableAfter > 0 && m.registerCalled > m.unavailableAfter {
 		return nil, status.Error(codes.Unavailable, "control plane unavailable")
@@ -56,7 +58,7 @@ func (m *mockConnectorService) Register(ctx context.Context, req *connectorpb.Re
 	}
 
 	return &connectorpb.RegisterResponse{
-		Success: true,
+		Success:     true,
 		ConnectorId: "test-connector-id",
 	}, nil
 }
@@ -122,7 +124,7 @@ func kubeFixture(t *testing.T) KubernetesConfig {
 func TestNew(t *testing.T) {
 	cfg := &Config{
 		ControlPlane: ControlPlaneConfig{URL: "localhost:9090", Token: "token"},
-		Cluster: ClusterConfig{Name: "test"},
+		Cluster:      ClusterConfig{Name: "test"},
 	}
 
 	a := New(cfg)
@@ -155,8 +157,9 @@ func TestConnector_Register(t *testing.T) {
 	defer cleanup()
 
 	cfg := &Config{
-		ControlPlane: ControlPlaneConfig{URL: addr, Token: "test-token"},
-		Cluster: ClusterConfig{Name: "test-cluster"},
+		ControlPlane:        ControlPlaneConfig{URL: addr, Token: "test-token"},
+		Cluster:             ClusterConfig{Name: "test-cluster"},
+		ProtectedNamespaces: []string{"vault"},
 	}
 
 	a := New(cfg)
@@ -182,6 +185,9 @@ func TestConnector_Register(t *testing.T) {
 	if !slices.Equal(mock.lastCapabilities, []string{"impersonation", "rbac-sync"}) {
 		t.Errorf("capabilities = %v, want [impersonation rbac-sync]", mock.lastCapabilities)
 	}
+	if !slices.Contains(mock.lastProtected, "vault") {
+		t.Errorf("protected namespaces = %v, want vault among them", mock.lastProtected)
+	}
 
 	if mock.lastClusterName != "test-cluster" {
 		t.Errorf("expected cluster name 'test-cluster', got %q", mock.lastClusterName)
@@ -203,7 +209,7 @@ func TestConnector_Register_Rejected(t *testing.T) {
 
 	cfg := &Config{
 		ControlPlane: ControlPlaneConfig{URL: addr, Token: "bad-token"},
-		Cluster: ClusterConfig{Name: "test"},
+		Cluster:      ClusterConfig{Name: "test"},
 	}
 
 	a := New(cfg)
@@ -228,7 +234,7 @@ func TestConnector_Heartbeat(t *testing.T) {
 
 	cfg := &Config{
 		ControlPlane: ControlPlaneConfig{URL: addr, Token: "token"},
-		Cluster: ClusterConfig{Name: "test"},
+		Cluster:      ClusterConfig{Name: "test"},
 	}
 
 	a := New(cfg)
@@ -262,7 +268,7 @@ func TestConnector_Heartbeat(t *testing.T) {
 func TestConnector_ConnectTimeout(t *testing.T) {
 	cfg := &Config{
 		ControlPlane: ControlPlaneConfig{URL: "localhost:59999", Token: "token"}, // Non-existent server
-		Cluster: ClusterConfig{Name: "test"},
+		Cluster:      ClusterConfig{Name: "test"},
 	}
 
 	a := New(cfg)
@@ -283,8 +289,8 @@ func TestConnector_Run_StopSignal(t *testing.T) {
 
 	cfg := &Config{
 		ControlPlane: ControlPlaneConfig{URL: addr, Token: "token"},
-		Cluster: ClusterConfig{Name: "test"},
-		Kubernetes: kubeFixture(t),
+		Cluster:      ClusterConfig{Name: "test"},
+		Kubernetes:   kubeFixture(t),
 	}
 
 	a := New(cfg)
@@ -320,8 +326,8 @@ func TestConnector_Run_ContextCancel(t *testing.T) {
 
 	cfg := &Config{
 		ControlPlane: ControlPlaneConfig{URL: addr, Token: "token"},
-		Cluster: ClusterConfig{Name: "test"},
-		Kubernetes: kubeFixture(t),
+		Cluster:      ClusterConfig{Name: "test"},
+		Kubernetes:   kubeFixture(t),
 	}
 
 	a := New(cfg)
@@ -371,7 +377,7 @@ func TestConnector_HeartbeatNotAcknowledged(t *testing.T) {
 
 	cfg := &Config{
 		ControlPlane: ControlPlaneConfig{URL: addr, Token: "token"},
-		Cluster: ClusterConfig{Name: "test"},
+		Cluster:      ClusterConfig{Name: "test"},
 	}
 
 	a := New(cfg)
@@ -397,8 +403,8 @@ func TestConnector_HeartbeatNotAcknowledged(t *testing.T) {
 func TestConnector_Run_ConnectionError(t *testing.T) {
 	cfg := &Config{
 		ControlPlane: ControlPlaneConfig{URL: "localhost:59999", Token: "token"},
-		Cluster: ClusterConfig{Name: "test"},
-		Kubernetes: kubeFixture(t),
+		Cluster:      ClusterConfig{Name: "test"},
+		Kubernetes:   kubeFixture(t),
 	}
 
 	a := New(cfg)
@@ -418,8 +424,8 @@ func TestConnector_Run_RegistrationError(t *testing.T) {
 
 	cfg := &Config{
 		ControlPlane: ControlPlaneConfig{URL: addr, Token: "bad-token"},
-		Cluster: ClusterConfig{Name: "test"},
-		Kubernetes: kubeFixture(t),
+		Cluster:      ClusterConfig{Name: "test"},
+		Kubernetes:   kubeFixture(t),
 	}
 
 	a := New(cfg)
