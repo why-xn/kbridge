@@ -44,15 +44,20 @@ func outputFileErr(flag, val string) error {
 // Check refuses a command line kubectl v1.31 would not run or would read in a way kbridge
 // cannot follow (see Parse), and arguments that change the connection, read local files, or
 // run verbs that act on the connector's own environment. It never parses manifests.
-// port-forward is refused: it runs only through the port-forward path (CheckPortForward).
-func Check(args []string) error { return check(args, false) }
+// port-forward and attach are refused: each runs only on its own path (CheckPortForward,
+// CheckInteractive), since on any other it never ends and holds the cluster's queue.
+func Check(args []string) error { return check(args, "") }
 
 // CheckPortForward is Check for the kubectl port-forward line the port-forward path builds.
-func CheckPortForward(args []string) error { return check(args, true) }
+func CheckPortForward(args []string) error { return check(args, "port-forward") }
 
-func check(args []string, portForward bool) error {
+// CheckInteractive is Check for the exec or attach line the interactive path builds.
+func CheckInteractive(args []string) error { return check(args, "attach") }
+
+// check refuses args; own is the long-running verb the calling path exists for, "" for none.
+func check(args []string, own string) error {
 	line, err := Parse(args)
-	if err := checkPath(line.Path, portForward); err != nil {
+	if err := checkPath(line.Path, own); err != nil {
 		return err
 	}
 	if err != nil {
@@ -67,7 +72,7 @@ func check(args []string, portForward bool) error {
 }
 
 // checkPath refuses the verbs and subcommands kbridge does not run.
-func checkPath(path []string, portForward bool) error {
+func checkPath(path []string, own string) error {
 	verb := ""
 	if len(path) > 0 {
 		verb = path[0]
@@ -78,10 +83,13 @@ func checkPath(path []string, portForward bool) error {
 	case verb == "edit": // kb edit fetches, edits locally and applies; it never sends this verb
 		return fmt.Errorf("kubectl edit is not supported through kbridge: it would start an editor on the connector; " +
 			"use kb edit, which edits on your machine, or kb apply -f - without a terminal")
-	case verb == "port-forward" && !portForward:
+	case verb == "port-forward" && own != "port-forward":
 		return fmt.Errorf("kubectl port-forward runs only as 'kb port-forward POD [LOCAL:]REMOTE...', which listens on your machine")
-	case verb != "port-forward" && portForward:
+	case verb != "port-forward" && own == "port-forward":
 		return fmt.Errorf("the port-forward path runs only kubectl port-forward, not %q", verb)
+	case verb == "attach" && own != "attach":
+		return fmt.Errorf("kubectl attach runs only as 'kb attach -i POD', which stays attached until you stop it; " +
+			"to watch a container's output, use 'kb logs -f POD'")
 	case len(path) > 1 && refusedSubcommands[verb][path[1]] != "":
 		return fmt.Errorf("kubectl %s %s is not supported through kbridge: %s", verb, path[1], refusedSubcommands[verb][path[1]])
 	}

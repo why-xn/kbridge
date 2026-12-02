@@ -32,6 +32,7 @@ type ExecRequest struct {
 	User      string   `json:"-"`                 // set from verified JWT claims by authorizeExec, never from the body
 
 	portForward bool // the port-forward route's own request: the one path that may run port-forward
+	interactive bool // the interactive route's own request: the one path that may run attach
 }
 
 // ExecResponse represents a command execution response.
@@ -425,8 +426,11 @@ func (s *HTTPServer) respondUnfinished(c *gin.Context, cluster string, req ExecR
 // checks exactly what kubectl receives.
 func checkCommand(req *ExecRequest) error {
 	check := kubeargs.Check
-	if req.portForward {
+	switch {
+	case req.portForward:
 		check = kubeargs.CheckPortForward
+	case req.interactive:
+		check = kubeargs.CheckInteractive
 	}
 	if err := check(req.Command); err != nil {
 		return err

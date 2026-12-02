@@ -91,7 +91,7 @@ func TestParseAccessRequests_Resources(t *testing.T) {
 		{"review resources", []string{"create", "-f", "-", "tokenreview", "selfsubjectaccessreview"}, []string{"tokenreviews"}},
 		{"review singulars", []string{"get", "subjectaccessreview,selfsubjectrulesreview,localsubjectaccessreview,selfsubjectreview"},
 			[]string{"subjectaccessreviews", "selfsubjectrulesreviews", "localsubjectaccessreviews", "selfsubjectreviews"}},
-		{"exec attach", buildExecArgs("web", "app", []string{"cat", "secret/x"}, true), []string{"pods"}},
+		{"exec attach", buildExecArgs("exec", "web", "app", []string{"cat", "secret/x"}, true), []string{"pods"}},
 		{"port-forward", []string{"port-forward", "svc/web"}, []string{"pods"}},
 	}
 	for _, tt := range tests {

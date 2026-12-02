@@ -120,7 +120,7 @@ A control plane before v0.4.0 has no `stderr` and puts both in `output`. A
 during the command). The cluster's connector runs these one-shot
 commands one at a time, so a long command (for example `exec ... -- sleep 60`)
 delays every other one-shot command on that cluster until it ends; interactive
-exec, `logs -f`, `get -w` and port-forward use the connector's stream and are not
+exec and attach, `logs -f`, `get -w` and port-forward use the connector's stream and are not
 delayed. Status codes:
 
 | Code | Meaning |
@@ -143,6 +143,9 @@ Every call is recorded in the audit log.
 `port-forward`, which runs only through
 [`/port-forward`](#post-apiv1clustersnameport-forward)
 (`{"error":"kubectl port-forward runs only as 'kb port-forward POD [LOCAL:]REMOTE...', which listens on your machine","kind":"refused"}`),
+`attach`, which runs only through
+[`/exec/attach`](#post-apiv1clustersnameexecattach) with `verb=attach`
+(`{"error":"kubectl attach runs only as 'kb attach -i POD', which stays attached until you stop it; to watch a container's output, use 'kb logs -f POD'","kind":"refused"}`),
 connection and file-reading flags, the verbs `cp`,
 `proxy`, `plugin`, `config`, `kustomize` and `edit`, `--raw`, `--edit`,
 `create token`, `apply edit-last-applied` and
@@ -179,9 +182,9 @@ kind (`cluster_unavailable` when the connector disconnected, else
 classified: it reaches the client as kubectl's own output and exit code.
 
 ### `POST /api/v1/clusters/{name}/exec/attach`
-Opens an interactive exec session over an HTTP/2 bidirectional stream. This is
-the attach endpoint — distinct from the one-shot `/exec` and the streaming
-`/stream` endpoints.
+Opens an interactive exec or attach session over an HTTP/2 bidirectional
+stream, distinct from the one-shot `/exec` and the streaming `/stream`
+endpoints. It is the only route that runs `attach`.
 
 **Query parameters:**
 
@@ -190,14 +193,15 @@ the attach endpoint — distinct from the one-shot `/exec` and the streaming
 | `pod` | yes | Pod name |
 | `container` | no | Container name (defaults to first container) |
 | `namespace` | no | Kubernetes namespace |
-| `command` | yes (repeated) | Remote command and arguments, one per param |
+| `verb` | no | `exec` (the default) or `attach`; any other value is a `400` |
+| `command` | for `exec` (repeated) | Remote command and arguments, one per param; `attach` takes none (`400`) |
 | `tty` | no | `true` to allocate a PTY |
 | `rows` | no | Initial terminal height (rows) |
 | `cols` | no | Initial terminal width (columns) |
 
-**Auth:** `Authorization: Bearer <jwt>`. RBAC must grant the `exec` verb on
-`pods` for the target cluster and namespace. `400` when no `command` parameter
-is given.
+**Auth:** `Authorization: Bearer <jwt>`. RBAC must grant the `exec` verb (or
+`attach` for `verb=attach`) on `pods` for the target cluster and namespace.
+`400` when `exec` has no `command` parameter.
 
 **Frame protocol.** On `200` the response body is a length-prefixed frame
 stream. Frames from the client (stdin data, terminal resize events) flow

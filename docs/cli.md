@@ -190,7 +190,9 @@ The connector runs one-shot commands for a cluster one at a
 time, so while one runs, every other user's one-shot command on that cluster
 waits. Stopping `kb` (Ctrl-C) does not stop the command on the connector. Run
 anything that may not end quickly, such as a `sleep`, a migration or a
-`tail -f`, with `kb exec -i`.
+`tail -f`, with `kb exec -i`. `kb attach` without `-i` or `-t` would never end,
+so it is refused (exit 13) with
+`kubectl attach runs only as 'kb attach -i POD', which stays attached until you stop it; to watch a container's output, use 'kb logs -f POD'`.
 
 **`-h` and `--help` before `--` belong to `kb`**, which prints its own help.
 After `--` they belong to the container command: `kb exec web -- ls -h /`
@@ -237,6 +239,14 @@ kb exec -it <pod> -c <container> -- bash         # specific container
 kb exec -it <pod> -n <namespace> -- sh           # specific namespace
 kb exec -i <pod> -- sh -c "cat /etc/hosts"       # stdin, no TTY
 ```
+
+**Interactive attach (`attach -it`).** `kb attach -i POD` (`-it` for a TTY)
+joins the container's main process on the same interactive path: its output
+on your terminal, your input on its stdin, until it exits or you stop `kb`.
+It takes `-n` and `-c` like `kb exec`, and no command. Any other flag, or a
+command after `--`, is a usage error (exit 10) that shows the form,
+`kb attach [-n NAMESPACE] [-c CONTAINER] -i|-t POD`. To watch the output
+only, use `kb logs -f POD`.
 
 ### `kb port-forward <pod> [LOCAL:REMOTE ...]`
 Opens local TCP listeners that tunnel to the pod's ports through the control plane. Each

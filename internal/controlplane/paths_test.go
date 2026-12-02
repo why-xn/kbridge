@@ -77,6 +77,9 @@ func TestEveryPathUsesTheClassifier(t *testing.T) {
 		{"stream refused", "/api/v1/clusters/prod/stream", "refused", execBody("", "logs", "-f", "web", "--token=x")},
 		{"stream denied", "/api/v1/clusters/prod/stream", "denied", execBody("", "get", "secrets", "-w")},
 		{"stream port-forward", "/api/v1/clusters/prod/stream", "refused", execBody("", "port-forward", "web", "80")},
+		{"one-shot attach", "/api/v1/clusters/prod/exec", "refused", execBody("", "attach", "web")},
+		{"stream attach", "/api/v1/clusters/prod/stream", "refused", execBody("", "attach", "-i", "web")},
+		{"interactive attach denied", "/api/v1/clusters/prod/exec/attach?pod=web&verb=attach&namespace=kube-system", "denied", nil},
 		{"attach refused", "/api/v1/clusters/prod/exec/attach?pod=--as%3Dadmin&command=sh&namespace=team-a", "refused", nil},
 		{"attach denied", "/api/v1/clusters/prod/exec/attach?pod=web&command=sh&namespace=kube-system", "denied", nil},
 		{"port-forward refused", "/api/v1/clusters/prod/port-forward?pod=--kubeconfig%3D%2Fx&port=80&namespace=team-a", "refused", nil},
@@ -99,6 +102,28 @@ func TestPortForwardRoute_PassesTheCheck(t *testing.T) {
 	w := f.post(t, "/api/v1/clusters/prod/port-forward?pod=web&port=80&namespace=team-a", nil)
 	if w.Code == http.StatusForbidden {
 		t.Errorf("got 403 %s, want the port-forward allowed", w.Body.String())
+	}
+}
+
+// The interactive route runs attach, which the other routes refuse, and only exec or attach.
+func TestInteractiveRoute_Verbs(t *testing.T) {
+	cases := []struct {
+		name, query string
+		want        int
+	}{
+		{"attach passes the check", "pod=web&verb=attach", http.StatusServiceUnavailable}, // no connector stream in the fixture
+		{"exec passes the check", "pod=web&command=sh", http.StatusServiceUnavailable},
+		{"attach takes no command", "pod=web&verb=attach&command=sh", http.StatusBadRequest},
+		{"unknown verb", "pod=web&verb=port-forward&command=sh", http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newRouteFixture(t, teamAPods)
+			w := f.post(t, "/api/v1/clusters/prod/exec/attach?namespace=team-a&"+c.query, nil)
+			if w.Code != c.want {
+				t.Errorf("got %d %s, want %d", w.Code, w.Body.String(), c.want)
+			}
+		})
 	}
 }
 

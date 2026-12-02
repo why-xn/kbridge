@@ -20,6 +20,7 @@ const (
 	editMsg        = "kubectl edit is not supported through kbridge: it would start an editor on the connector; use kb edit, which edits on your machine, or kb apply -f - without a terminal"
 	lastAppliedMsg = "kubectl apply edit-last-applied is not supported through kbridge: it would start an editor on the connector; use kb edit, which edits on your machine"
 	editFlagMsg    = "flag --edit is not allowed: it would start an editor on the connector; use kb edit, which edits on your machine, or edit the manifest locally and send it with kb apply -f -"
+	attachMsg      = "kubectl attach runs only as 'kb attach -i POD', which stays attached until you stop it; to watch a container's output, use 'kb logs -f POD'"
 	tokMsg         = "kubectl create token is not supported through kbridge: it returns a service account token, a cluster credential, and kbridge never hands a user one"
 )
 
@@ -98,6 +99,8 @@ func TestCheck(t *testing.T) {
 		{"frobnicate", `unknown command "frobnicate"`},
 		{"port-forward web 8080:80", pfMsg},
 		{"-n dev port-forward --address 0.0.0.0 web 80", pfMsg},
+		{"attach web", attachMsg},
+		{"-n dev attach -i web -c app", attachMsg},
 		{"-p 8001 proxy", sprintf(verbMsg, "proxy")},
 		{"-c 5 cp /var/run/kbridge/sa/token default/x:/tmp/t", sprintf(verbMsg, "cp")},
 		{"get --raw /api/v1/namespaces/prod/secrets", rawMsg},
@@ -153,5 +156,20 @@ func TestCheck(t *testing.T) {
 		if err := Check(strings.Fields(a)); err != nil {
 			t.Errorf("Check(%q) = %v, want nil", a, err)
 		}
+	}
+}
+
+// The interactive path runs exec and attach; it refuses port-forward like every path but its own.
+func TestCheckInteractive(t *testing.T) {
+	for _, a := range []string{"attach -i web", "attach -it web -c app -n dev", "exec -i web -- sh"} {
+		if err := CheckInteractive(strings.Fields(a)); err != nil {
+			t.Errorf("CheckInteractive(%q) = %v, want nil", a, err)
+		}
+	}
+	if err := CheckInteractive(strings.Fields("port-forward web 80")); err == nil || err.Error() != pfMsg {
+		t.Errorf("CheckInteractive(port-forward) = %v, want %q", err, pfMsg)
+	}
+	if err := CheckPortForward(strings.Fields("attach web")); err == nil {
+		t.Error("CheckPortForward(attach) = nil, want a refusal")
 	}
 }

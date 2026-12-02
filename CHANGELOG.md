@@ -169,6 +169,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after the verb in any spelling; any other flag, or a line without a pod and
   a port, is a usage error (exit 10) with the form it runs. The control plane
   refuses `port-forward` on `/exec` and `/stream`.
+- **`kb attach` runs only as `kb attach -i POD`** (or `-it`), on the
+  interactive path, with `-n` and `-c` and no command. Without `-i` it went
+  the one-shot path, never ended, and held every user's one-shot commands on
+  that cluster for 5 minutes. The control plane refuses `attach` on `/exec`
+  and `/stream` (exit 13, with `kb logs -f POD` to watch the output), and
+  `/exec/attach` takes `verb=attach`. See
+  [docs/cli.md](docs/cli.md#kb-args-explicit-kb-kubectl--kb-k-).
 - **`-f` is uploaded only where kubectl reads it as `--filename`**, before a
   real `--`: in `kb exec web -- tail -f app.log` the words reach the
   container untouched and no local file is read. `-fFILE`, `-f=FILE` and

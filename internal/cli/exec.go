@@ -28,22 +28,42 @@ type execTarget struct {
 	command   []string
 	tty       bool
 	stdin     bool
+	attach    bool // kubectl attach, which joins the container's own process: no command
 }
 
-// execUsage is the form an interactive kb exec runs.
-const execUsage = "kb exec [-n NAMESPACE] [-c CONTAINER] -i|-t POD -- COMMAND..."
+// execUsage and attachUsage are the forms the interactive path runs.
+const (
+	execUsage   = "kb exec [-n NAMESPACE] [-c CONTAINER] -i|-t POD -- COMMAND..."
+	attachUsage = "kb attach [-n NAMESPACE] [-c CONTAINER] -i|-t POD"
+)
 
-// parseExecArgs reads an interactive exec (-i and/or -t), with kubectl's own
-// flag tables. ok is false for any other line and for a non-interactive exec,
-// which the one-shot path runs. A flag the interactive path does not carry is
-// refused: dropping it would run another command than the one typed.
+// parseExecArgs reads an interactive exec or attach (-i and/or -t), with
+// kubectl's own flag tables. ok is false for any other line and for a
+// non-interactive exec, which the one-shot path runs (attach is refused there).
+// A flag the interactive path does not carry is refused: dropping it would run
+// another command than the one typed.
 func parseExecArgs(args []string) (execTarget, bool, error) {
 	line, err := kubeargs.Parse(args)
-	if err != nil || line.Verb() != "exec" || !(flagSet(line, "--stdin") || flagSet(line, "--tty")) {
+	if err != nil || (line.Verb() != "exec" && line.Verb() != "attach") || !(flagSet(line, "--stdin") || flagSet(line, "--tty")) {
 		return execTarget{}, false, nil
 	}
-	tgt := execTarget{stdin: flagSet(line, "--stdin"), tty: flagSet(line, "--tty"), command: line.Dash}
-	for _, f := range line.Flags {
+	tgt := execTarget{stdin: flagSet(line, "--stdin"), tty: flagSet(line, "--tty"), command: line.Dash, attach: line.Verb() == "attach"}
+	if err := tgt.readFlags(line.Flags); err != nil {
+		return execTarget{}, true, err
+	}
+	switch {
+	case tgt.attach && (len(line.Words) != 1 || line.HasDash):
+		return execTarget{}, true, &failure{kindUsage, "kb attach needs one pod and no command: " + attachUsage}
+	case !tgt.attach && (len(line.Words) != 1 || len(tgt.command) == 0):
+		return execTarget{}, true, &failure{kindUsage, "kb exec needs one pod, and the command after --: " + execUsage}
+	}
+	tgt.pod = line.Words[0]
+	return tgt, true, nil
+}
+
+// readFlags takes the namespace and container, and refuses any flag the interactive path does not carry.
+func (tgt *execTarget) readFlags(flags []kubeargs.Flag) error {
+	for _, f := range flags {
 		switch f.Name {
 		case "--namespace":
 			tgt.namespace = f.Value
@@ -51,14 +71,13 @@ func parseExecArgs(args []string) (execTarget, bool, error) {
 			tgt.container = f.Value
 		case "--stdin", "--tty":
 		default:
-			return execTarget{}, true, &failure{kindUsage, fmt.Sprintf("flag %s is not supported by an interactive kb exec: %s", f.Name, execUsage)}
+			if tgt.attach {
+				return &failure{kindUsage, fmt.Sprintf("flag %s is not supported by kb attach: %s", f.Name, attachUsage)}
+			}
+			return &failure{kindUsage, fmt.Sprintf("flag %s is not supported by an interactive kb exec: %s", f.Name, execUsage)}
 		}
 	}
-	if len(line.Words) != 1 || len(tgt.command) == 0 {
-		return execTarget{}, true, &failure{kindUsage, "kb exec needs one pod, and the command after --: " + execUsage}
-	}
-	tgt.pod = line.Words[0]
-	return tgt, true, nil
+	return nil
 }
 
 func httpStatusError(resp *http.Response) error {
@@ -262,6 +281,9 @@ func execURL(controlPlaneURL, cluster string, tgt execTarget, rows, cols uint16)
 	}
 	if tgt.tty {
 		q.Set("tty", "true")
+	}
+	if tgt.attach {
+		q.Set("verb", "attach")
 	}
 	q.Set("rows", strconv.Itoa(int(rows)))
 	q.Set("cols", strconv.Itoa(int(cols)))

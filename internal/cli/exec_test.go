@@ -38,6 +38,13 @@ func TestParseExecArgs(t *testing.T) {
 		{"command without --", "exec -it web sh", execTarget{}, true, "kb exec needs one pod, and the command after --"},
 		{"no command at all", "exec -i web", execTarget{}, true, "kb exec needs one pod, and the command after --"},
 		{"nothing after --", "exec -it web --", execTarget{}, true, "kb exec needs one pod, and the command after --"},
+		{"attach", "attach -i web", execTarget{pod: "web", stdin: true, attach: true}, true, ""},
+		{"attach with a terminal and container", "attach -it -n team web -c app",
+			execTarget{namespace: "team", pod: "web", container: "app", tty: true, stdin: true, attach: true}, true, ""},
+		{"attach takes no command", "attach -i web -- sh", execTarget{}, true, "kb attach needs one pod and no command"},
+		{"attach unhandled flag", "attach -iq web", execTarget{}, true,
+			"flag --quiet is not supported by kb attach: kb attach [-n NAMESPACE] [-c CONTAINER] -i|-t POD"},
+		{"attach without -i is not handled here", "attach web", execTarget{}, false, ""},
 		{"non-interactive exec is not handled here", "exec p -- ls", execTarget{}, false, ""},
 		{"not an exec command", "get pods", execTarget{}, false, ""},
 	}

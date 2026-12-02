@@ -2,6 +2,8 @@ package controlplane
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -79,10 +81,10 @@ func clampDim(n int) uint16 {
 	return uint16(n)
 }
 
-// buildExecArgs assembles kubectl args so that command[0] == "exec" (RBAC reads
-// the verb from there).
-func buildExecArgs(pod, container string, command []string, tty bool) []string {
-	args := []string{"exec", "-i"}
+// buildExecArgs assembles kubectl args so that command[0] is the verb, exec or
+// attach (RBAC reads the verb from there); attach takes no command.
+func buildExecArgs(verb, pod, container string, command []string, tty bool) []string {
+	args := []string{verb, "-i"}
 	if tty {
 		args = append(args, "-t")
 	}
@@ -90,23 +92,45 @@ func buildExecArgs(pod, container string, command []string, tty bool) []string {
 	if container != "" {
 		args = append(args, "-c", container)
 	}
+	if len(command) == 0 {
+		return args
+	}
 	args = append(args, "--")
 	return append(args, command...)
 }
 
-// handleExecAttach runs an interactive `kubectl exec -it` over an HTTP/2
-// bidirectional stream.
+// auditLine is the interactive command as the audit log shows it.
+func auditLine(verb, pod string, command []string) []string {
+	if len(command) == 0 {
+		return []string{verb, pod}
+	}
+	return append([]string{verb, pod, "--"}, command...)
+}
+
+// interactiveArgs reads the kubectl line the interactive route runs from its
+// query: exec needs a command, attach takes none, and no other verb runs here.
+func interactiveArgs(c *gin.Context) ([]string, error) {
+	verb, pod, command := c.DefaultQuery("verb", "exec"), c.Query("pod"), c.QueryArray("command")
+	switch {
+	case pod == "":
+		return nil, errors.New("pod is required")
+	case verb != "exec" && verb != "attach":
+		return nil, fmt.Errorf("verb must be exec or attach, not %q", verb)
+	case verb == "exec" && len(command) == 0:
+		return nil, errors.New("command is required")
+	case verb == "attach" && len(command) > 0:
+		return nil, errors.New("attach takes no command: it joins the container's own process")
+	}
+	return buildExecArgs(verb, pod, c.Query("container"), command, c.Query("tty") == "true"), nil
+}
+
+// handleExecAttach runs an interactive `kubectl exec -it` or `kubectl attach -it`
+// over an HTTP/2 bidirectional stream.
 func (s *HTTPServer) handleExecAttach(c *gin.Context) {
 	clusterName := c.Param("name")
-	pod := c.Query("pod")
-	if pod == "" {
-		respondError(c, http.StatusBadRequest, KindUsage, "pod is required")
-		return
-	}
-	container := c.Query("container")
-	command := c.QueryArray("command")
-	if len(command) == 0 {
-		respondError(c, http.StatusBadRequest, KindUsage, "command is required")
+	args, err := interactiveArgs(c)
+	if err != nil {
+		respondError(c, http.StatusBadRequest, KindUsage, err.Error())
 		return
 	}
 	tty := c.Query("tty") == "true"
@@ -114,8 +138,7 @@ func (s *HTTPServer) handleExecAttach(c *gin.Context) {
 	cols := atoiDefault(c.Query("cols"), 80)
 	namespace := c.Query("namespace")
 
-	args := buildExecArgs(pod, container, command, tty)
-	req := ExecRequest{Command: args, Namespace: namespace}
+	req := ExecRequest{Command: args, Namespace: namespace, interactive: true}
 	connector, ok := s.connectedConnector(c, clusterName, req)
 	if !ok {
 		return
@@ -125,7 +148,6 @@ func (s *HTTPServer) handleExecAttach(c *gin.Context) {
 	}
 
 	var sess *Session
-	var err error
 	if tty {
 		sess, err = s.sessions.StartInteractive(connector.ID, req.User, args, namespace, clampDim(rows), clampDim(cols))
 	} else {
@@ -168,10 +190,9 @@ func (s *HTTPServer) handleExecAttach(c *gin.Context) {
 	dur := time.Since(start).Milliseconds()
 	ec := exitCode
 
-	// I6: audit the logical command (exec <pod> -- <cmd>) rather than the raw
-	// kubectl args which include transport flags (-i/-t). Use req for authz
+	// I6: audit the logical command (exec <pod> -- <cmd>, attach <pod>) rather than
+	// the raw kubectl args which include transport flags (-i/-t). Use req for authz
 	// (unchanged); build a separate auditReq for the final audit record.
-	auditCmd := append([]string{"exec", pod}, append([]string{"--"}, command...)...)
-	auditReq := ExecRequest{Command: auditCmd, Namespace: namespace}
+	auditReq := ExecRequest{Command: auditLine(args[0], c.Query("pod"), c.QueryArray("command")), Namespace: namespace}
 	s.recordExecAudit(c, clusterName, auditReq, status, &ec, &dur, errMsg)
 }
