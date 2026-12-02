@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stands up the environment docs/assets/demo.tape records against: two kind clusters
 # running the published charts (kb-demo holds the control plane and the
-# "staging" connector, kb-demo-prod the "production" connector), an admin login, a
+# "staging" connector, kb-demo-prod the "prod-us-east" connector), an admin login, a
 # developer user, the policy from the guide and a workload. Then `make demo`
 # renders the GIF. Everything lives under DEMO_HOME (default ~/kb-demo);
 # nothing touches ~/.kbridge or your kubeconfig.
@@ -78,11 +78,11 @@ NODE_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{
 PROD=(--context kind-kb-demo-prod)
 kubectl "${PROD[@]}" create namespace kbridge --dry-run=client -o yaml | kubectl "${PROD[@]}" apply -f -
 kubectl "${PROD[@]}" label namespace kbridge pod-security.kubernetes.io/enforce=restricted --overwrite
-TOKEN=$(kb admin connector-tokens create --cluster production --description "demo" | grep -o 'kbc_[A-Za-z0-9_-]*')
+TOKEN=$(kb admin connector-tokens create --cluster prod-us-east --description "demo" | grep -o 'kbc_[A-Za-z0-9_-]*')
 helm upgrade --install kbridge-connector oci://ghcr.io/why-xn/charts/kbridge-connector \
   --kube-context kind-kb-demo-prod -n kbridge --version 0.4.0-alpha.1 \
   --set controlPlane.url="$NODE_IP:30090" \
-  --set controlPlane.token="$TOKEN" --set cluster.name=production
+  --set controlPlane.token="$TOKEN" --set cluster.name=prod-us-east
 kubectl "${PROD[@]}" -n kbridge rollout status deploy/kbridge-connector --timeout=180s
 kubectl "${PROD[@]}" create namespace team-a --dry-run=client -o yaml | kubectl "${PROD[@]}" apply -f -
 kubectl "${PROD[@]}" label ns team-a pod-security.kubernetes.io/enforce=baseline --overwrite
