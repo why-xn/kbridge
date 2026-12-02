@@ -604,6 +604,27 @@ are not prompted to log in until the refresh token expires. Running `kb logout`
 invalidates the refresh token on the server immediately — subsequent refresh
 attempts are rejected.
 
+Every request with a session token reads its account: a session whose
+account was deleted or disabled is refused with `401` at once, not when the
+token expires, a refresh for a disabled account is refused too, and the
+admin flag is the account's current one. Streams and sessions already open
+end on their own. Responses that may carry a session or a token are sent
+with `Cache-Control: no-store`.
+
+#### Admin accounts cannot be locked out
+
+Deleting or disabling the seeded admin (`auth.admin_email`), or the last
+active admin, is refused with `409`; change the seeded admin's password
+instead.
+
+#### Emails ignore case
+
+An account's email is stored trimmed and lower-cased, and sign-in, user
+creation and policy `bindings` subjects compare it ignoring case:
+`Dev@Example.com` in a policy matches the account `dev@example.com`, and a
+second account that differs only by case is refused. The cluster binding
+names the account's stored email, `kbridge:<email>`.
+
 #### Login rate limiting
 
 The `/auth/login` endpoint is rate-limited. Clients that exceed the limit receive
