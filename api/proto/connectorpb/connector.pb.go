@@ -1135,6 +1135,8 @@ func (x *StartStream) GetIdentity() *Identity {
 	return nil
 }
 
+// session_id names a stream session, or the request_id of a one-shot command;
+// the connector stops that process and ignores an id it does not know.
 type CancelStream struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
