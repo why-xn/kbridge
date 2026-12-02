@@ -323,6 +323,12 @@ deployment) and use the cluster the example config names:
 
 The admin can also open the [admin console](console.md) at `http://localhost:8080/`.
 
+## Uninstall
+
+[operations.md](operations.md#uninstall) has the commands, and what each
+cluster keeps unless you delete it. Back up first: uninstalling the control
+plane deletes its database.
+
 ## Connector chart values
 
 Every connector chart value, with its default, is listed in
