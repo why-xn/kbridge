@@ -109,9 +109,9 @@ func (h *AuthHandlers) HandleRefresh(c *gin.Context) {
 	h.store.DeleteRefreshToken(c.Request.Context(), rt.ID)
 
 	// /auth/refresh has no auth middleware, so the refresh token's own user
-	// is the only one to check: refusing a token user here is enough.
+	// is the only one to check: gone, disabled or a token user is refused.
 	user, err := h.store.GetUserByID(c.Request.Context(), rt.UserID)
-	if err != nil || user == nil || user.SignIn == SignInToken {
+	if err != nil || user == nil || !user.IsActive || user.SignIn == SignInToken {
 		respondError(c, http.StatusUnauthorized, KindUnauthenticated, "user not found")
 		return
 	}

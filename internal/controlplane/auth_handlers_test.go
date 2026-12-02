@@ -139,6 +139,33 @@ func TestAuthHandler_Refresh(t *testing.T) {
 			wantCode: http.StatusOK,
 		},
 		{
+			name: "disabled account",
+			setup: func(t *testing.T, ah *AuthHandlers, store *SQLiteStore) string {
+				user := seedTestUser(t, store)
+				user.IsActive = false
+				store.UpdateUser(context.Background(), user)
+				plain, hash, _ := ah.jwtManager.GenerateRefreshToken()
+				store.CreateRefreshToken(context.Background(), &RefreshToken{
+					ID: uuid.New().String(), UserID: user.ID, TokenHash: hash, ExpiresAt: time.Now().Add(time.Hour),
+				})
+				return plain
+			},
+			wantCode: http.StatusUnauthorized,
+		},
+		{
+			name: "deleted account",
+			setup: func(t *testing.T, ah *AuthHandlers, store *SQLiteStore) string {
+				user := seedTestUser(t, store)
+				plain, hash, _ := ah.jwtManager.GenerateRefreshToken()
+				store.CreateRefreshToken(context.Background(), &RefreshToken{
+					ID: uuid.New().String(), UserID: user.ID, TokenHash: hash, ExpiresAt: time.Now().Add(time.Hour),
+				})
+				store.DeleteUser(context.Background(), user.ID)
+				return plain
+			},
+			wantCode: http.StatusUnauthorized,
+		},
+		{
 			name: "invalid refresh token",
 			setup: func(t *testing.T, ah *AuthHandlers, store *SQLiteStore) string {
 				return "invalid-token"
