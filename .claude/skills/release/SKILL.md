@@ -34,8 +34,10 @@ using the previous version without its `v`, so `Chart.yaml` `version` is caught 
 - `README.md` status line, `install.sh` example, `Makefile` comment,
   `docs/installation.md`, `docs/operations.md`, `docs/production-install.md`.
 - `internal/controlplane/console/assets/app.js`, two pins: `DOCS` (the docs
-  link, with `v`) and the `helm install kbridge-connector ... --version` line
-  on the "Waiting for connector" screen (no `v`).
+  link, with `v`) and the `--version` line in `installCommand` (no `v`), the
+  one literal behind both the `helm install kbridge-connector` on the
+  "Waiting for connector" screen and the token dialog, and the dialog's
+  `helm upgrade` that moves a connector to its Secret.
 - `docs/assets/architecture.py`, the version the diagram says it shows.
 
 ## Tag and ship
