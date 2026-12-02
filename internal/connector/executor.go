@@ -48,6 +48,13 @@ func (e *KubectlExecutor) command(ctx context.Context, id Identity, args ...stri
 	return e.checkedCommand(ctx, id, kubeargs.Check, args)
 }
 
+// interactiveCommand is command for the interactive path's exec or attach: the
+// stream sessions run only the lines the control plane built and checked for
+// that path, and attach, which never ends, is refused everywhere else.
+func (e *KubectlExecutor) interactiveCommand(ctx context.Context, id Identity, args []string) (*exec.Cmd, string, func(), error) {
+	return e.checkedCommand(ctx, id, kubeargs.CheckInteractive, args)
+}
+
 // checkedCommand is command with the argument check given: the port-forward path
 // runs the one verb Check refuses.
 func (e *KubectlExecutor) checkedCommand(ctx context.Context, id Identity, check func([]string) error, args []string) (*exec.Cmd, string, func(), error) {
@@ -428,7 +435,7 @@ func (e *KubectlExecutor) ExecuteInteractiveNoTTY(ctx context.Context, id Identi
 	if namespace != "" {
 		cmdArgs = append([]string{"-n", namespace}, args...)
 	}
-	cmd, _, release, err := e.command(ctx, id, cmdArgs...)
+	cmd, _, release, err := e.interactiveCommand(ctx, id, cmdArgs)
 	if err != nil {
 		return 1, err
 	}
@@ -511,7 +518,7 @@ func (e *KubectlExecutor) ExecuteInteractive(ctx context.Context, id Identity, a
 	if namespace != "" {
 		cmdArgs = append([]string{"-n", namespace}, args...)
 	}
-	cmd, _, release, err := e.command(ctx, id, cmdArgs...)
+	cmd, _, release, err := e.interactiveCommand(ctx, id, cmdArgs)
 	if err != nil {
 		return 1, err
 	}

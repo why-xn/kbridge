@@ -99,14 +99,6 @@ func buildExecArgs(verb, pod, container string, command []string, tty bool) []st
 	return append(args, command...)
 }
 
-// auditLine is the interactive command as the audit log shows it.
-func auditLine(verb, pod string, command []string) []string {
-	if len(command) == 0 {
-		return []string{verb, pod}
-	}
-	return append([]string{verb, pod, "--"}, command...)
-}
-
 // interactiveArgs reads the kubectl line the interactive route runs from its
 // query: exec needs a command, attach takes none, and no other verb runs here.
 func interactiveArgs(c *gin.Context) ([]string, error) {
@@ -190,9 +182,6 @@ func (s *HTTPServer) handleExecAttach(c *gin.Context) {
 	dur := time.Since(start).Milliseconds()
 	ec := exitCode
 
-	// I6: audit the logical command (exec <pod> -- <cmd>, attach <pod>) rather than
-	// the raw kubectl args which include transport flags (-i/-t). Use req for authz
-	// (unchanged); build a separate auditReq for the final audit record.
-	auditReq := ExecRequest{Command: auditLine(args[0], c.Query("pod"), c.QueryArray("command")), Namespace: namespace}
-	s.recordExecAudit(c, clusterName, auditReq, status, &ec, &dur, errMsg)
+	// The row shows the kubectl line as it ran, -i, -t and -c included.
+	s.recordExecAudit(c, clusterName, ExecRequest{Command: args, Namespace: namespace}, status, &ec, &dur, errMsg)
 }

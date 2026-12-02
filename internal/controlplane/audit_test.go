@@ -240,8 +240,8 @@ roles:
 				t.Errorf("error = %q, want %q", got["error"], want)
 			}
 			logs, total, _ := store.ListAuditLogs(context.Background(), AuditLogFilter{})
-			if total != 1 || logs[0].Status != AuditStatusDenied {
-				t.Errorf("want 1 denied audit row, got %d: %+v", total, logs)
+			if total != 1 || logs[0].Status != AuditStatusRefused {
+				t.Errorf("want 1 refused audit row, got %d: %+v", total, logs)
 			}
 			if n := len(queue.GetPendingForConnector("a1")); n != 0 {
 				t.Errorf("want nothing enqueued, got %d", n)

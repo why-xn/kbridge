@@ -320,9 +320,9 @@ is not allowed. A manifest that could be read two ways is refused.
 A request denied by this layer is rejected at the control plane with `403`
 (kind `denied`) and recorded in the audit log with status `denied` — the
 connector never sees it. A request in a protected namespace (next section)
-is refused before this layer answers (`403`, kind `refused`): the connector
-reports its protected namespaces when it registers, and no role can unblock
-them.
+is refused before this layer answers (`403`, kind `refused`, audited
+`refused`): the connector reports its protected namespaces when it
+registers, and no role can unblock them.
 
 See [rbac.md](rbac.md) for the full policy reference including wildcards,
 hot-reload, and the `default` role.

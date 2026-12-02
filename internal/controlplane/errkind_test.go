@@ -165,7 +165,8 @@ func TestErrorKinds(t *testing.T) {
 		}, kindResult{code: 403, kind: KindDenied, auditState: AuditStatusDenied}},
 		{"kubeargs refusal", func(t *testing.T, f *kindFixture) kindResult {
 			return f.result(f.exec(bg, "prod", []string{"--server=x", "get", "pods"}))
-		}, kindResult{code: 403, kind: KindRefused, msg: "flag --server is not allowed: kbridge manages the cluster connection"}},
+		}, kindResult{code: 403, kind: KindRefused, msg: "flag --server is not allowed: kbridge manages the cluster connection",
+			auditState: AuditStatusRefused}},
 		{"unknown cluster", func(t *testing.T, f *kindFixture) kindResult {
 			return f.result(f.exec(bg, "nope", []string{"get", "pods"}))
 		}, kindResult{code: 404, kind: KindClusterUnavailable, msg: "cluster not found"}},
@@ -193,7 +194,7 @@ func TestErrorKinds(t *testing.T) {
 			f.answer(CommandResult{ExitCode: 1, RefusedReason: `namespace "kbridge" is reserved for the kbridge connector`})
 			return f.result(f.exec(bg, "prod", []string{"get", "pods"}))
 		}, kindResult{code: 403, kind: KindRefused, msg: `namespace "kbridge" is reserved for the kbridge connector`,
-			auditState: AuditStatusDenied, auditMsg: `namespace "kbridge" is reserved for the kbridge connector`}},
+			auditState: AuditStatusRefused, auditMsg: `namespace "kbridge" is reserved for the kbridge connector`}},
 		{"window refused one path, kubectl still succeeded", func(t *testing.T, f *kindFixture) kindResult {
 			f.answer(CommandResult{ExitCode: 0, Stdout: []byte("ok"), RefusedReason: `namespace "kbridge" is reserved for the kbridge connector`})
 			return f.result(f.exec(bg, "prod", []string{"get", "pods"}))

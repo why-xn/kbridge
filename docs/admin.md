@@ -206,17 +206,19 @@ config (see [configuration](configuration.md)).
 ## Audit logs
 
 Every command attempt is recorded (status `success`, `failed`, `denied`,
-`timeout`, or `canceled`) with user, cluster, command, namespace, exit code, duration, and
+`refused`, `timeout`, or `canceled`) with user, cluster, command, namespace, exit code, duration, and
 client IP. A token user's commands are recorded under its email, like
 anyone's. The namespace is the one kbridge enforced: the command's
 `-n`/`--namespace`, else `default`, and `*` for `-A`. A command refused because
 the cluster's connector is disconnected is recorded as `failed` with the error
 `connector is disconnected` and no exit code; one that hits its timeout (exit
-code `-1`), or that the connector did not answer within its timeout plus 5 s,
-is `timeout`. A command
-refused by a rule kbridge applies to everyone (a protected namespace, an
-unknown or blocked flag, a manifest kbridge cannot read one way only) is
-`denied`, with the reason in the error message. A line `kb` itself refuses
+code `-1`), that the connector did not answer within its timeout plus 5 s, or
+that found no free slot on the connector within its timeout (`the cluster is
+busy`), is `timeout`. A command the policy refuses is `denied`; one refused by
+a rule kbridge applies to everyone (a protected namespace, an unknown or
+blocked flag, a manifest kbridge cannot read one way only, output over the
+one-shot limit) is `refused`, as its `kind` says, with the reason in the error
+message. The users page counts only `denied` rows: a role can unblock those. A line `kb` itself refuses
 before sending it (an unknown command or flag) never reaches the control
 plane and is not recorded. The CLI table shows time, user, cluster, status,
 exit code and command; the namespace, duration, client IP and error message

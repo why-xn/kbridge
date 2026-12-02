@@ -247,6 +247,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `/stream` (exit 13, with `kb logs -f POD` to watch the output), and
   `/exec/attach` takes `verb=attach`. See
   [docs/cli.md](docs/cli.md#running-commands).
+- **A command kbridge refuses for everyone is audited `refused`**, as its
+  `kind` says, instead of `denied`, which now means only the policy said no
+  (and is what the users page counts). `kb admin audit --status refused` and
+  the console's Refused tab filter them. An interactive session's row shows
+  the kubectl line as it ran (`attach -i web -c app`), flags included.
 - **`-f` is uploaded only where kubectl reads it as `--filename`**, before a
   real `--`: in `kb exec web -- tail -f app.log` the words reach the
   container untouched and no local file is read. `-fFILE`, `-f=FILE` and

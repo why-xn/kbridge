@@ -102,7 +102,7 @@ func TestAuditStatusFilterRefusesUnknown(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+admin)
 		w := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(w, req)
-		if w.Code != want || (want == 400 && !strings.Contains(w.Body.String(), "success, failed, denied, timeout, canceled")) {
+		if w.Code != want || (want == 400 && !strings.Contains(w.Body.String(), "success, failed, denied, refused, timeout, canceled")) {
 			t.Errorf("status=%q: %d %s, want %d", status, w.Code, w.Body.String(), want)
 		}
 	}

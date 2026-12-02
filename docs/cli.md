@@ -278,8 +278,12 @@ joins the container's main process on the same interactive path: its output
 on your terminal, your input on its stdin, until it exits or you stop `kb`.
 It takes `-n` and `-c` like `kb exec`, and no command. Any other flag, or a
 command after `--`, is a usage error (exit 10) that shows the form,
-`kb attach [-n NAMESPACE] [-c CONTAINER] -i|-t POD`. To watch the output
-only, use `kb logs -f POD`.
+`kb attach [-n NAMESPACE] [-c CONTAINER] -i|-t POD`. Your input reaches the
+process only if its container was started with `stdin: true`, and `kb` detaches
+when your stdin closes, so `echo hi | kb attach -i POD` may end before the
+answer arrives. A pod or container that does not exist gets kubectl's reason
+(`Error from server (NotFound): pods "nope" not found`, exit 1). To watch the
+output only, use `kb logs -f POD`.
 
 ### `kb port-forward <pod> [LOCAL:REMOTE ...]`
 Opens local TCP listeners that tunnel to the pod's ports through the control plane. Each
@@ -465,7 +469,7 @@ kb admin audit --cluster prod --limit 100
 |------|-------------|---------|
 | `--user` | Filter by user email | — |
 | `--cluster` | Filter by cluster name, exact | — |
-| `--status` | `success` / `failed` / `denied` / `timeout` / `canceled`; any other value is refused (exit 10) | — |
+| `--status` | `success` / `failed` / `denied` / `refused` / `timeout` / `canceled`; any other value is refused (exit 10) | — |
 | `--limit` | Max entries, 1 or more (the control plane returns at most 200) | 50 |
 
 Control characters in a cell, a tab or newline included, are written as

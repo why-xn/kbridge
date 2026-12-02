@@ -577,3 +577,32 @@ func TestExecute_CapsOutput(t *testing.T) {
 		})
 	}
 }
+
+// kubectl attach runs on the interactive path, with and without a TTY, and
+// only there: a one-shot attach would hold a slot for as long as the container runs.
+func TestExecutor_AttachOnlyInteractive(t *testing.T) {
+	e := windowedExecutor(t, "echo")
+	args := []string{"attach", "-i", "web", "-c", "app"}
+	noStdin := make(chan []byte)
+	tests := []struct {
+		name string
+		run  func() (int, error)
+	}{
+		{"interactive, no TTY", func() (int, error) {
+			return e.ExecuteInteractiveNoTTY(context.Background(), testID, args, "team-a", noStdin, func(bool, []byte) {})
+		}},
+		{"interactive, TTY", func() (int, error) {
+			return e.ExecuteInteractive(context.Background(), testID, args, "team-a", 24, 80, noStdin, nil, func([]byte) {})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if code, err := tt.run(); code != 0 || err != nil {
+				t.Errorf("exit %d, err %v; want attach to run", code, err)
+			}
+		})
+	}
+	if r := e.Execute(context.Background(), testID, args, "team-a", time.Second); r.Error == nil || !strings.Contains(r.Error.Error(), "kb attach -i POD") {
+		t.Errorf("one-shot attach: %+v; want it refused", r)
+	}
+}

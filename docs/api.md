@@ -236,7 +236,8 @@ The stream ends when the remote process exits or the client disconnects.
 | 503 | Cluster connector disconnected, or connector without impersonation (`connector does not support impersonation: upgrade the connector for cluster <name>`) |
 
 Every session is recorded in the audit log with outcome `success`, `failed`,
-`denied`, or `canceled`.
+`denied`, `refused`, or `canceled`, and the kubectl line as it ran
+(`attach -i -t web -c app`).
 
 ### `POST /api/v1/clusters/{name}/port-forward`
 Opens a port-forward session over an HTTP/2 bidirectional stream. Local TCP
@@ -454,7 +455,7 @@ included, that list the role, in file order. With RBAC off: `{"version":
 Query params: `user`, `cluster`, `status`, `namespace` (exact), `command`
 (case-insensitive substring, first 200 characters), `from`/`to` (RFC3339),
 `page`, `per_page` (max 200). A `status` other than `success`, `failed`,
-`denied`, `timeout` or `canceled` is `400`. Returns `{logs, total, page, per_page}`, newest first;
+`denied`, `refused`, `timeout` or `canceled` is `400`. Returns `{logs, total, page, per_page}`, newest first;
 `logs` is `null`, not `[]`, when nothing matches.
 An entry's `namespace` is the one kbridge enforced: the command's `-n`/`--namespace`, else the
 request's `namespace` field, else `default`; `*` for `-A`.

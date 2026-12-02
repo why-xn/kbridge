@@ -437,7 +437,7 @@ func (s *HTTPServer) respondUnfinished(c *gin.Context, cluster string, req ExecR
 	// request returned no data and kubectl decided it did not need it, so exit 0
 	// is reported as the success it is.
 	case result.RefusedReason != "" && exitCode != 0:
-		s.recordExecAudit(c, cluster, req, AuditStatusDenied, &exitCode, &durationMs, result.RefusedReason)
+		s.recordExecAudit(c, cluster, req, AuditStatusRefused, &exitCode, &durationMs, result.RefusedReason)
 		respondError(c, http.StatusForbidden, KindRefused, result.RefusedReason)
 	default:
 		return false
@@ -473,7 +473,7 @@ func (s *HTTPServer) authorizeExec(c *gin.Context, connector *ConnectorInfo, clu
 		err = reservedNamespace(connector, accessRequests(clusterName, *req))
 	}
 	if err != nil {
-		s.recordExecAudit(c, clusterName, *req, AuditStatusDenied, nil, nil, err.Error())
+		s.recordExecAudit(c, clusterName, *req, AuditStatusRefused, nil, nil, err.Error())
 		respondError(c, http.StatusForbidden, KindRefused, err.Error())
 		return false
 	}

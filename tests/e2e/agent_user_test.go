@@ -169,8 +169,8 @@ func (u *agentUser) testDenied(t *testing.T) {
 func (u *agentUser) testRefused(t *testing.T) {
 	_, stderr, code := u.as(t, u.token, "get", "pods", "-n", connectorNamespace)
 	assertFailure(t, stderr, code, 13, "refused")
-	if got := u.lastAuditStatus(t, connectorNamespace); got != "denied" {
-		t.Errorf("audit row for the refused command: want denied, got %q", got)
+	if got := u.lastAuditStatus(t, connectorNamespace); got != "refused" {
+		t.Errorf("audit row for the refused command: want refused like its kind, got %q", got)
 	}
 }
 

@@ -661,7 +661,7 @@ func (h *AdminHandlers) HandleListAuditLogs(c *gin.Context) {
 		PerPage:     clampPerPage(atoiDefault(c.Query("per_page"), defaultAuditPerPage)),
 	}
 	if !auditStatuses[filter.Status] {
-		respondError(c, http.StatusBadRequest, KindUsage, "status must be one of success, failed, denied, timeout, canceled")
+		respondError(c, http.StatusBadRequest, KindUsage, "status must be one of success, failed, denied, refused, timeout, canceled")
 		return
 	}
 
