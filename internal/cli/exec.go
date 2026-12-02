@@ -88,7 +88,7 @@ func httpStatusError(resp *http.Response) error {
 	case http.StatusForbidden:
 		return httpFailure(resp.StatusCode, body, forbiddenError(body).Error())
 	case http.StatusNotFound:
-		return httpFailure(resp.StatusCode, body, "cluster not found")
+		return clusterNotFound(resp.StatusCode, body, currentCluster())
 	case http.StatusServiceUnavailable:
 		return httpFailure(resp.StatusCode, body, "cluster connector is disconnected")
 	case http.StatusTooManyRequests:
@@ -341,9 +341,9 @@ func withoutTTY(tgt execTarget, warn io.Writer) execTarget {
 
 // execInteractiveFromConfig reads viper config and delegates to runExecInteractive.
 func execInteractiveFromConfig(tgt execTarget) error {
-	controlPlaneURL := currentURL()
-	if controlPlaneURL == "" {
-		return errNoControlPlaneURL()
+	controlPlaneURL, err := requireURL()
+	if err != nil {
+		return err
 	}
 	selected := currentCluster()
 	if selected == "" {

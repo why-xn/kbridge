@@ -34,9 +34,11 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	reader := bufio.NewReader(cmd.InOrStdin())
-	controlPlaneURL := currentURL()
+	controlPlaneURL, err := requireURL()
+	if err != nil && viper.GetString(ConfigKeyControlPlaneURL) != "" {
+		return err // a stored URL kb cannot call
+	}
 	if controlPlaneURL == "" {
-		var err error
 		if controlPlaneURL, err = promptControlPlaneURL(reader, os.Stdout); errors.Is(err, io.EOF) {
 			if !stdinIsTerminal() {
 				return errLoginNoTerminal()
@@ -102,7 +104,7 @@ func promptControlPlaneURL(in *bufio.Reader, out io.Writer) (string, error) {
 	if line = strings.TrimSpace(line); line == "" {
 		return "", errors.New("control plane URL is required")
 	}
-	return line, nil
+	return parseControlPlaneURL(line, "the control plane URL")
 }
 
 // readPassword hides input on a terminal and reads one line from a pipe.

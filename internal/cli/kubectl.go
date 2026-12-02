@@ -92,9 +92,9 @@ func runKubectl(cmd *cobra.Command, args []string) error {
 	}
 
 	// Check control plane URL
-	controlPlaneURL := currentURL()
-	if controlPlaneURL == "" {
-		return errNoControlPlaneURL()
+	controlPlaneURL, err := requireURL()
+	if err != nil {
+		return err
 	}
 
 	// Check current cluster

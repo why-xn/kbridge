@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -45,12 +46,16 @@ type ClustersResponse struct {
 
 // NewControlPlaneClient creates a new client for the control plane.
 func NewControlPlaneClient(baseURL string) *ControlPlaneClient {
-	return &ControlPlaneClient{
-		baseURL: baseURL,
-		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
-		},
-	}
+	return NewControlPlaneClientWithTimeout(baseURL, 10*time.Second)
+}
+
+// newTransport reaches the control plane within connectTimeout: without it a
+// host that never answers holds kb for the whole request timeout.
+func newTransport() *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = (&net.Dialer{Timeout: connectTimeout(), KeepAlive: 30 * time.Second}).DialContext
+	tr.TLSHandshakeTimeout = connectTimeout()
+	return tr
 }
 
 // SetToken sets the auth token for authenticated requests.
@@ -102,9 +107,9 @@ func (c *ControlPlaneClient) SetInsecureSkipVerify(skip bool) {
 	if !skip {
 		return
 	}
-	c.httpClient.Transport = &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-	}
+	tr := newTransport()
+	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
+	c.httpClient.Transport = tr
 }
 
 // send sets the bearer token header and executes the request.
@@ -112,7 +117,41 @@ func (c *ControlPlaneClient) send(req *http.Request) (*http.Response, error) {
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	return c.httpClient.Do(req)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	return resp, wrongURL(resp)
+}
+
+// wrongURL is the error for a 404 no kbridge route answered (gin's plain
+// "404 page not found", not a JSON error): the URL's path is not the control
+// plane's. Any other response is left as it was, its body readable again.
+func wrongURL(resp *http.Response) error {
+	if resp.StatusCode != http.StatusNotFound {
+		return nil
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(b))
+	if json.Valid(b) {
+		return nil
+	}
+	return errWrongURL()
+}
+
+func errWrongURL() error {
+	return final{&failure{kindUsage, fmt.Sprintf("the control plane URL %s is probably wrong: no kbridge API answered at it (404 page not found); "+
+		"set KBRIDGE_URL or control_plane_url to the control plane's base URL, as in https://kbridge.example.com", currentURL())}}
+}
+
+// clusterNotFound is the control plane's answer for a cluster nobody knows: a
+// mistyped name, so not retryable; 'kb clusters list' shows the names.
+func clusterNotFound(status int, body []byte, cluster string) error {
+	if !json.Valid(body) {
+		return errWrongURL()
+	}
+	return final{httpFailure(status, body, fmt.Sprintf("cluster %q not found: run 'kb clusters list' to see the clusters", cluster))}
 }
 
 // doRequest executes an HTTP request, transparently refreshing on a 401 if a
@@ -164,6 +203,9 @@ func (c *ControlPlaneClient) Login(email, password string) (*LoginResponse, erro
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
 	defer resp.Body.Close()
+	if err := wrongURL(resp); err != nil {
+		return nil, err
+	}
 
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, &failure{kindUnauthenticated, "invalid email or password"}
@@ -257,7 +299,7 @@ func (c *ControlPlaneClient) GetCluster(name string) (*ClusterInfo, error) {
 		}
 	}
 
-	return nil, fmt.Errorf("cluster %q not found", name)
+	return nil, final{&failure{kindClusterUnavailable, fmt.Sprintf("cluster %q not found: run 'kb clusters list' to see the clusters", name)}}
 }
 
 // UserInfo represents a user returned by the admin API.
@@ -452,7 +494,10 @@ var errAdminRequired = &failure{kindDenied, "only the kbridge admin account can 
 
 // serverError is a response the client has no better words for: the API's
 // own message when the body has one, else the status and the raw body.
-func serverError(status int, body []byte) *failure {
+func serverError(status int, body []byte) error {
+	if status == http.StatusNotFound && !json.Valid(body) {
+		return errWrongURL()
+	}
 	var e struct {
 		Error string `json:"error"`
 	}
@@ -557,7 +602,8 @@ func NewControlPlaneClientWithTimeout(baseURL string, timeout time.Duration) *Co
 	return &ControlPlaneClient{
 		baseURL: baseURL,
 		httpClient: &http.Client{
-			Timeout: timeout,
+			Timeout:   timeout,
+			Transport: newTransport(),
 		},
 	}
 }
@@ -742,7 +788,7 @@ func streamStatusError(resp *http.Response, clusterName string) error {
 	case http.StatusForbidden:
 		return httpFailure(resp.StatusCode, b, forbiddenError(b).Error())
 	case http.StatusNotFound:
-		return httpFailure(resp.StatusCode, b, fmt.Sprintf("cluster %q not found", clusterName))
+		return clusterNotFound(resp.StatusCode, b, clusterName)
 	case http.StatusServiceUnavailable:
 		return httpFailure(resp.StatusCode, b, fmt.Sprintf("cluster %q cannot stream right now", clusterName))
 	case http.StatusTooManyRequests:
@@ -758,7 +804,7 @@ func (c *ControlPlaneClient) parseExecResponse(resp *http.Response, clusterName 
 	}
 
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, httpFailure(resp.StatusCode, body, fmt.Sprintf("cluster %q not found", clusterName))
+		return nil, clusterNotFound(resp.StatusCode, body, clusterName)
 	}
 	if resp.StatusCode == http.StatusServiceUnavailable {
 		return nil, httpFailure(resp.StatusCode, body, fmt.Sprintf("cluster %q: connector is disconnected", clusterName))

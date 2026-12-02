@@ -361,9 +361,9 @@ func (r *pfConnRegistry) shutdown() {
 
 // portForwardFromConfig reads viper config and delegates to runPortForward.
 func portForwardFromConfig(tgt pfTarget) error {
-	controlPlaneURL := currentURL()
-	if controlPlaneURL == "" {
-		return errNoControlPlaneURL()
+	controlPlaneURL, err := requireURL()
+	if err != nil {
+		return err
 	}
 	cluster := currentCluster()
 	if cluster == "" {

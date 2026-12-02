@@ -135,9 +135,9 @@ func init() {
 }
 
 func adminClient() (*ControlPlaneClient, error) {
-	controlPlaneURL := currentURL()
-	if controlPlaneURL == "" {
-		return nil, errNoControlPlaneURL()
+	controlPlaneURL, err := requireURL()
+	if err != nil {
+		return nil, err
 	}
 	return newAuthenticatedClient(controlPlaneURL), nil
 }

@@ -199,7 +199,7 @@ the environment variable, the config file.
 | Key | Env var | Default | What it does |
 |-----|---------|---------|--------------|
 | config file path | `KBRIDGE_CLI_CONFIG` | `~/.kbridge/config.yaml` | Which YAML file to read and write. Not `KBRIDGE_CONFIG`, which the control plane and connector read for their own file |
-| `control_plane_url` | `KBRIDGE_URL` | empty | Control plane URL; the first `kb login` asks for it and saves it. The stored session is sent only to this URL: with `KBRIDGE_URL` set to another one, `kb` reports not signed in |
+| `control_plane_url` | `KBRIDGE_URL` | empty | Control plane URL, `https://HOST[:PORT]` (or `http://` for a lab), trailing `/` ignored; anything else is a usage error (exit 10) naming where the value came from. The first `kb login` asks for it and saves it. The stored session is sent only to this URL: with `KBRIDGE_URL` set to another one, `kb` reports not signed in |
 | `current_cluster` | `KBRIDGE_CLUSTER` (`--cluster` wins) | empty | Cluster commands run on; set by `kb clusters use` |
 | `token` / `refresh_token` | `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE` (a file holding the token, surrounding whitespace trimmed; set one, not both) | empty | The session, set by `kb login`, cleared by `kb logout`; the file is written `0600`. Either variable replaces it with a [user token](agents.md) |
 | `insecure_skip_verify` | — | `false` | Skip TLS verification, against a development control plane only |
@@ -212,7 +212,10 @@ With `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE` set, `kb` does not read or write
 the config file at all, so the URL must come from `KBRIDGE_URL` and the
 cluster from `--cluster` or `KBRIDGE_CLUSTER`; `insecure_skip_verify` is not
 read either. An invalid value is a usage error (exit 10) that names the
-variable. See [agents.md](agents.md).
+variable. `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE` set but empty, or a token
+file that is empty, is exit 11 (`unauthenticated`) naming the variable: a job
+whose secret did not resolve does not fall back to `kb login`. See
+[agents.md](agents.md).
 
 ## TLS
 

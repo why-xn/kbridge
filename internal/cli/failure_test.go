@@ -49,7 +49,7 @@ func TestPrintFailure(t *testing.T) {
 		{"json", true, `{"error":{"kind":"denied","message":"you may not \"delete\" <pods>","retryable":false}}` + "\n"},
 	} {
 		var b bytes.Buffer
-		printFailure(&b, f, tt.json)
+		printFailure(&b, f, false, tt.json)
 		if b.String() != tt.want {
 			t.Errorf("%s: got %q, want %q", tt.name, b.String(), tt.want)
 		}
@@ -177,7 +177,7 @@ func TestExecuteConnectionRefused(t *testing.T) {
 }
 
 // sessionEnv runs kb with a stored session in a config file and no env token.
-func sessionEnv(t *testing.T, fileURL string, extra map[string]string) func(string) string {
+func sessionEnv(t *testing.T, fileURL string, extra map[string]string) func(string) (string, bool) {
 	t.Helper()
 	viper.Reset()
 	t.Cleanup(viper.Reset)

@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"strings"
 	"unicode/utf8"
@@ -35,6 +37,12 @@ type failure struct{ Kind, Message string }
 
 func (f *failure) Error() string { return f.Message }
 
+// final is a failure that retrying unchanged cannot fix, whatever its kind:
+// a wrong URL or cluster name, a certificate kb does not trust.
+type final struct{ *failure }
+
+func (f final) Unwrap() error { return f.failure }
+
 // exitCode is a remote command's own exit status, passed through untouched.
 type exitCode int
 
@@ -55,7 +63,7 @@ func retryable(kind string) bool {
 }
 
 // printFailure writes today's "Error: ..." line, or one JSON object for a machine.
-func printFailure(w io.Writer, f *failure, jsonFormat bool) {
+func printFailure(w io.Writer, f *failure, retry, jsonFormat bool) {
 	if !jsonFormat {
 		fmt.Fprintf(w, "Error: %s\n", safeText(f.Message))
 		return
@@ -67,7 +75,7 @@ func printFailure(w io.Writer, f *failure, jsonFormat bool) {
 	}
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(map[string]body{"error": {f.Kind, safeText(f.Message), retryable(f.Kind)}})
+	_ = enc.Encode(map[string]body{"error": {f.Kind, safeText(f.Message), retry}})
 }
 
 // safeText neutralises the terminal control characters in text kb prints that
@@ -109,9 +117,28 @@ func report(err error, w io.Writer) int {
 	if errors.As(err, &code) {
 		return int(code)
 	}
-	f := &failure{Kind: kindOf(err), Message: err.Error()}
-	printFailure(w, f, active.JSONErrors)
+	f, retry := classify(err)
+	printFailure(w, f, retry, active.JSONErrors)
 	return exitCodeFor(f.Kind)
+}
+
+// classify is err as kb reports it, and whether the same command may succeed
+// later unchanged. A certificate kb does not trust is set up wrong, not down.
+func classify(err error) (*failure, bool) {
+	var fin final
+	var cert *tls.CertificateVerificationError
+	var op *net.OpError
+	switch {
+	case errors.As(err, &fin):
+		return fin.failure, false
+	case errors.As(err, &cert):
+		return &failure{kindUnavailable, fmt.Sprintf("kb does not trust the control plane's certificate (%v): "+
+			"if your own CA signed it, set SSL_CERT_FILE to that CA's certificate file", cert.Err)}, false
+	case errors.As(err, &op) && op.Op == "dial":
+		return &failure{kindUnavailable, fmt.Sprintf("cannot reach the control plane at %s: %v", currentURL(), op.Err)}, true
+	}
+	f := &failure{Kind: kindOf(err), Message: err.Error()}
+	return f, retryable(f.Kind)
 }
 
 // kindOf classifies err. What is left after the control plane's kinds and

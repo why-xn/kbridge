@@ -471,9 +471,9 @@ command ran. When kbridge stopped it, the code says why:
 | 11 | `unauthenticated` | not signed in, or the token is wrong, expired or revoked |
 | 12 | `denied` | the kbridge policy does not allow it |
 | 13 | `refused` | a rule kbridge applies to everyone |
-| 14 | `cluster_unavailable` | unknown cluster, or its connector is not connected or went away during the command, a stream, an interactive session or a port-forward |
+| 14 | `cluster_unavailable` | unknown cluster (`kb clusters use` too), or its connector is not connected or went away during the command, a stream, an interactive session or a port-forward |
 | 15 | `timeout` | the command ran out of time |
-| 16 | `unavailable` | the control plane cannot be reached or failed |
+| 16 | `unavailable` | the control plane cannot be reached (within `KBRIDGE_TIMEOUT`, at most 10 s), failed, or has a certificate `kb` does not trust |
 
 An error on your own machine that `kb` cannot classify, such as an editor that
 fails or a manifest file that cannot be read, also exits 10: `kb` could not run
@@ -485,7 +485,11 @@ unchanged.
 
 `KBRIDGE_ERROR_FORMAT=json` prints such a failure as one JSON object, the last
 line on stderr, `{"error":{"kind":"denied","message":"...","retryable":false}}`;
-warning lines may come before it. A remote
+warning lines may come before it. `retryable` follows the kind (14, 15 and 16
+are retryable), except where retrying cannot help: an unknown cluster name, a
+control plane URL that is malformed or answers `404 page not found` (exit 10,
+`the control plane URL ... is probably wrong`), and an untrusted certificate
+(the message names `SSL_CERT_FILE`) are `"retryable":false`. A remote
 command under `kb exec` can exit 10 to 16 on its own, and a refusal inside a
 stream exits 1 like the command's own failure; see
 [agents.md](agents.md#limits-to-know).

@@ -49,9 +49,9 @@ func runClustersList(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	controlPlaneURL := currentURL()
-	if controlPlaneURL == "" {
-		return errNoControlPlaneURL()
+	controlPlaneURL, err := requireURL()
+	if err != nil {
+		return err
 	}
 
 	client := newAuthenticatedClient(controlPlaneURL)
@@ -90,9 +90,9 @@ func runClustersList(cmd *cobra.Command, args []string) error {
 func runClustersUse(cmd *cobra.Command, args []string) error {
 	clusterName := args[0]
 
-	controlPlaneURL := currentURL()
-	if controlPlaneURL == "" {
-		return errNoControlPlaneURL()
+	controlPlaneURL, err := requireURL()
+	if err != nil {
+		return err
 	}
 
 	// Verify cluster exists and is connected

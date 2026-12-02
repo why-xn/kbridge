@@ -48,14 +48,15 @@ Running kb unattended: docs/agents.md.`,
 func Execute() {
 	// kubectl-by-default: rewrite the arguments so non-management commands are
 	// dispatched to kubectl. See rewriteArgs.
-	os.Exit(run(os.Args[1:], os.Getenv, os.Stderr))
+	os.Exit(run(os.Args[1:], os.LookupEnv, os.Stderr))
 }
 
 // run resolves the invocation's settings, then dispatches and executes it.
-func run(args []string, getenv func(string) string, stderr io.Writer) int {
-	s, rest, err := loadSettings(args, getenv)
+func run(args []string, lookup func(string) (string, bool), stderr io.Writer) int {
+	s, rest, err := loadSettings(args, lookup)
 	if err != nil {
-		active = settings{JSONErrors: getenv("KBRIDGE_ERROR_FORMAT") == "json"}
+		format, _ := lookup("KBRIDGE_ERROR_FORMAT")
+		active = settings{JSONErrors: format == "json"}
 		return report(err, stderr)
 	}
 	active = s

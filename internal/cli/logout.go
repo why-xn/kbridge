@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -27,7 +28,7 @@ func runLogout(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	// Revoke where the session was issued, even when KBRIDGE_URL names another server.
-	controlPlaneURL := viper.GetString(ConfigKeyControlPlaneURL)
+	controlPlaneURL := strings.TrimRight(viper.GetString(ConfigKeyControlPlaneURL), "/")
 	token := viper.GetString(ConfigKeyToken)
 	refreshToken := viper.GetString(ConfigKeyRefreshToken)
 

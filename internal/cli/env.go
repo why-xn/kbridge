@@ -30,9 +30,18 @@ var errClusterValue = errors.New("--cluster needs a cluster name, as in --cluste
 
 // loadSettings reads the environment and takes --cluster out of args, so
 // parallel runs can each name a cluster without 'kb clusters use'.
-func loadSettings(args []string, getenv func(string) string) (settings, []string, error) {
-	s := settings{URL: getenv("KBRIDGE_URL"), Cluster: getenv("KBRIDGE_CLUSTER")}
+func loadSettings(args []string, lookup func(string) (string, bool)) (settings, []string, error) {
+	getenv := func(k string) string { v, _ := lookup(k); return v }
+	s := settings{Cluster: getenv("KBRIDGE_CLUSTER")}
+	if err := blankTokenVariable(lookup); err != nil {
+		return settings{}, nil, err
+	}
 	var err error
+	if v := getenv("KBRIDGE_URL"); v != "" {
+		if s.URL, err = parseControlPlaneURL(v, "KBRIDGE_URL"); err != nil {
+			return settings{}, nil, err
+		}
+	}
 	// Trimmed as the token file is: a stray newline would fail as a bad header.
 	if s.Token, err = envToken(strings.TrimSpace(getenv("KBRIDGE_TOKEN")), getenv("KBRIDGE_TOKEN_FILE")); err != nil {
 		return settings{}, nil, err
@@ -52,6 +61,24 @@ func loadSettings(args []string, getenv func(string) string) (settings, []string
 		s.Cluster = cluster
 	}
 	return s, rest, nil
+}
+
+// blankTokenVariable refuses a token variable that is set but blank: an
+// unattended job whose secret did not resolve must not fall back to a person's
+// sign-in, which it cannot do.
+func blankTokenVariable(lookup func(string) (string, bool)) error {
+	file, fileSet := lookup("KBRIDGE_TOKEN_FILE")
+	token, tokenSet := lookup("KBRIDGE_TOKEN")
+	name := ""
+	switch {
+	case fileSet && strings.TrimSpace(file) == "":
+		name = "KBRIDGE_TOKEN_FILE"
+	case tokenSet && strings.TrimSpace(token) == "" && !fileSet:
+		name = "KBRIDGE_TOKEN"
+	default:
+		return nil
+	}
+	return &failure{kindUnauthenticated, name + " is set but empty: set it to the user token (kbu_...), or unset it to sign in with kb login"}
 }
 
 // envToken returns the token from KBRIDGE_TOKEN or the file KBRIDGE_TOKEN_FILE
@@ -96,7 +123,7 @@ func readTokenFile(file string) (string, error) {
 	case len(b) > maxTokenFile:
 		return "", fmt.Errorf("KBRIDGE_TOKEN_FILE %s is longer than %d bytes: it must hold only the token", file, maxTokenFile)
 	case strings.TrimSpace(string(b)) == "":
-		return "", fmt.Errorf("KBRIDGE_TOKEN_FILE %s is empty", file)
+		return "", &failure{kindUnauthenticated, fmt.Sprintf("KBRIDGE_TOKEN_FILE %s is empty: write the user token (kbu_...) into it", file)}
 	}
 	return strings.TrimSpace(string(b)), nil
 }
@@ -162,12 +189,39 @@ func currentCluster() string {
 	return viper.GetString(ConfigKeyCurrentCluster)
 }
 
-// currentURL is the control plane URL: KBRIDGE_URL > config file.
+// currentURL is the control plane URL: KBRIDGE_URL > config file; "" when
+// neither holds a usable one (requireURL says why).
 func currentURL() string {
+	u, _ := requireURL()
+	return u
+}
+
+// requireURL is the control plane URL for a command that calls it.
+func requireURL() (string, error) {
 	if active.URL != "" {
-		return active.URL
+		return active.URL, nil // checked when the settings were read
 	}
-	return viper.GetString(ConfigKeyControlPlaneURL)
+	raw := viper.GetString(ConfigKeyControlPlaneURL)
+	if raw == "" {
+		return "", errNoControlPlaneURL()
+	}
+	return parseControlPlaneURL(raw, fmt.Sprintf("%s in %s", ConfigKeyControlPlaneURL, configFile()))
+}
+
+// parseControlPlaneURL trims the trailing slashes of raw, which come from from,
+// and refuses a value kb cannot call: a usage error, as a retry cannot fix it.
+func parseControlPlaneURL(raw, from string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return "", final{&failure{kindUsage, fmt.Sprintf("%s %q is not a control plane URL: write it as https://HOST[:PORT], or http:// for a lab", from, raw)}}
+	}
+	return strings.TrimRight(raw, "/"), nil
+}
+
+// connectTimeout bounds reaching the control plane, so a host that does not
+// answer fails within KBRIDGE_TIMEOUT, and within 10 s without it.
+func connectTimeout() time.Duration {
+	return min(commandTimeout(), 10*time.Second)
 }
 
 // currentToken is the bearer token: the environment's, else the stored session's.
@@ -194,8 +248,8 @@ func storedRefreshToken() string {
 // the one the stored session was issued by. A session is a credential for one
 // control plane, and an environment variable must not redirect it elsewhere.
 func sessionWithheld() bool {
-	stored := strings.TrimSuffix(viper.GetString(ConfigKeyControlPlaneURL), "/")
-	return !active.FromEnvToken && active.URL != "" && strings.TrimSuffix(active.URL, "/") != stored
+	stored := strings.TrimRight(viper.GetString(ConfigKeyControlPlaneURL), "/")
+	return !active.FromEnvToken && active.URL != "" && active.URL != stored
 }
 
 // warnCleartextCredential prints one line on stderr when this invocation

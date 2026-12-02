@@ -177,13 +177,13 @@ remote command's under `kb exec`.
 
 | Exit | `kind` | What happened | What the AI agent should do |
 |---|---|---|---|
-| 10 | `usage` | `kb` itself was called wrong, a setting is missing or invalid, or a step on its own machine failed (an editor that fails, a manifest file that cannot be read) | fix the command or the setting; do not retry it unchanged |
-| 11 | `unauthenticated` | no token, or the token is wrong, expired or revoked | stop; a person must give it a new token |
+| 10 | `usage` | `kb` itself was called wrong, a setting is missing or invalid (a `KBRIDGE_URL` that is malformed or reaches no kbridge API), or a step on its own machine failed (an editor that fails, a manifest file that cannot be read) | fix the command or the setting; do not retry it unchanged |
+| 11 | `unauthenticated` | no token, an empty `KBRIDGE_TOKEN`, or the token is wrong, expired or revoked | stop; a person must give it a new token |
 | 12 | `denied` | the kbridge policy does not allow a resource or namespace the command names, or an object of its manifest | do not retry; report the message to a person, or remove the objects it lists from the manifest |
 | 13 | `refused` | a rule kbridge applies to everyone: a command or flag kubectl v1.31 does not have, a protected namespace, a blocked flag or verb, a manifest kbridge cannot read one way only | do not retry unchanged; no role change unblocks it. Fix what the message names (a spelling, a manifest line, a flag) or report it |
-| 14 | `cluster_unavailable` | the cluster is unknown, or its connector is not connected | retry later, or check the cluster name |
-| 15 | `timeout` | the command ran out of time | retry, or raise `KBRIDGE_TIMEOUT` |
-| 16 | `unavailable` | the control plane cannot be reached or failed | retry later |
+| 14 | `cluster_unavailable` | the cluster is unknown (`"retryable":false`: check the name with `kb clusters list`), or its connector is not connected | retry later, or fix the cluster name |
+| 15 | `timeout` | the command ran out of time | retry once; if it times out again, report it |
+| 16 | `unavailable` | the control plane cannot be reached or failed, or its certificate is not trusted (`"retryable":false`, the message names `SSL_CERT_FILE`) | retry later when `retryable` is true; otherwise report it |
 
 Set `KBRIDGE_ERROR_FORMAT=json` and a failure kbridge produced is one JSON
 object, the last line on stderr. Warning lines (a plain-http URL, `-t`
@@ -233,7 +233,7 @@ Other messages you will see:
 {"error":{"kind":"refused","message":"the manifest in dup.yaml, line 5: the key \"name\" twice in one mapping; YAML forbids duplicate keys, remove one","retryable":false}}
 {"error":{"kind":"refused","message":"unknown flag --frob for kubectl get: kbridge passes on only the flags kubectl v1.31 has; check the spelling with 'kubectl get --help'","retryable":false}}
 {"error":{"kind":"denied","message":"permission denied: the manifest has objects the role of deploy-bot@example.com does not cover on cluster \"staging\": apply secrets in namespace \"team-a\"; nothing was applied: remove these objects from the manifest, or ask a kbridge admin to extend your role","retryable":false}}
-{"error":{"kind":"cluster_unavailable","message":"cluster \"nope\" not found","retryable":true}}
+{"error":{"kind":"cluster_unavailable","message":"cluster \"nope\" not found: run 'kb clusters list' to see the clusters","retryable":false}}
 {"error":{"kind":"timeout","message":"command execution timed out","retryable":true}}
 {"error":{"kind":"unauthenticated","message":"the token from the environment was refused: invalid or expired token; set a new user token in KBRIDGE_TOKEN","retryable":false}}
 ```

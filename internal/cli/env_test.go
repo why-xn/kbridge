@@ -18,8 +18,8 @@ import (
 	"github.com/spf13/viper"
 )
 
-func envOf(m map[string]string) func(string) string {
-	return func(k string) string { return m[k] }
+func envOf(m map[string]string) func(string) (string, bool) {
+	return func(k string) (string, bool) { v, ok := m[k]; return v, ok }
 }
 
 func TestLoadSettings(t *testing.T) {
@@ -56,7 +56,9 @@ func TestLoadSettings(t *testing.T) {
 			want: settings{URL: "https://cp", Token: "kbu_abc", FromEnvToken: true}, wantArgs: []string{"get"}},
 		{name: "token env trimmed", env: map[string]string{"KBRIDGE_TOKEN": " kbu_abc\n"},
 			want: settings{Token: "kbu_abc", FromEnvToken: true}},
-		{name: "token env only whitespace", env: map[string]string{"KBRIDGE_TOKEN": " \n"}, want: settings{}},
+		{name: "token env only whitespace", env: map[string]string{"KBRIDGE_TOKEN": " \n"}, wantErr: "KBRIDGE_TOKEN is set but empty"},
+		{name: "token env empty", env: map[string]string{"KBRIDGE_TOKEN": ""}, wantErr: "KBRIDGE_TOKEN is set but empty"},
+		{name: "token file variable empty", env: map[string]string{"KBRIDGE_TOKEN_FILE": ""}, wantErr: "KBRIDGE_TOKEN_FILE is set but empty"},
 		{name: "token file trimmed", env: map[string]string{"KBRIDGE_TOKEN_FILE": tokenFile},
 			want: settings{Token: "kbu_fromfile", FromEnvToken: true}},
 		{name: "token file missing", env: map[string]string{"KBRIDGE_TOKEN_FILE": filepath.Join(dir, "nope")}, wantErr: "reading KBRIDGE_TOKEN_FILE"},
@@ -132,7 +134,7 @@ func withSettings(s settings) func() {
 
 // tokenEnv runs kb as an unattended caller would: a token and URL from the
 // environment, an empty HOME.
-func tokenEnv(t *testing.T, url string, extra map[string]string) func(string) string {
+func tokenEnv(t *testing.T, url string, extra map[string]string) func(string) (string, bool) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))

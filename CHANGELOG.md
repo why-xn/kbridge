@@ -182,6 +182,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   container still keeps running. A connector before v0.4.0 ignores the cancel
   and still runs one at a time. See
   [docs/cli.md](docs/cli.md#kb-args-explicit-kb-kubectl--kb-k-).
+- **Setup mistakes are not reported as outages.** The control plane URL
+  (`KBRIDGE_URL`, the config file, the `kb login` prompt) loses trailing
+  slashes, and one without `http://` or `https://` is a usage error (exit 10)
+  naming where it came from; a URL that answers `404 page not found` (a
+  wrong path) is exit 10 saying the URL is probably wrong, where it used to
+  be exit 16 or a false `cluster not found`. An unknown cluster, in
+  `kb clusters use` too (which used to exit 10), is exit 14
+  `cluster_unavailable` with `"retryable":false`; a disconnected one stays
+  retryable. A certificate `kb` does not trust is exit 16 with
+  `"retryable":false`, naming `SSL_CERT_FILE`. Reaching the control plane
+  gives up after `KBRIDGE_TIMEOUT` (10 s at most) as exit 16, not 15 after
+  30 s. `KBRIDGE_TOKEN` or `KBRIDGE_TOKEN_FILE` set but empty is exit 11
+  naming the variable, and no longer falls back to `kb login` or creates
+  `~/.kbridge`.
 - **`kb attach` runs only as `kb attach -i POD`** (or `-it`), on the
   interactive path, with `-n` and `-c` and no command. Without `-i` it went
   the one-shot path, never ended, and held every user's one-shot commands on
