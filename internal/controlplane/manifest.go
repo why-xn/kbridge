@@ -8,6 +8,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/why-xn/kbridge/internal/kubeargs"
 	"gopkg.in/yaml.v3"
@@ -43,7 +44,12 @@ func manifestObjects(stdin []byte) ([]*yaml.Node, error) {
 		line := bytes.Count(stdin[:loc[0]], []byte("\n")) + 1
 		return nil, fmt.Errorf("the manifest on stdin, line %d: a %%TAG directive; write plain values, without YAML tags", line)
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(jsonSlashes(stdin)))
+	if bytes.HasPrefix(stdin, []byte("\xff\xfe")) || bytes.HasPrefix(stdin, []byte("\xfe\xff")) {
+		return nil, fmt.Errorf("the manifest on stdin is UTF-16; write it as UTF-8")
+	}
+	input := jsonSlashes(stdin)
+	src := newSource(input)
+	dec := yaml.NewDecoder(bytes.NewReader(input))
 	var objs []*yaml.Node
 	for doc := 1; ; doc++ {
 		var n yaml.Node
@@ -57,7 +63,7 @@ func manifestObjects(stdin []byte) ([]*yaml.Node, error) {
 		if len(n.Content) == 0 || n.Content[0].Tag == "!!null" {
 			continue
 		}
-		found, err := documentObjects(n.Content[0])
+		found, err := documentObjects(n.Content[0], src)
 		if err != nil {
 			return nil, fmt.Errorf("the manifest on stdin, document %d: %w", doc, err)
 		}
@@ -67,8 +73,8 @@ func manifestObjects(stdin []byte) ([]*yaml.Node, error) {
 
 // documentObjects checks one document's keys, then lists its objects, each of
 // which must not alias an anchor outside itself, since it is sent on its own.
-func documentObjects(root *yaml.Node) ([]*yaml.Node, error) {
-	if err := checkKeys(root); err != nil {
+func documentObjects(root *yaml.Node, src source) ([]*yaml.Node, error) {
+	if err := checkKeys(root, src); err != nil {
 		return nil, err
 	}
 	objs, err := objectsOf(root)
@@ -94,9 +100,12 @@ var tagDirective = regexp.MustCompile(`(?m)^%TAG[ \t]`)
 // decodes a tagged key, so !!binary bmFtZXNwYWNl is its namespace key), and a
 // mapping key that is not a plain value or appears twice: YAML forbids it, and
 // parsers keep different copies.
-func checkKeys(n *yaml.Node) error {
+func checkKeys(n *yaml.Node, src source) error {
 	if n.Style&yaml.TaggedStyle != 0 {
 		return nodeErr(n, "an explicit tag (%s); write the plain value, without a YAML tag", n.Tag)
+	}
+	if n.Kind != yaml.AliasNode && src.nonSpecificTag(n) {
+		return nodeErr(n, "an explicit tag (!); write the plain value, without a YAML tag")
 	}
 	if n.Kind == yaml.AliasNode {
 		return nil // its anchor is checked where it is written
@@ -112,11 +121,57 @@ func checkKeys(n *yaml.Node) error {
 			}
 			seen[c.Value] = true
 		}
-		if err := checkKeys(c); err != nil {
+		if err := checkKeys(c, src); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// source is the manifest text, to see what yaml.v3 keeps no trace of: it
+// drops the non-specific tag !, though kubectl's parser reads "! yes" as the
+// string "yes".
+type source struct {
+	text  []byte
+	lines []int // the byte offset where each line starts
+}
+
+func newSource(b []byte) source {
+	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")) // node columns do not count a BOM
+	lines := []int{0}
+	for i, c := range b {
+		if c == '\n' {
+			lines = append(lines, i+1)
+		}
+	}
+	return source{b, lines}
+}
+
+// nonSpecificTag reports whether n is written with a tag after any anchor; a
+// node's position is its first property, so the check is exact.
+func (s source) nonSpecificTag(n *yaml.Node) bool {
+	rest := s.at(n.Line, n.Column)
+	if bytes.HasPrefix(rest, []byte("&")) {
+		end := bytes.IndexAny(rest, " \t\r\n")
+		if end < 0 {
+			return false
+		}
+		rest = bytes.TrimLeft(rest[end:], " \t\r\n")
+	}
+	return bytes.HasPrefix(rest, []byte("!"))
+}
+
+// at returns the text from line and column (1-based, the column in runes).
+func (s source) at(line, col int) []byte {
+	if line < 1 || line > len(s.lines) {
+		return nil
+	}
+	rest := s.text[s.lines[line-1]:]
+	for i := 1; i < col && len(rest) > 0; i++ {
+		_, size := utf8.DecodeRune(rest)
+		rest = rest[size:]
+	}
+	return rest
 }
 
 // objectsOf returns the objects n stands for: n itself, or its items.
