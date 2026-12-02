@@ -158,8 +158,8 @@ func TestConfig_Validate(t *testing.T) {
 			name: "valid config",
 			config: &Config{
 				ControlPlane: ControlPlaneConfig{URL: "localhost:9090", Token: "token"},
-				Cluster: ClusterConfig{Name: "test"},
-				Kubernetes: KubernetesConfig{Server: "https://k", TokenFile: "/t"},
+				Cluster:      ClusterConfig{Name: "test"},
+				Kubernetes:   KubernetesConfig{Server: "https://k", TokenFile: "/t"},
 				Sync:         SyncConfig{Interval: time.Second},
 			},
 			wantErr: false,
@@ -186,7 +186,7 @@ func TestConfig_Validate(t *testing.T) {
 			name: "missing URL",
 			config: &Config{
 				ControlPlane: ControlPlaneConfig{URL: "", Token: "token"},
-				Cluster: ClusterConfig{Name: "test"},
+				Cluster:      ClusterConfig{Name: "test"},
 			},
 			wantErr: true,
 		},
@@ -194,7 +194,7 @@ func TestConfig_Validate(t *testing.T) {
 			name: "missing token",
 			config: &Config{
 				ControlPlane: ControlPlaneConfig{URL: "localhost:9090", Token: ""},
-				Cluster: ClusterConfig{Name: "test"},
+				Cluster:      ClusterConfig{Name: "test"},
 			},
 			wantErr: true,
 		},
@@ -202,7 +202,7 @@ func TestConfig_Validate(t *testing.T) {
 			name: "missing cluster name",
 			config: &Config{
 				ControlPlane: ControlPlaneConfig{URL: "localhost:9090", Token: "token"},
-				Cluster: ClusterConfig{Name: ""},
+				Cluster:      ClusterConfig{Name: ""},
 			},
 			wantErr: true,
 		},

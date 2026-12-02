@@ -15,8 +15,8 @@ import (
 // Config holds the complete configuration for the connector.
 type Config struct {
 	ControlPlane ControlPlaneConfig `yaml:"control_plane"`
-	Cluster    ClusterConfig `yaml:"cluster"`
-	HealthFile string        `yaml:"health_file"`
+	Cluster      ClusterConfig      `yaml:"cluster"`
+	HealthFile   string             `yaml:"health_file"`
 
 	Kubernetes          KubernetesConfig `yaml:"kubernetes"`
 	ProtectedNamespaces []string         `yaml:"protected_namespaces"`
@@ -53,9 +53,9 @@ func defaultKubernetesConfig() KubernetesConfig {
 
 // ControlPlaneConfig holds the control plane connection configuration.
 type ControlPlaneConfig struct {
-	URL       string         `yaml:"url"`
-	Token     string         `yaml:"token"`
-	TokenFile string         `yaml:"token_file"`
+	URL       string             `yaml:"url"`
+	Token     string             `yaml:"token"`
+	TokenFile string             `yaml:"token_file"`
 	TLS       ConnectorTLSConfig `yaml:"tls"`
 }
 
