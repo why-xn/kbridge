@@ -68,10 +68,11 @@ Five steps take a new person from nothing to running commands.
    - Not `--reuse-values`: when the chart version changes it keeps the old
      chart's defaults, its image tag included (see
      [Helm upgrade](operations.md#helm-upgrade)).
-   - The upgrade restarts the control plane, so `kb` fails for about a
-     minute. If you reach it through `kubectl port-forward`, as in the quick
-     start, the forward ends with the old pod: start it again once the new
-     pod is ready.
+   - The upgrade restarts the control plane, so `kb` fails for about 30 s
+     ([why](operations.md#helm-upgrade)). If you reach it through
+     `kubectl port-forward`, as in the quick start, the forward stays attached
+     to the old pod and `kb` gets `EOF`: start it again once the new pod is
+     ready.
 
    Without Helm, edit the policy file (or the ConfigMap it is mounted from).
    The control plane reloads it within 10 s; see
@@ -87,8 +88,7 @@ Five steps take a new person from nothing to running commands.
    [installation step 4](installation.md#step-4-label-namespaces-where-kbridge-grants-edit).
 
 4. **Wait for `in sync`.** A new user's bindings, and a new role's, appear
-   on the connector's next sync, within the connector chart's `sync.interval` (60 s
-   by default). Until then the API server refuses their requests, even the
+   within 30 s ([RBAC sync](operations.md#rbac-sync)). Until then the API server refuses their requests, even the
    reads the `default` role allows, with kubectl's own
    `Error from server (Forbidden)` and exit code 1, and the row shows `drift`:
 
@@ -103,7 +103,7 @@ Five steps take a new person from nothing to running commands.
 
 5. **Send them the control plane URL**, their email and first password (for
    a token user, the URL and the token; tell whoever runs it that access
-   starts within a minute), and
+   starts within 30 s), and
    point them at [You have a kbridge account](../README.md#you-have-a-kbridge-account)
    in the README, which tells them to
    [change their password](cli.md#change-your-password) after the first login.

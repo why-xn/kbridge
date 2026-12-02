@@ -37,7 +37,7 @@ Find the row that starts with what you see. The exit codes are `kb`'s
 | `Error: permission denied: cluster-info in all namespaces …`, exit 12 | `cluster-info dump` reads every namespace, so it needs a role with `resources: ["*"]` and `namespaces: ["*"]` | Run it as a user with such a role (`admin` in the default policy) |
 | `Error: the manifest in <file>, line <l>: …` (or `on stdin`, `from <URL>`), exit 13 | kbridge refuses a manifest it cannot read one way only: a duplicate key, a YAML tag, an unquoted namespace such as `yes`, content that does not parse to the end | Fix the manifest at that line ([rbac.md](rbac.md#manifests--f)); no role change unblocks it |
 | `Error: flag --raw is not allowed …`, `Error: kubectl create token is not supported through kbridge …`, `Error: flag --edit is not allowed …`, exit 13 | Refused for everyone, admins included | Use what the message names instead ([rbac.md](rbac.md#refused-for-everyone)) |
-| `Error from server (Forbidden)`, exit 1, for a user created or bound less than a minute ago | The connector binds users on its next sync (`sync.interval`, 60 s by default) | Wait for `in sync` in `kb admin rbac status` ([RBAC sync](#rbac-sync)) |
+| `Error from server (Forbidden)`, exit 1, for a user created or bound less than 30 s ago | The connector binds users at its next heartbeat, within 30 s | Wait for `in sync` in `kb admin rbac status` ([RBAC sync](#rbac-sync)) |
 | `x509: certificate signed by unknown authority` | The control plane's certificate comes from a private CA the CLI does not trust | Give the CLI the CA as [security.md](security.md#4-trust-the-control-planes-ca-on-the-cli-keep-insecure_skip_verify-off) describes |
 | `x509: certificate is valid for <names>, not <host>`, or `x509: cannot validate certificate for <ip> because it doesn't contain any IP SANs` | The host or IP address you dial is not in the certificate | Dial a name the certificate lists, or add the one you dial to the Certificate's `dnsNames` ([production install §3a](production-install.md#3a-issue-the-control-planes-certificate)) and restart once it is reissued ([Certificate renewal](#certificate-renewal)); for a dev certificate, regenerate it with `make certs` |
 | `x509: certificate has expired` while the Secret is fresh | The control plane still serves the certificate it read at start | Restart the control plane ([Certificate renewal](#certificate-renewal)) |
@@ -236,8 +236,12 @@ agent is replaced by the connector.
   restore.
 - **No rolling upgrade with SQLite.** SQLite allows only one writer, so the
   chart refuses `replicaCount` above 1. The chart uses the `Recreate`
-  strategy, so the old pod stops before the new one starts. Expect a brief
-  downtime (seconds) during pod replacement.
+  strategy, so the old pod stops before the new one starts. Every restart of
+  the control plane (an upgrade, a `helm upgrade` that changes `rbac.policy`,
+  `kubectl rollout restart`) makes `kb` fail for about 30 s: the old pod
+  gives the connectors' streams up to 15 s to close, then the new pod starts
+  and each connector registers again. A command sent meanwhile exits 14
+  (`connector is disconnected`) or 16 (the connection was reset); retry it.
 
 ### Upgrading connectors
 
@@ -460,9 +464,11 @@ step with the policy's `clusterAccess` (see
 [rbac.md](rbac.md#cluster-bindings-clusteraccess)). It reconciles when it
 starts, when a heartbeat (every 30s) brings a new policy version, about 2s
 after any `kbridge`-labelled binding changes in the cluster, and every
-`sync.interval` (default `60s`, env `KBRIDGE_SYNC_INTERVAL`). A policy edit or
-a new, disabled or deleted user therefore reaches each cluster within about
-30s.
+`sync.interval` (default `60s`, env `KBRIDGE_SYNC_INTERVAL`). A new, disabled
+or deleted user, or a policy edit once the control plane has loaded it,
+therefore reaches each cluster within 30 s, at the next heartbeat. Until then
+the cluster answers that user's commands with `Error from server (Forbidden)`
+and exit code 1.
 
 | State | Meaning |
 |-------|---------|

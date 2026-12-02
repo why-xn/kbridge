@@ -352,10 +352,10 @@ Apply it in four steps:
 
    `cp-values.yaml` holds the JWT secret and admin password, so the commands
    delete it. Not `--reuse-values`: see [Helm upgrade](operations.md#helm-upgrade).
-   The upgrade restarts the control plane, which ends the quick start's
-   `kubectl port-forward`: start it again.
+   The upgrade restarts the control plane, and the quick start's
+   `kubectl port-forward` stays attached to the old pod: start it again.
 
-3. **Wait for `in sync`** (up to a minute, the connector's `sync.interval`):
+3. **Wait for `in sync`** (within 30 s; see [RBAC sync](operations.md#rbac-sync)):
 
    ```bash
    kb admin rbac status
@@ -503,7 +503,7 @@ file:
 | How | Takes effect | Restarts the control plane |
 |---|---|---|
 | Edit the file, or the ConfigMap it is mounted from | within 10 s of the file reaching the disk | no |
-| `helm upgrade` with a changed `rbac.policy` | once the new pod is ready; `kb` fails for about a minute in between | yes |
+| `helm upgrade` with a changed `rbac.policy` | once the new pod is ready; `kb` fails for about 30 s in between | yes |
 | Send `SIGHUP` | at once, from the file as it is on disk | no |
 
 - **File watch and poll.** The control plane reloads on a filesystem event for
@@ -516,8 +516,8 @@ file:
   the next `helm upgrade` overwrites it.
 - **Helm.** The control-plane chart renders `rbac.policy` into a ConfigMap,
   and a `helm upgrade` that changes `rbac.policy` restarts the control plane
-  (`Recreate`). `kb` fails for about a minute in between: the old pod's
-  shutdown grace, then the connector reconnecting. Pass the values you set at
+  (`Recreate`). `kb` fails for about 30 s in between
+  ([why](operations.md#helm-upgrade)). Pass the values you set at
   install, because a plain `helm upgrade` resets everything passed with
   `--set`, secrets included: use the commands in [Example](#example), step 2,
   or pass `-f` with your values file, as in

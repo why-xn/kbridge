@@ -94,8 +94,8 @@ the last seven days. A role whose verbs only read, `auth` included, shows as
 - **New User** creates a person, who signs in with a first password of at
   least 12 characters, or an AI agent, which gets a user token (`kbu_…`)
   that expires in 7, 30, 90 or 365 days. The new user can run commands in
-  a cluster within a minute, once the connector's next binding sync has run;
-  see [agents.md](agents.md).
+  a cluster within 30 s, once the connector has bound them; see
+  [RBAC sync](operations.md#rbac-sync).
 - **Rotate** issues a token user a new token; the old one keeps working for
   the grace you pick (none, 1 hour, 24 hours, or 7 days), so the AI agent
   does not stop while you deploy the new one. During a grace period the

@@ -71,9 +71,9 @@ of kubectl's names for a resource, whichever the role lists
 cluster admits `kb version`, `api-resources`, `api-versions`, `explain`,
 `auth can-i` and `auth whoami` there.
 
-**Access starts within a minute.** The connector binds a new user, and
-applies a policy change, on its next sync (`sync.interval` in the cluster
-connector's chart, 60 s by default). `kb admin rbac status` shows `in sync`
+**Access starts within 30 s.** The connector binds a new user, and
+applies a policy change, at its next heartbeat
+([RBAC sync](operations.md#rbac-sync)). `kb admin rbac status` shows `in sync`
 once the bindings are there. Until then the cluster refuses the account's
 requests, even reads, with kubectl's own error and exit code 1:
 
