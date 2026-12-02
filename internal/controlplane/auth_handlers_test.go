@@ -188,6 +188,7 @@ func TestAuthHandler_ChangePassword(t *testing.T) {
 		name     string
 		body     map[string]string
 		wantCode int
+		wantBody string
 	}{
 		{
 			name:     "valid change",
@@ -208,6 +209,7 @@ func TestAuthHandler_ChangePassword(t *testing.T) {
 			name:     "wrong current password",
 			body:     map[string]string{"current_password": "wrongpass", "new_password": "new-password-456"},
 			wantCode: http.StatusUnauthorized,
+			wantBody: `{"error":"the current password is wrong: nothing was changed","kind":"unauthenticated"}`,
 		},
 	}
 
@@ -234,8 +236,8 @@ func TestAuthHandler_ChangePassword(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 			r.ServeHTTP(w, req)
 
-			if w.Code != tt.wantCode {
-				t.Errorf("expected %d, got %d; body: %s", tt.wantCode, w.Code, w.Body.String())
+			if w.Code != tt.wantCode || (tt.wantBody != "" && w.Body.String() != tt.wantBody) {
+				t.Errorf("expected %d %s, got %d; body: %s", tt.wantCode, tt.wantBody, w.Code, w.Body.String())
 			}
 
 			// Verify the new password works after successful change

@@ -167,7 +167,7 @@ func (h *AuthHandlers) HandleChangePassword(c *gin.Context) {
 	}
 
 	if !auth.CheckPassword(req.CurrentPassword, user.PasswordHash) {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "current password is incorrect"})
+		respondError(c, http.StatusUnauthorized, KindUnauthenticated, "the current password is wrong: nothing was changed")
 		return
 	}
 
