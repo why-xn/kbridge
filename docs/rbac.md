@@ -61,10 +61,12 @@ bindings:
     roles: ["<role-name>", ...]
 ```
 
-A request is **allowed if any rule of any of the user's roles matches**. A rule
-matches when the request's cluster, namespace, and resource each match at least
-one pattern in the corresponding list, and the verb is in `verbs` (or `verbs`
-contains `*`).
+A command makes one request for each resource it names (see
+[below](#how-a-kubectl-command-maps-to-a-request)), and runs only if **every
+request is allowed by some rule of the user's roles**. A rule matches a
+request when the request's cluster, namespace, and resource each match at
+least one pattern in the corresponding list, and the verb is in `verbs` (or
+`verbs` contains `*`).
 
 ### Patterns
 
@@ -72,35 +74,131 @@ contains `*`).
 `*` (anything), `dev-*` (matches `dev-cluster`), `*-prod`, `app-*-svc`.
 Subjects support the same wildcards, e.g. `*@dev.corp.com`.
 
-Resources match the word typed in the command, with no short names or
-singulars: `resources: ["pods"]` admits `kb get pods` but not `kb get pod` or
-`kb get po`. List each form your users type, or use `*`.
+Resources are matched by kubectl's own names, so `resources: ["pods"]`, `["po"]`
+and `["pod"]` are the same rule; see [Resource names](#resource-names).
 
 ### How a kubectl command maps to a request
 
+kbridge reads the command the way kubectl will run it:
+
 | Part | Derived from |
 |------|--------------|
-| cluster | the target cluster (`kb clusters use`) |
-| verb | the first kubectl arg (`get`, `delete`, `apply`, …) |
-| resource | the resource type; `pods` for `logs`/`exec`/`cp`/etc.; `foo/name` → `foo`; empty for commands that take a manifest (`apply -f`, `create -f`, `delete -f`, `replace -f`), which only a rule with `resources: ["*"]` admits |
-| namespace | `-n`/`--namespace`; `*` for `-A`/`--all-namespaces`; else `default` |
+| cluster | `--cluster`, else `KBRIDGE_CLUSTER`, else the cluster `kb clusters use` picked |
+| verb | the first word that is not a flag (`get`, `delete`, `rollout`, …). Flags written before it count too: `kb -n team-a get pods` is checked in `team-a` |
+| resources | every resource the command names, and every one it makes kubectl create or read; see the next sections |
+| namespace | the last `-n`/`--namespace` before a real `--`; `*` for `-A`/`--all-namespaces`; else `default`. A manifest's objects are each checked in their own namespace ([Manifests](#manifests--f)) |
 
-The refusal for a manifest command names only the verb and namespace, for
-example `permission denied: apply in namespace "default" on cluster "dev" is
-not allowed for dev@corp.com; ask a kbridge admin to extend your role`. It
-does not say that only `resources: ["*"]` admits it.
+The denial names the first request that is not allowed, by the resource's
+plural:
 
-A flag that takes a value must be written `--flag=value` when it comes before
-the resource, or be placed after it: kbridge reads an unknown `--flag value`
-before the resource as taking a value, so `kb get --sort-by pods secrets` is
-checked as `secrets`, and `kb get --no-headers pods` has no resource and is
-refused by a role that lists resources.
+```text
+Error: permission denied: get secrets in namespace "team-a" on cluster "prod-us-east" is not allowed for dev@example.com; ask a kbridge admin to extend your role
+```
 
-Only the flags before `--` count, as for kubectl: in
-`kb exec web -n team-a -- grep -n x /f` the namespace is `team-a`, and in
-`kb get pods -- -n team-a` it is `default`. A `--` that the flag just before
-it could take as its value is refused (`flag --sort-by must be written as
---sort-by=<value> before --`); write that flag with `=` or move it.
+A request with no resource (a command with `-f`, `cluster-info`, an unknown
+subcommand) is admitted only by `resources: ["*"]`, and its denial names only
+the verb and namespace: `permission denied: apply in namespace "team-a" …`.
+
+#### Resource names
+
+A built-in resource is one resource under each of kubectl's names for it: the
+plural, the singular, the short name and the kind. `resources: ["deployments"]`,
+`["deploy"]` and `["Deployment"]` are the same rule, and each admits
+`kb get deploy`, `kb get deployment` and `kb get deployments/web`. A `*`
+pattern is matched against the plural: `deploy*` matches deployments, and
+`sv*` does not match `svc`. Any other word, such as a custom resource
+(`widgets`), a dotted name (`deployments.apps`) or `all`, matches only as
+written. `kb whoami`, the console and the policy file show the rules as
+written.
+
+Every resource a command names is checked, and every one must be allowed:
+
+| Command | Checked |
+|---|---|
+| `kb get pods,svc` | pods and services |
+| `kb get pod/a secret/b` | pods and secrets |
+| `kb get pod/a -- secret/b` | pods and secrets: after `--` kubectl reads the words as resources, for every verb but `exec`, `attach`, `run` and `debug`, whose words after `--` are the container's command |
+| `kb set env deploy/web --from=secret/db`, `kb create job j --from=cronjob/c` | the `--from` object too |
+
+#### Verbs that act on other objects
+
+| Command | Checked as |
+|---|---|
+| `logs`, `exec`, `attach`, `port-forward` | pods, whatever the argument names |
+| `rollout status\|restart\|undo\|history\|pause\|resume TYPE/NAME` | TYPE |
+| `set image\|env\|resources\|selector\|serviceaccount\|subject TYPE/NAME` | TYPE; `set env --resolve` also secrets and configmaps |
+| `top pod`, `top node` | pods, nodes |
+| `certificate approve\|deny` | certificatesigningrequests |
+| `cordon`, `uncordon` | nodes |
+| `drain` | nodes and pods, in all namespaces (`*`) |
+| `debug NAME`, `debug TYPE/NAME` | pods; with `TYPE/NAME` also TYPE |
+| `run` | pods; with `--expose` also services |
+| `expose TYPE NAME` | TYPE and services |
+| `autoscale TYPE NAME` | TYPE and horizontalpodautoscalers |
+| `auth can-i …`, `auth whoami` | the subcommand as written (`can-i`, `whoami`): a role that lists resources needs `auth` with `resources: ["*"]`, as `viewer` has, for `kb auth can-i` to work |
+| `cluster-info` | no resource; `cluster-info dump` in all namespaces, so only a role with `resources: ["*"]` and `namespaces: ["*"]` may run it (`admin` in the default policy) |
+| any command with `-f` | no resource, in each object's namespace |
+| `rollout` or `set` with another subcommand | no resource |
+
+#### Flags
+
+- **After a real `--` nothing is a flag**, as in kubectl. Put `-n` before
+  `--`: `kb get pod/x -- secret/y -n team-a` is checked, and run, in
+  `default`. A `--` that the flag just before it could take as its value is
+  refused (`flag --sort-by must be written as --sort-by=<value> before --`).
+- **A flag kbridge does not know, before the resource.** kbridge knows
+  kubectl's global options and its common flags (`-o`, `-l`, `-c`, `-v`,
+  `--timeout`, `--sort-by`, `--field-selector`, `--for`, `--replicas`,
+  `--grace-period`, `--all`, `--no-headers`, `--show-labels`, `--watch`,
+  `--force`, and others). A long flag it does not know, written
+  `--flag value` before the resource, may have taken the resource as its
+  value, so the command also needs `resources: ["*"]`. The denial ends
+  `(write flags as --flag=value or put them after the resource)`; do that.
+  Before the verb, such a flag is refused outright:
+  `flag --frob must come after the command or be written as --frob=<value>`.
+
+#### Manifests (`-f`)
+
+`kb` reads `-f` files, directories and URLs on your machine and sends their
+content as `-f -`. When a command reads `-f -`, whatever its verb, kbridge
+parses the manifest and checks every object in it: the objects in a `List`
+and in any object with `items` count one by one, each in its own namespace,
+and an object that names none in the command's namespace. kubectl then
+receives kbridge's own copy of exactly those objects, one YAML document each.
+Comments are not forwarded. A manifest kbridge cannot read one way only is
+refused for everyone (exit 13), with the document and line to fix:
+
+- content that does not parse to the end, such as JSON documents run together
+  without `---`, a document that is not an object, or UTF-16 text;
+- a duplicate key anywhere;
+- an explicit YAML tag anywhere (`!!str`, `!!binary`, a bare `!`, a `%TAG`
+  directive): write the plain value;
+- `kind`, `metadata`, `items`, `name` or `namespace` written as an alias or
+  reached through a merge key (`<<`);
+- a namespace that is not a plain namespace name, including an unquoted word
+  YAML reads as a non-string, such as `yes`, `no`, `on`, `off` or a number:
+  quote it.
+
+Stdin sent with a command that does not read `-f -` has no effect on the
+check, and kubectl ignores it. `kb` refuses `-f` together with `-w`
+(`watching resources given with -f is not supported; name the resources
+instead`, exit 10).
+
+#### Refused for everyone
+
+No role unblocks these:
+
+| Refused | Why | Instead |
+|---|---|---|
+| `--raw`, on any verb | it sends a request to any API path, past the policy | the kubectl command for the object, such as `kb get pods -n <ns>` |
+| `create token` | it returns a service account token, a cluster credential | none: kbridge never hands a user one |
+| the `edit` verb, `apply edit-last-applied`, `--edit` | they start an editor on the connector | `kb edit`, which edits on your machine |
+| `cluster-info dump --output-directory` | it writes files on the connector | leave it out: the dump goes to stdout |
+| connection and file flags (`--kubeconfig`, `--server`, `--from-file`, `-k`, …), `-f` other than `-` on the API, the verbs `cp`, `proxy`, `plugin`, `config`, `kustomize` | they change the connection or read files on the connector | see [security.md](security.md#layer-2--the-connector-what-kubectl-can-actually-do) |
+| anything in a protected namespace, the cluster-wide secrets list, the node proxy | the connector refuses them | see [security.md](security.md#layer-2--the-connector-what-kubectl-can-actually-do) |
+
+What this checking does not cover is in
+[security.md](security.md#known-limits).
 
 ## Example
 
@@ -202,7 +300,7 @@ Apply it in four steps:
    kb create deployment web --image=nginx -n team-a
    # deployment.apps/web created
    kb create deployment web --image=nginx -n default
-   # Error: permission denied: create deployment in namespace "default" on cluster "prod-us-east" is not allowed for dev@example.com; ask a kbridge admin to extend your role
+   # Error: permission denied: create deployments in namespace "default" on cluster "prod-us-east" is not allowed for dev@example.com; ask a kbridge admin to extend your role
    ```
 
 With this policy, `admin@kbridge.local` can do anything, `dev@example.com`
