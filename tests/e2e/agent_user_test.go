@@ -47,7 +47,16 @@ func TestAgentUser(t *testing.T) {
 // the connector to bind it in e2e-dev, and starts a pod there for it to exec into.
 func newAgentUser(t *testing.T) *agentUser {
 	t.Helper()
-	u := &agentUser{email: fmt.Sprintf("agent-bot-%d@e2e.test", time.Now().UnixNano()), home: t.TempDir()}
+	u := createTokenUser(t, "agent-bot")
+	bindAgentUser(t, u.email)
+	startSleeperPod(t)
+	return u
+}
+
+// createTokenUser creates a token user, deleted at cleanup, bound to no role.
+func createTokenUser(t *testing.T, name string) *agentUser {
+	t.Helper()
+	u := &agentUser{email: fmt.Sprintf("%s-%d@e2e.test", name, time.Now().UnixNano()), home: t.TempDir()}
 	stdout, stderr, code := u.adminKB(t, "admin", "users", "create", "--email", u.email, "--name", "Agent bot", "--token", "-o", "json")
 	var created struct {
 		ID    string `json:"id"`
@@ -60,8 +69,6 @@ func newAgentUser(t *testing.T) *agentUser {
 	t.Cleanup(func() {
 		doJSON(t, http.MethodDelete, *controlPlaneURL+"/api/v1/admin/users/"+created.ID, authToken, nil)
 	})
-	bindAgentUser(t, u.email)
-	startSleeperPod(t)
 	return u
 }
 
