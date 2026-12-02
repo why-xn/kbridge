@@ -33,8 +33,12 @@ func TestResourceNames(t *testing.T) {
 			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, stdout, stderr)
 		}
 	}
-	for _, args := range [][]string{{"get", "pod/x", "secret/y"}, {"get", "pod/x", "--", "secret/y"}} {
-		_, stderr, code := u.as(t, u.token, append(args, "-n", devNamespace)...)
+	// -n goes before --: after a real -- kubectl reads every word as a resource, not a flag
+	for _, args := range [][]string{
+		{"get", "pod/x", "secret/y", "-n", devNamespace},
+		{"get", "pod/x", "-n", devNamespace, "--", "secret/y"},
+	} {
+		_, stderr, code := u.as(t, u.token, args...)
 		assertFailure(t, stderr, code, 12, "denied")
 		if !strings.Contains(stderr, "get secrets") {
 			t.Errorf("%v: denial should name secrets: %s", args, stderr)
