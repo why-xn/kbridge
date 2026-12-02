@@ -1,19 +1,18 @@
 # Admin Guide
 
-Administrative operations (`kb admin …` and `/api/v1/admin/*`) require the
-admin account the control plane seeds from `auth.admin_*` in
-`control-plane.yaml` on first start. The admin flag lives on that user record,
-and there is no command or API call that grants it to another user yet. The
-`admin` role in the [RBAC policy](rbac.md) is a different thing: it decides
-which kubectl commands a user may run, not who may administer kbridge.
+The tasks on this page use `kb admin …`: run `kb login` as the kbridge admin
+account first. The equivalent HTTP API is shown after each, and most tasks can
+also be done in the [admin console](console.md) at `https://<control-plane>/`.
+See the [CLI reference](cli.md) and [API reference](api.md).
 
-These tasks are driven primarily through the `kb admin …` CLI (run
-`kb login` as the kbridge admin account first); the equivalent HTTP API is shown as a
-secondary option. See the [CLI reference](cli.md) and [API reference](api.md).
-
-Admins can also see clusters, the audit log, connector tokens, users and roles,
-and create and revoke users and tokens, in the
-[admin console](console.md) at `https://<control-plane>/`.
+- **Only the kbridge admin account can do these.** `kb admin …` and
+  `/api/v1/admin/*` require the account the control plane seeds from
+  `auth.admin_*` in `control-plane.yaml` on first start. The admin flag lives
+  on that user record, and there is no command or API call that grants it to
+  another user yet.
+- **The policy's `admin` role is a different thing**: it decides which kubectl
+  commands a user may run ([RBAC policy](rbac.md)), not who may administer
+  kbridge.
 
 ## Onboard a user
 
@@ -63,14 +62,16 @@ Five steps take a new person from nothing to running commands.
    rm cp-values.yaml
    ```
 
-   Both keep what you set at install, such as `auth.jwtSecret`. Not
-   `--reuse-values`: when the chart version changes it keeps the old
-   chart's defaults, its image tag included (see
-   [Helm upgrade](operations.md#helm-upgrade)). `cp-values.yaml` holds the
-   JWT secret and admin password, so the commands delete it. The
-   upgrade restarts the control plane, so `kb` fails for about a minute. If
-   you reach it through `kubectl port-forward`, as in the quick start, the
-   forward ends with the old pod: start it again once the new pod is ready.
+   - Both keep what you set at install, such as `auth.jwtSecret`.
+     `cp-values.yaml` holds the JWT secret and admin password, so the
+     commands delete it.
+   - Not `--reuse-values`: when the chart version changes it keeps the old
+     chart's defaults, its image tag included (see
+     [Helm upgrade](operations.md#helm-upgrade)).
+   - The upgrade restarts the control plane, so `kb` fails for about a
+     minute. If you reach it through `kubectl port-forward`, as in the quick
+     start, the forward ends with the old pod: start it again once the new
+     pod is ready.
 
    Without Helm, edit the policy file (or the ConfigMap it is mounted from).
    The control plane reloads it within 10 s; see
@@ -205,29 +206,31 @@ config (see [configuration](configuration.md)).
 
 ## Audit logs
 
-Every command attempt is recorded (status `success`, `failed`, `denied`,
-`refused`, `timeout`, or `canceled`) with user, cluster, command, namespace, exit code, duration, and
-client IP. A token user's commands are recorded under its email, like
-anyone's. The namespace is the one kbridge enforced: the command's
-`-n`/`--namespace`, else `default`, and `*` for `-A`. A command refused because
-the cluster's connector is disconnected is recorded as `failed` with the error
-`connector is disconnected` and no exit code; one that hits its timeout (exit
-code `-1`), that the connector did not answer within its timeout plus 5 s, or
-that found no free slot on the connector within its timeout (`the cluster is
-busy`), is `timeout`. A command the policy refuses is `denied`; one refused by
-a rule kbridge applies to everyone (a protected namespace, an unknown or
-blocked flag, a manifest kbridge cannot read one way only, output over the
-one-shot limit) is `refused`, as its `kind` says, with the reason in the error
-message. The users page counts only `denied` rows: a role can unblock those. A line `kb` itself refuses
-before sending it (an unknown command or flag) never reaches the control
-plane and is not recorded. The CLI table shows time, user, cluster, status,
-exit code and command; the namespace, duration, client IP and error message
-are in the [console](console.md)'s row details and in the API response
-(`kb admin audit -o json`).
+Every command attempt that reaches the control plane is recorded with user,
+cluster, command, namespace, exit code, duration, and client IP. A token
+user's commands are recorded under its email, like anyone's.
 
 ```bash
 kb admin audit --cluster prod-us-east --status denied --limit 100
 ```
+
+| Status | When |
+|---|---|
+| `success` | The command ran and succeeded |
+| `failed` | The command ran and failed; also a command refused because the cluster's connector is disconnected, with the error `connector is disconnected` and no exit code |
+| `denied` | The policy refused it. The users page counts only these rows: a role can unblock them |
+| `refused` | A rule kbridge applies to everyone refused it (a protected namespace, an unknown or blocked flag, a manifest kbridge cannot read one way only, output over the one-shot limit), as its `kind` says, with the reason in the error message |
+| `timeout` | It hit its timeout (exit code `-1`), the connector did not answer within its timeout plus 5 s, or it found no free slot on the connector within its timeout (`the cluster is busy`) |
+| `canceled` | The client went away, and the command was stopped or never started |
+
+- **The namespace** is the one kbridge enforced: the command's
+  `-n`/`--namespace`, else `default`, and `*` for `-A`.
+- **Not recorded:** a line `kb` itself refuses before sending it (an unknown
+  command or flag) never reaches the control plane.
+- **What the CLI table shows:** time, user, cluster, status, exit code and
+  command. The namespace, duration, client IP and error message are in the
+  [console](console.md)'s row details and in the API response
+  (`kb admin audit -o json`).
 
 `--cluster` and `--status` match exactly (`--cluster prod` shows nothing for
 `prod-us-east`); `--user` matches the email ignoring case.
