@@ -21,12 +21,12 @@ jobs:
       - name: No pre-rename names of the connector
         # The in-cluster component was renamed to connector in v0.4.0. Only the
         # changelog's history and upgrade notes, lines marked pre-rename (the
-        # migration of the old table) and the rename script may name it, and
-        # none of the old paths may exist.
+        # migration of the old table) may name it, and none of the old paths
+        # may exist.
         # [t] keeps this step from matching itself.
         run: |
           old='kbridge-agen[t]|agen[t]-tokens|agen[t]_tokens|agen[t]pb|Agen[t]Service|KBRIDGE_AGEN[T]_'
-          hits=$( { git grep -nIiE "$old" -- . ':!CHANGELOG.md' ':!scripts/rename-agent-to-connector.sh' | grep -v pre-rename
+          hits=$( { git grep -nIiE "$old" -- . ':!CHANGELOG.md' | grep -v pre-rename
                     awk '/^### Upgrading|^## \[[0-9]/ { exit } { print FILENAME ":" FNR ":" $0 }' CHANGELOG.md | grep -iE "$old"; } || true)
           paths=$(git ls-files | grep -E '^(cmd/agen[t]/|internal/agen[t]/|charts/agen[t]/|api/proto/agen[t]pb/|api/proto/agen[t]\.proto$|configs/agen[t]\.yaml$)' || true)
           [ -z "$paths" ] || hits="$hits"$'\n'"$paths"
