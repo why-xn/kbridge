@@ -8,7 +8,7 @@ cluster credential, and you do not need one.
   `kb` needs: never run `kb login`, and never print, log or pass the token on.
 - Use kubectl syntax: `kb get pods -n team-a`, `kb logs deploy/api -n team-a`,
   short names too (`po`, `svc`). Put `-n` before `--`: after it nothing is a
-  flag. Only kubectl v1.31's own commands and flags are taken.
+  flag. Only kubectl v1.31's own commands and flags are accepted.
 - Name the cluster on every command with `--cluster <name>`, or set
   `KBRIDGE_CLUSTER`. If the task names none, run `kb clusters list -o json`:
   if exactly one is `connected`, use it and say so in your report; otherwise
@@ -47,11 +47,11 @@ Know these limits:
 - On `Forbidden` from the cluster (exit 1, no JSON error), wait 30 s and
   retry once. If it is still Forbidden, it is permanent: stop and report it.
 - Always give `kb rollout status` and `kb wait` a `--timeout` of 60s or less,
-  e.g. `kb rollout status deploy/web -n team-a --timeout=60s`: each holds one
-  of the cluster's 4 slots. On a timeout, report the state and stop or recheck.
-- A one-shot timeout returns no partial output; never raise `KBRIDGE_TIMEOUT`.
-  Run slow pod commands with `kb exec -i`; one you start outlives `kb`: do not
-  restart it on each retry.
+  e.g. `kb rollout status deploy/web -n team-a --timeout=60s`: each is one of
+  only 4 commands a cluster runs at once. On a timeout, report the state and stop or recheck.
+- A command without `-i` that times out returns no partial output; never raise
+  `KBRIDGE_TIMEOUT`. Run slow pod commands with `kb exec -i`. A process you
+  start in a pod outlives `kb`: do not restart it on each retry.
 - `kb edit` needs a terminal: change the manifest and use `kb apply -f -`.
 
 Never ask for a kubeconfig or use any other cluster credential. Never retry a
