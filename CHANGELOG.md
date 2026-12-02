@@ -111,13 +111,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-f -` (or `kb apply -f file`) reaches kubectl as kbridge's own YAML, one
   document per object, with each value written as you wrote it. Comments are
   not forwarded, and a `List` arrives as its items. A manifest with a
-  duplicate key, with an explicit YAML tag (`!!str`, `!!binary`, a `%TAG`
-  directive), or that does not parse to the end, is refused (exit 13) with
-  the line to fix. JSON's `\/` escape is read as `/`.
-- **The raw `edit` verb is refused** with a pointer to `kb edit`, which is
-  unchanged.
-- **`/api/v1/clusters/{name}/stream` takes at most 1 MiB**, as `/exec` does,
-  and ignores `stdin`: a stream gives kubectl none.
+  duplicate key, with an explicit YAML tag (`!!str`, `!!binary`, the bare
+  `!`, a `%TAG` directive), written in UTF-16, or that does not parse to the
+  end, is refused (exit 13) with the line to fix. JSON's `\/` escape is read
+  as `/`.
+- **The raw `edit` verb, `apply edit-last-applied` and `--edit` are
+  refused** with a pointer to `kb edit`, which is unchanged. `--edit=false`
+  is still accepted.
+- **`/api/v1/clusters/{name}/stream`, `/api/v1/auth/logout` and
+  `/api/v1/auth/change-password` take at most 1 MiB**, as `/exec` does;
+  `/stream` also ignores `stdin`: a stream gives kubectl none.
 - **`-v N` is read as the log level** wherever it is written, as kubectl
   reads it.
 - **The policy reads past a subcommand.** `rollout status|restart|undo|history|pause|resume`
@@ -194,7 +197,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     example JSON documents run together), a duplicate key, a document that
     is not an object, `kind`, `metadata` or `items` written through a merge
     key or an alias, a namespace that is not a plain namespace name, or an
-    explicit YAML tag anywhere (`!!binary`, `!!str`, a `%TAG` directive, …):
+    explicit YAML tag anywhere (`!!binary`, `!!str`, the bare `!`, a `%TAG`
+    directive, …):
     kubectl decodes a tagged key, so `!!binary bmFtZXNwYWNl` is its
     `namespace`.
     Before, only `apply`, `create`, `replace`, `delete` and `patch` had their
@@ -206,8 +210,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     longer affects the check.
   - `cluster-info dump --output-directory` wrote files on the connector; the
     flag is refused, and the dump goes to stdout.
-  - The raw `edit` verb started an editor process on the connector. It is
-    refused; `kb edit` edits on your machine and never sends it.
+  - The raw `edit` verb, `apply edit-last-applied`, and `--edit` on `create`
+    and `replace` started an editor process on the connector. They are
+    refused; `kb edit` edits on your machine and never sends them.
+  - `/api/v1/auth/logout`, `/api/v1/auth/change-password` and `/stream` read
+    a request body of any size; they now take at most 1 MiB, like every
+    other route that reads a JSON body.
   - Flags written before the verb were not read: in `kb -n kube-system
     delete pods x` the policy checked the verb `-n` and not the namespace
     kubectl ran in. The verb is now the first word that is not a flag, and
