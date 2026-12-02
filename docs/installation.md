@@ -133,7 +133,7 @@ kb login
 # Password: <pw>
 kb clusters use prod-us-east
 kb delete pod x -n kube-system
-# Error: permission denied: delete pod in namespace "kube-system" on cluster "prod-us-east" is not allowed for dev@example.com; ask a kbridge admin to extend your role
+# Error: permission denied: delete pods in namespace "kube-system" on cluster "prod-us-east" is not allowed for dev@example.com; ask a kbridge admin to extend your role
 ```
 
 kbridge refused it at the control plane, so it never reached the cluster.
