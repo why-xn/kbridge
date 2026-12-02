@@ -73,8 +73,8 @@ curl -X POST https://<control-plane>/api/v1/auth/change-password \
 # {"message":"password changed"}
 ```
 
-A `401` `{"error":"current password is incorrect"}` means the current
-password is wrong. A `401` `{"error":"invalid or expired token",…}` means the
+A `401` `{"error":"the current password is wrong: nothing was changed",…}`
+means the current password is wrong. A `401` `{"error":"invalid or expired token",…}` means the
 access token expired: run `kb login`, read the token again and retry.
 
 ### `kb logout`
@@ -214,12 +214,14 @@ or `htop`); use `-i` alone for stdin-only (no TTY). Both go through the
 interactive path. Without `-i` or `-t`, `kb exec` runs on the one-shot
 path. The interactive path takes `-n` and `-c` in any of kubectl's spellings,
 before or after the verb (`kb -n team exec -it web -- sh`, `-itn team`), and
-the command after `--`, which it needs. Any other flag is a usage error
-(exit 10) that shows the form it runs:
+the command after `--`, which it needs. Any other flag, or a missing
+command, is a usage error (exit 10) that shows the form it runs:
 
 ```text
 kb exec -it -q web -- sh
 # Error: flag --quiet is not supported by an interactive kb exec: kb exec [-n NAMESPACE] [-c CONTAINER] -i|-t POD -- COMMAND...
+kb exec -it web
+# Error: kb exec needs one pod, and the command after --: kb exec [-n NAMESPACE] [-c CONTAINER] -i|-t POD -- COMMAND...
 ```
 
 Ctrl-C and Ctrl-D are forwarded to
@@ -287,7 +289,8 @@ command is checked for every resource it names (`kb get pods,svc`,
 `kb get pod/a secret/b`), so one of them is enough. A manifest is checked
 object by object, and the denial lists every object your role does not cover
 and ends `nothing was applied: remove these objects from the manifest, or ask
-a kbridge admin to extend your role`. Ask a kbridge admin to extend your
+a kbridge admin to extend your role` (`nothing was deleted: …` for
+`delete -f`; for a read such as `get -f` only the advice). Ask a kbridge admin to extend your
 role, and give them the message.
 
 **A rule kbridge applies to everyone** refused it (exit 13, `refused`): a
