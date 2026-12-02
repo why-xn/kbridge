@@ -8,7 +8,12 @@
 ![Go](https://img.shields.io/github/go-mod/go-version/why-xn/kbridge)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-A lightweight access gateway that lets you manage multiple Kubernetes clusters from a central control plane, without needing to distribute kubeconfig files, open inbound firewall rules, or set up VPN access.
+**Give your team and your AI agents kubectl, not kubeconfigs.**
+
+kbridge sits between them and your Kubernetes clusters. Nobody holds a
+cluster credential: every command is checked against a role, run as the
+person who sent it, and recorded. Clusters dial out, so there is no VPN and
+no inbound firewall rule.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo.gif">
