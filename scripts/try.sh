@@ -51,8 +51,12 @@ on_exit() {
     say "✗"
     say ""
     # The end of this step's part of the log.
-    awk '/^== /{b=""} {b=b "    " $0 "\n"} END{printf "%s", b}' "$LOG" 2>/dev/null | tail -n 15
+    last=$(awk '/^== /{b=""} {b=b "    " $0 "\n"} END{printf "%s", b}' "$LOG" 2>/dev/null | tail -n 15)
+    [ -z "$last" ] || say "$last"
     say ""
+    case "$last" in *ghcr.io/token*403*)
+      say "ghcr.io refused the chart download (403) although this script pulls the public charts with no login: retry later, and check that no proxy stands between you and ghcr.io." ;;
+    esac
     say "Step \"$STEP\" did not finish. Full log: $LOG"
     say "Run 'sh $DIR/try.sh up' again to continue from there, or 'sh $DIR/try.sh down' to remove everything."
   fi
@@ -258,8 +262,12 @@ release() {
   if [ -n "$st" ] && [ "$st" != deployed ]; then
     helm uninstall "$name" -n "$NS" --kube-context "kind-$ctx" --wait
   fi
+  # The charts are public: pull them with no login, since ghcr.io answers 403 to
+  # a stale ghcr.io login in the user's Docker or Helm config. helm only: docker
+  # and kind keep the user's Docker config, which holds their docker context.
   # shellcheck disable=SC2086 # chart() is a reference plus an optional --version
-  helm upgrade --install "$name" $(chart "$ch") -n "$NS" --kube-context "kind-$ctx" \
+  DOCKER_CONFIG="$DIR/no-login" HELM_REGISTRY_CONFIG="$DIR/no-login/config.json" \
+    helm upgrade --install "$name" $(chart "$ch") -n "$NS" --kube-context "kind-$ctx" \
     --wait --timeout 5m "$@"
 }
 
@@ -420,7 +428,7 @@ EOF
 up() {
   check_requirements
   case "$DIR" in /*) ;; *) die "KBRIDGE_DEMO_DIR must be an absolute path" ;; esac
-  mkdir -p "$DIR/bin" "$DIR/kube"
+  mkdir -p "$DIR/bin" "$DIR/kube" "$DIR/no-login"
   lock
   if [ -f "$DIR/version" ] && [ "$(cat "$DIR/version")" != "$V" ]; then
     die "this demo was made with kbridge $(cat "$DIR/version"); run 'sh $DIR/try.sh down', then up again"

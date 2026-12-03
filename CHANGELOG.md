@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.4.0-alpha.1] - 2026-12-02
+## [0.4.0-alpha.1] - 2026-12-03
 
 `kb` is ready for AI agents and CI: an AI agent or a CI job signs in with a
 user token, runs with no prompt and no config file, and gets a stable exit
@@ -103,6 +103,12 @@ does and checks a manifest object by object.
 - **A port-forward kubectl cannot open says why** (for example a missing pod).
 - **`install.sh` verifies the checksum on macOS** with `shasum` when
   `sha256sum` is missing.
+- **`scripts/try.sh` no longer stops at "control plane on staging"** with
+  `failed to fetch oauth token: … 403 Forbidden` when the machine holds an
+  expired ghcr.io login: it pulls the public charts with no login, while
+  docker and kind keep your Docker config. The
+  [runbook](docs/operations.md#troubleshooting-runbook) says how to clear such
+  a login for a manual `helm install`.
 
 ### Security
 
