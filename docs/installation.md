@@ -67,6 +67,11 @@ want: the chart version is the release tag without the `v`. From a clone of
 this repository, replace the `oci://…` reference with `./charts/control-plane`
 or `./charts/connector` and drop `--version`.
 
+If `helm install` fails with `Error: failed to authorize: failed to fetch oauth
+token: … 403 Forbidden`, your machine holds an expired ghcr.io login, which
+Helm sends although the charts are public: run `docker logout ghcr.io` (and
+`helm registry logout ghcr.io` if you signed in with Helm), then install again.
+
 ### Step 1: Install the control plane
 
 ```bash

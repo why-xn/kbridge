@@ -49,6 +49,7 @@ Find the row that starts with what you see. The exit codes are `kb`'s
 | Control plane log `session rejected: <reason>, user="<email>"` (`user deleted`, `user inactive`, `user signs in with a token`), and the user gets `401` | A session whose account was deleted or disabled since sign-in is refused on its next request | Expected. Re-enable or recreate the account if that was a mistake |
 | `Error: too many concurrent streams; try again later` (`logs -f`, `-w`) or `Error: too many concurrent sessions` (`exec -i`, `port-forward`), exit 16 | `streams.max_concurrent` live sessions are open (default 50) | Raise `streams.max_concurrent` (`streams.maxConcurrent` in the chart), or wait for sessions to end |
 | `Error: login failed: {"error":"too many attempts, slow down","kind":"unavailable"}` | The [login rate limit](security.md#login-rate-limiting) | Wait a minute, then log in again |
+| `helm install` or `helm upgrade` of an `oci://ghcr.io/why-xn/charts/…` chart fails with `Error: failed to authorize: failed to fetch oauth token: … https://ghcr.io/token…: 403 Forbidden` | An expired or revoked ghcr.io login stored by Docker (`docker login`) or Helm (`helm registry login`). The charts are public, but Helm sends the stored login and ghcr.io refuses it instead of serving the chart anonymously | `docker logout ghcr.io`, and `helm registry logout ghcr.io` if you signed in with Helm; each clears only its own store. Then run the command again |
 
 ## Logs & Health
 
