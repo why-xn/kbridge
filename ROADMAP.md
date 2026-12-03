@@ -13,14 +13,12 @@ kbridge is a **safer kubectl**. Every command passes through it: it checks who
 you are, decides whether the command is allowed, asks someone else when the
 rules say so, runs the command in the cluster *as you*, and writes down what
 happened in words a person can read. It is one binary, one Helm chart, and one
-CLI, so a small team can have it running in fifteen minutes and never operate
-it. It is the kubectl you can hand to a new engineer, a contractor, or an AI
-agent.
+CLI, so a small team can have a first cluster running from one command and
+never operate it. It is the kubectl you can hand to a new engineer, a
+contractor, or an AI agent.
 
-kbridge is Kubernetes only. It is not an access platform for SSH, databases, or
-cloud accounts, and it will not become one. Those products exist; kbridge is
-different because it understands the *command*, not just the API call, and can
-stop a mistake before it reaches the cluster.
+kbridge is focused on Kubernetes. It understands the *command*, not just the
+API call, and can stop a mistake before it reaches the cluster.
 
 ## Status legend
 
@@ -33,8 +31,7 @@ stop a mistake before it reaches the cluster.
 Work is organized into four tracks. Track 1 is the access path itself. Track 2
 is the safety layer: deciding whether an operation should run. Track 3
 makes every action attributable and its record trustworthy. Track 4 extends all
-of it to AI agents. A final section lists what is table stakes and what we will
-not build.
+of it to AI agents. A final section lists the table stakes and the focus.
 
 ## Next up
 
@@ -231,15 +228,17 @@ so each is built when a user asks for it, in roughly this order, and not before.
 | 3 | Adoption in environments that require verifiable records, including regulated sectors; audit exports accepted by an existing security platform |
 | 4 | Pilot teams measuring time-to-diagnosis with agents operating under enforced least privilege, and zero privileged agent actions without an approval record |
 
-## What we will not build
+## Focus
 
-- **Rooms beyond Kubernetes.** No SSH, database, or cloud-CLI brokering. The
-  same door pointed at other systems is a different product, and a crowded one.
-- **Dashboards.** Monitoring, observability, cost, and audit consoles are crowded
-  and cheap. kbridge acts and decides; it does not draw graphs. The audit log is
-  queried from the CLI and exported to the tools that do.
-- **Our own SSO or secrets manager.** Integrate with Okta, Entra, and Vault.
-  Those markets are won.
-- **A control plane that holds customer credentials.** Credentials stay on the
-  connector, inside the customer's network. A hosted control plane knows who asked,
-  whether the answer was yes, and what they did. Nothing else.
+kbridge is kubectl access that is checked, run as the user, and recorded.
+
+- **Kubernetes commands.** Every command is checked before it reaches the
+  cluster.
+- **Audit from the CLI.** The audit log is queried from the CLI today;
+  structured export to the tools a team already uses is planned in Track 3.
+- **Existing identity.** kbridge is built to sign people in through the
+  identity provider a team already has, not to replace it; OIDC login comes
+  first (see Table stakes).
+- **Credentials stay in the customer's network.** They live on the connector. A
+  hosted control plane knows who asked, whether the answer was yes, and what
+  they did. Nothing else.
